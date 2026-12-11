@@ -1,0 +1,327 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import sharp from 'sharp';
+import { VideoError, runFfmpeg } from './ffmpeg';
+import { motionScores, pickCandidates } from './motion';
+import { assertWritable, userDir } from './paths';
+
+export const PREVIEW_FPS = 30;
+export const PREVIEW_HEIGHT = 480;
+export const MAX_SECONDS = 120;
+
+export type VideoSheet = {
+  key: string;                 // 캐시 폴더 이름: sha1(절대 경로, 크기, 고친 시각)
+  frameCount: number; fps: 30; duration: number;      // duration = frameCount / 30
+  width: number; height: number;                      // 보는 사람 기준(회전 반영)의 원본 크기
+  previewWidth: number; previewHeight: number;
+  motion: number[];            // 프레임마다 0~1(가장 큰 값이 1, 모두 0이면 모두 0)
+  candidates: number[];        // pickCandidates의 결과
+};
+
+const TOO_LONG = '2분보다 긴 영상은 펼칠 수 없습니다. 필요한 부분만 잘라 낸 영상을 쓰세요.';
+const NOT_VIDEO = '영상을 읽을 수 없습니다. 파일이 깨졌거나 영상이 아닙니다.';
+const OUT_OF_RANGE = '영상 길이를 벗어난 프레임은 볼 수 없습니다.';
+
+const ANALYSIS_WIDTH = 64;
+const POSTER_SIZE = 320;
+const PROBE_TIMEOUT_MS = 60_000;
+const MOTION_GRID = { cols: 6, rows: 8 }; // motionScores가 받는 가장 작은 프레임
+const DAY_MS = 24 * 3600 * 1000;
+
+/**
+ * 미리보기 프레임 번호의 정의. 입력은 자르지 않고(-ss 없음), 자동 회전을 켠 채 첫 영상 스트림을 풀어
+ * 이 필터를 맨 앞에 둔다. n번째로 나온 프레임이 프레임 n(0부터)이다. 원본 크기 컷도 같은 앞부분에 select를 붙여 고른다.
+ */
+const FRAME_CHAIN = `fps=${PREVIEW_FPS}`;
+
+const cacheRoot = () => path.join(userDir(), 'cache', 'video');
+const cacheRoots = () => ({ clubRoot: userDir(), activityDir: userDir() });
+const sheetFile = (key: string) => path.join(cacheRoot(), key, 'sheet.json');
+const frameFile = (key: string, index: number) => path.join(cacheRoot(), key, `f-${String(index + 1).padStart(5, '0')}.jpg`);
+const posterFile = (key: string) => path.join(cacheRoot(), `poster-${key}.jpg`);
+const TEMP_PREFIX = '.tmp-';
+
+async function videoKey(absPath: string): Promise<string> {
+  const st = await fs.stat(absPath);
+  return crypto.createHash('sha1').update(JSON.stringify([path.resolve(absPath), st.size, st.mtimeMs])).digest('hex');
+}
+
+type Probe = { duration: number; width: number; height: number };
+
+/**
+ * ffmpeg이 입력을 연 뒤 적는 설명(Duration, 첫 영상 스트림의 크기, 회전)을 읽는다. 출력이 없으므로 ffmpeg은 늘 실패로 끝나고,
+ * runFfmpeg은 그때 stderr를 cause에 담는다. cause가 글자가 아니면(ffmpeg 없음, 중단, 시간 초과) 그 오류를 그대로 던진다.
+ */
+async function probe(absPath: string): Promise<Probe> {
+  const err = await runFfmpeg(['-loglevel', 'info', '-i', absPath], { timeoutMs: PROBE_TIMEOUT_MS }).then(() => null, (e: unknown) => e);
+  if (!(err instanceof VideoError)) throw err ?? new VideoError(NOT_VIDEO);
+  if (typeof err.cause !== 'string') throw err;
+  const text = err.cause;
+
+  const d = /Duration: (\d+):(\d{2}):(\d{2}(?:\.\d+)?)/.exec(text);
+  const lines = text.split(/\r?\n/);
+  const at = lines.findIndex((l) => /^\s*Stream #\d+:\d+.*: Video: /.test(l));
+  const size = at < 0 ? null : /, (\d+)x(\d+)[\s,]/.exec(lines[at]!);
+  if (!d || !size) throw new VideoError(NOT_VIDEO);
+
+  let rotation = 0;
+  for (const line of lines.slice(at + 1)) {
+    if (/^\s*Stream #/.test(line)) break;
+    const r = /displaymatrix: rotation of (-?[\d.]+) degrees/.exec(line);
+    if (r) rotation = Math.round(Number(r[1]));
+  }
+  const sideways = Math.abs(rotation) % 180 === 90;
+  const [w, h] = [Number(size[1]), Number(size[2])];
+  return {
+    duration: Number(d[1]) * 3600 + Number(d[2]) * 60 + Number(d[3]),
+    width: sideways ? h : w,
+    height: sideways ? w : h,
+  };
+}
+
+/** yuv4mpegpipe(Cmono)로 오는 회색조 프레임을 조각에 상관없이 온전한 프레임으로 다시 모은다. */
+class MonoY4mReader {
+  width = 0;
+  height = 0;
+  readonly frames: Uint8Array[] = [];
+  private pending: Buffer = Buffer.alloc(0);
+  private headerDone = false;
+
+  push(chunk: Buffer): void {
+    this.pending = this.pending.length ? Buffer.concat([this.pending, chunk]) : chunk;
+    for (;;) {
+      const nl = this.pending.indexOf(0x0a);
+      if (nl < 0) return;
+      const line = this.pending.subarray(0, nl).toString('latin1');
+      if (!this.headerDone) {
+        const w = / W(\d+)/.exec(line);
+        const h = / H(\d+)/.exec(line);
+        if (!line.startsWith('YUV4MPEG2 ') || !w || !h || !/ Cmono( |$)/.test(line)) throw new Error(`unexpected y4m header: ${line}`);
+        this.width = Number(w[1]);
+        this.height = Number(h[1]);
+        this.headerDone = true;
+        this.pending = this.pending.subarray(nl + 1);
+        continue;
+      }
+      if (!line.startsWith('FRAME')) throw new Error(`unexpected y4m frame header: ${line.slice(0, 40)}`);
+      const size = this.width * this.height;
+      if (this.pending.length < nl + 1 + size) return;
+      this.frames.push(Uint8Array.from(this.pending.subarray(nl + 1, nl + 1 + size)));
+      this.pending = this.pending.subarray(nl + 1 + size);
+    }
+  }
+
+  /** 끝에 남은 반쪽 프레임이 있으면 버리고 알려 준다. */
+  get leftover(): number {
+    return this.pending.length;
+  }
+}
+
+const frameName = /^f-(\d{5})\.jpg$/;
+
+async function renameDir(from: string, to: string): Promise<void> {
+  // Windows에서는 방금 쓴 파일을 다른 프로그램(백신, 색인)이 잠깐 잡고 있어 이름 바꾸기가 실패할 수 있다.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await fs.rename(from, to);
+      return;
+    } catch (e) {
+      if (attempt >= 5 || (e as NodeJS.ErrnoException).code !== 'EPERM') throw e;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+}
+
+async function readSheet(key: string): Promise<VideoSheet | null> {
+  try {
+    const sheet = JSON.parse(await fs.readFile(sheetFile(key), 'utf8')) as VideoSheet;
+    if (sheet.key !== key || !Number.isInteger(sheet.frameCount) || !Array.isArray(sheet.motion)) return null;
+    return sheet;
+  } catch {
+    return null;
+  }
+}
+
+/** 영상을 한 번 풀어 미리보기 JPEG과 분석용 회색조 프레임을 함께 만들고, 다 만든 폴더를 자리에 놓는다. */
+async function build(absPath: string, key: string): Promise<VideoSheet> {
+  const info = await probe(absPath);
+  if (info.duration > MAX_SECONDS) throw new VideoError(TOO_LONG);
+
+  const root = cacheRoot();
+  const tmp = path.join(root, `${TEMP_PREFIX}${key}-${process.pid}-${crypto.randomBytes(4).toString('hex')}`);
+  assertWritable(tmp, cacheRoots());
+  await fs.mkdir(tmp, { recursive: true });
+  try {
+    const reader = new MonoY4mReader();
+    let parseError: unknown;
+    const pattern = path.join(tmp.replaceAll('%', '%%'), 'f-%05d.jpg');
+    await runFfmpeg([
+      '-i', absPath,
+      '-filter_complex',
+      `[0:v:0]${FRAME_CHAIN},split=2[p][a];`
+        + `[p]scale=-2:${PREVIEW_HEIGHT},format=yuvj420p[preview];`
+        + `[a]scale=${ANALYSIS_WIDTH}:-2,format=gray[analysis]`,
+      '-map', '[preview]', '-fps_mode', 'passthrough', '-c:v', 'mjpeg', '-q:v', '5', '-f', 'image2', '-start_number', '1', pattern,
+      '-map', '[analysis]', '-fps_mode', 'passthrough', '-f', 'yuv4mpegpipe', 'pipe:1',
+    ], {
+      // 이 콜백에서 던지면 스트림 처리기의 잡히지 않는 예외가 된다: 모아 두었다가 끝난 뒤에 던진다.
+      onStdout: (chunk) => {
+        if (parseError) return;
+        try { reader.push(chunk); } catch (e) { parseError = e; }
+      },
+    });
+    if (parseError || reader.leftover > 0) throw new VideoError(NOT_VIDEO, { cause: parseError ?? 'partial analysis frame' });
+
+    // 미리보기 파일 수와 분석 프레임 수가 다르면 적은 쪽에 맞춘다(뒤쪽 여분을 버린다).
+    const numbers = (await fs.readdir(tmp)).map((n) => frameName.exec(n)).filter((m) => m !== null).map((m) => Number(m[1])).sort((a, b) => a - b);
+    let files = 0;
+    while (files < numbers.length && numbers[files] === files + 1) files++;
+    const frameCount = Math.min(files, reader.frames.length);
+    if (frameCount === 0) throw new VideoError(NOT_VIDEO);
+    await Promise.all(numbers.filter((n) => n > frameCount).map((n) => fs.rm(path.join(tmp, `f-${String(n).padStart(5, '0')}.jpg`))));
+    const frames = reader.frames.slice(0, frameCount);
+
+    const raw = reader.height >= MOTION_GRID.rows && reader.width >= MOTION_GRID.cols
+      ? motionScores(frames, reader.width, reader.height)
+      : frames.map(() => 0);
+    const max = raw.reduce((m, v) => Math.max(m, v), 0);
+    const preview = await sharp(path.join(tmp, 'f-00001.jpg')).metadata();
+
+    const sheet: VideoSheet = {
+      key,
+      frameCount,
+      fps: PREVIEW_FPS,
+      duration: frameCount / PREVIEW_FPS,
+      width: info.width,
+      height: info.height,
+      previewWidth: preview.width,
+      previewHeight: preview.height,
+      motion: raw.map((v) => (max > 0 ? Math.round((v / max) * 1e4) / 1e4 : 0)),
+      candidates: pickCandidates(raw, PREVIEW_FPS),
+    };
+    await fs.writeFile(path.join(tmp, 'sheet.json'), JSON.stringify(sheet));
+
+    const target = path.join(root, key);
+    assertWritable(target, cacheRoots());
+    await fs.rm(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); // sheet.json 없는 반쯤 만든 폴더
+    await renameDir(tmp, target);
+    return sheet;
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined);
+  }
+}
+
+const opening = new Map<string, Promise<VideoSheet>>();
+const opened = new Map<string, VideoSheet>();
+
+/** 영상을 미리보기 프레임, 움직임 값, 후보 프레임으로 펼친다. 캐시에 있으면 ffmpeg을 돌리지 않는다. */
+export async function openVideo(absPath: string): Promise<VideoSheet> {
+  const key = await videoKey(absPath);
+  const running = opening.get(key);
+  if (running) return running;
+
+  const work = (async () => {
+    const cached = await readSheet(key);
+    if (cached) {
+      const now = new Date();
+      await fs.utimes(sheetFile(key), now, now).catch(() => undefined);
+      return cached;
+    }
+    return build(absPath, key);
+  })();
+  opening.set(key, work);
+  try {
+    const sheet = await work;
+    opened.set(key, sheet);
+    return sheet;
+  } finally {
+    opening.delete(key);
+  }
+}
+
+/** 미리보기 프레임 index(0부터)의 JPEG. */
+export async function previewFrame(absPath: string, index: number): Promise<Buffer> {
+  const key = await videoKey(absPath);
+  const sheet = opened.get(key) ?? await openVideo(absPath);
+  if (!Number.isInteger(index) || index < 0 || index >= sheet.frameCount) throw new VideoError(OUT_OF_RANGE);
+  try {
+    return await fs.readFile(frameFile(key, index));
+  } catch {
+    // 정리되어 사라진 캐시: 다시 펼친다.
+    opened.delete(key);
+    await openVideo(absPath);
+    return fs.readFile(frameFile(key, index));
+  }
+}
+
+/** 자료 목록용 작은 그림(긴 변 320). 1초 지점, 1초보다 짧으면 가운데 프레임. openVideo를 부르지 않는다. */
+export async function videoPoster(absPath: string): Promise<Buffer> {
+  const file = posterFile(await videoKey(absPath));
+  try {
+    const hit = await fs.readFile(file);
+    if (hit.length > 0) {
+      const now = new Date();
+      await fs.utimes(file, now, now).catch(() => undefined);
+      return hit;
+    }
+  } catch {
+    // 없으면 만든다
+  }
+
+  const { duration } = await probe(absPath);
+  const at = duration > 1 ? 1 : duration / 2;
+  const chunks: Buffer[] = [];
+  await runFfmpeg([
+    '-ss', at.toFixed(3), '-i', absPath, '-map', '0:v:0', '-frames:v', '1',
+    '-vf', `scale=${POSTER_SIZE}:${POSTER_SIZE}:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuvj420p`,
+    '-c:v', 'mjpeg', '-q:v', '4', '-f', 'image2pipe', 'pipe:1',
+  ], { timeoutMs: PROBE_TIMEOUT_MS, onStdout: (c) => chunks.push(c) });
+  const out = Buffer.concat(chunks);
+  if (out.length === 0) throw new VideoError(NOT_VIDEO);
+
+  // 캐시는 있으면 좋은 것이다: 쓰지 못해도 그림은 돌려준다.
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  try {
+    assertWritable(file, cacheRoots());
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(tmp, out);
+    await fs.rename(tmp, file);
+  } catch {
+    await fs.rm(tmp, { force: true }).catch(() => undefined);
+  }
+  return out;
+}
+
+/** 마지막으로 쓴 지 maxAgeDays(기본 30일)가 지난 영상 캐시(펼친 폴더, 포스터, 남은 임시 폴더)를 지운다. */
+export async function pruneVideoCache(maxAgeDays = 30): Promise<void> {
+  const root = cacheRoot();
+  const cutoff = Date.now() - maxAgeDays * DAY_MS;
+  let entries: import('node:fs').Dirent[];
+  try {
+    entries = await fs.readdir(root, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const full = path.join(root, entry.name);
+    try {
+      if (entry.isDirectory()) {
+        const key = entry.name.startsWith(TEMP_PREFIX) ? entry.name.slice(TEMP_PREFIX.length, TEMP_PREFIX.length + 40) : entry.name;
+        if (opening.has(key)) continue;
+        // 다 만든 폴더는 sheet.json이 마지막 사용 시각을 담는다. 없으면(반쯤 만든 폴더, 남은 임시 폴더) 폴더 자체의 시각.
+        const st = await fs.stat(path.join(full, 'sheet.json')).catch(() => fs.stat(full));
+        if (st.mtimeMs >= cutoff) continue;
+        assertWritable(full, cacheRoots());
+        opened.delete(entry.name);
+        await fs.rm(full, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      } else if (entry.name.startsWith('poster-')) {
+        if ((await fs.stat(full)).mtimeMs >= cutoff) continue;
+        assertWritable(full, cacheRoots());
+        await fs.rm(full, { force: true });
+      }
+    } catch {
+      // 정리는 다음에 다시 할 수 있다.
+    }
+  }
+}
