@@ -225,6 +225,7 @@ ol {
   outline: none;
 }
 .step-lead {
+  word-break: keep-all;
   max-width: 56ch;
   color: var(--text-dim);
   font-size: var(--fs-14);
@@ -446,6 +447,7 @@ ol {
 }
 .picker-club {
   padding-left: 12px;
+  line-height: 36px;
 }
 .picker-main {
   flex: 1;
