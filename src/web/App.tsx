@@ -10,8 +10,9 @@ import { AssetPane, DRAG_TYPE } from './AssetPane';
 import { ExportDialog } from './ExportDialog';
 import { Icon } from './Icon';
 import { Inspector } from './Inspector';
+import { Minimap } from './Minimap';
 import { Setup } from './Setup';
-import { findSelection, isTextField, StoryPane, toPhotoInputs, type Selection } from './StoryPane';
+import { findSelection, isTextField, StoryPane, withEndLogo, type Selection } from './StoryPane';
 import { useStory } from './useStory';
 import { useZoom } from './useZoom';
 import { ZoomBar } from './ZoomBar';
@@ -122,6 +123,7 @@ export function App(): React.JSX.Element {
 }
 
 const NO_MEMBERS: string[] = [];
+const STAGE_PAD = 32; // app.css의 .stage 위 여백과 같다
 
 /** 편집 화면의 틀: 위에 머리줄(활동 이름, 저장 상태, 되돌리기, 저장), 아래에 아이콘 띠 | 자료 칸 | 작업 면. */
 export function Editor(props: {
@@ -144,18 +146,28 @@ export function Editor(props: {
   const [insertRequest, setInsertRequest] = useState<{ key: number; refs: AssetRef[] } | null>(null);
   const zoom = useZoom(activity, stageWidth, story?.width ?? 1200);
   const ready = story !== null && assets !== null;
+  const [total, setTotal] = useState(0);
+  const [scroll, setScroll] = useState({ top: 0, height: 0 });
+  const onGeometry = useCallback((g: { total: number }) => setTotal(g.total), []);
+  const readScroll = useCallback(() => {
+    const el = stage.current;
+    if (el) setScroll((prev) => (prev.top === el.scrollTop && prev.height === el.clientHeight ? prev : { top: el.scrollTop, height: el.clientHeight }));
+  }, []);
 
   // 작업 면의 폭: 처음 배율(폭에 맞추기)을 정하는 데 쓴다.
   useLayoutEffect(() => {
     const el = stage.current;
     if (!el) return;
-    const read = () => setStageWidth(el.clientWidth);
+    const read = () => {
+      setStageWidth(el.clientWidth);
+      readScroll();
+    };
     read();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(read);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [ready]);
+  }, [ready, readScroll]);
   const [selected, setSelected] = useState<Selection>(null);
   const [pending, setPending] = useState<AssetRef[]>([]);
   const [clearPick, setClearPick] = useState(0);
@@ -240,6 +252,16 @@ export function Editor(props: {
     setInsertRequest((prev) => ({ key: (prev?.key ?? 0) + 1, refs }));
   }, []);
 
+  // 미니맵은 작은 사본으로 그린다(자료 칸이 쓰는 것과 같은 사본).
+  const miniCtx = useMemo<RenderCtx>(() => ({ ...ctx, urlFor: (ref) => api.imageUrl(activity, ref, 320) }), [ctx, activity]);
+  const miniStory = useMemo(() => (story === null ? null : withEndLogo(story, ctx)), [story, ctx]);
+  // 종이는 작업 면의 위 여백(STAGE_PAD) 아래에서 시작한다.
+  const view = { top: (scroll.top - STAGE_PAD) / zoom.zoom, height: scroll.height / zoom.zoom };
+  const jumpTo = useCallback((imageY: number) => {
+    const el = stage.current;
+    if (el) el.scrollTop = imageY * zoom.zoom + STAGE_PAD - el.clientHeight / 2;
+  }, [zoom.zoom]);
+
   // 처음 읽기에 실패했을 때만 편집 화면 대신 오류를 보여 준다. 그 뒤의 실패는 한 줄로 알린다.
   const fatal = assetError ?? (story === null ? error : null);
 
@@ -318,7 +340,7 @@ export function Editor(props: {
             </aside>
           )}
           <div className="stage-wrap">
-            <main className="stage" ref={stage} data-slot="story" aria-label="이야기">
+            <main className="stage" ref={stage} data-slot="story" aria-label="이야기" onScroll={readScroll}>
               {story === null || assets === null ? (
                 <p className="pane-empty" aria-busy="true">이야기를 읽는 중입니다.</p>
               ) : (
@@ -334,10 +356,14 @@ export function Editor(props: {
                   writeKey={writeKey}
                   scale={zoom.zoom}
                   insertRequest={insertRequest}
+                  onGeometry={onGeometry}
                 />
               )}
             </main>
             {ready && <ZoomBar zoom={zoom.zoom} onIn={zoom.zoomIn} onOut={zoom.zoomOut} onFit={zoom.fit} />}
+            {ready && miniStory !== null && total > 0 && (
+              <Minimap story={miniStory} ctx={miniCtx} total={total} view={view} onJump={jumpTo} />
+            )}
           </div>
           {/* 임시: 도구 띠(계획 Task 6)가 생기면 없앤다 */}
           {story !== null && live !== null && (
