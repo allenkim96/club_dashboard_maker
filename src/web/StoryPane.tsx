@@ -10,7 +10,9 @@ import { DropSlot, TextEntry } from './DropSlot';
 import { effectiveLayout, FocusDrag, itemAspect } from './FocusDrag';
 import { Icon } from './Icon';
 import { clampLabelCenter, LabelLayer } from './LabelLayer';
+import { barPosition } from './fields';
 import { EASE_OUT, flyPhoto, reducedMotion, slideFrom } from './motion';
+import { Toolbar } from './Toolbar';
 
 export type Selection = { blockId: string; itemId?: string; labelId?: string } | null;
 export type Found = { block: Exclude<Block, { type: 'logo' }>; item?: PhotoItem; label?: Label };
@@ -55,6 +57,7 @@ type DropTarget = { kind: 'slot'; index: number } | { kind: 'block'; blockId: st
 type Entry = { kind: 'insert'; at: number } | { kind: 'edit'; blockId: string };
 type LabelMove = Extract<Command, { type: 'updateLabel' }>;
 
+const NO_MEMBERS: string[] = [];
 const EMPTY_GEO: Geometry = { blocks: {}, items: {}, labels: {}, total: 0 };
 
 /** 글을 빈 줄에서 문단으로 나눈다. 한 줄 바꿈은 문단 안에 남는다. */
@@ -135,8 +138,10 @@ export function StoryPane(props: {
   pendingAssets?: AssetRef[];
   /** 고른 사진을 넣었을 때(끌어 놓기나 "고른 사진 N장 넣기") */
   onPlaced?(): void;
-  /** 설정 칸에서 끄는 중인 값. 답이 올 때까지 종이에 얹어 보여 준다. */
+  /** 밖에서 끄는 중인 값. 답이 올 때까지 종이에 얹어 보여 준다. */
   preview?: Command | null;
+  /** 도구 띠의 회원 이름 딱지 */
+  members?: string[];
   /** 바뀔 때마다 고른 블록 아래(없으면 맨 끝)에 글 쓰기 칸을 연다 */
   writeKey?: number;
   /** 종이를 보여 주는 배율(0.25~1). 저장되는 이미지와는 상관없다. 없으면 1. */
@@ -234,6 +239,13 @@ export function StoryPane(props: {
     const fresh = story.blocks.filter((b) => !pending.before.has(b.id) || b.id === pending.also);
     if (fresh.length === 0) return;
     settle.current = null;
+    // 새 묶음이 화면 밖(긴 이야기의 끝)에 생겼으면 먼저 그리로 간다: 날아가는 사진이 닿을 자리가 보여야 한다.
+    const first = paper.current.querySelector<HTMLElement>(`section[data-block-id="${CSS.escape(fresh[0]!.id)}"]`);
+    const stageBox = root.current?.closest('.stage')?.getBoundingClientRect();
+    const firstBox = first?.getBoundingClientRect();
+    if (first && stageBox && firstBox && firstBox.height > 0 && (firstBox.bottom > stageBox.bottom || firstBox.top < stageBox.top)) {
+      first.scrollIntoView?.({ block: firstBox.height > stageBox.height ? 'start' : 'center' });
+    }
     if (reducedMotion()) return;
     let flights = 0;
     for (const b of fresh) {
@@ -508,6 +520,43 @@ export function StoryPane(props: {
   const editBlock = entry?.kind === 'edit' ? story.blocks.find((b) => b.id === entry.blockId) : undefined;
   const isEmpty = editable.length === 0;
 
+  // ---------- 도구 띠의 자리: 고른 것 위(자리가 없으면 아래), 작업 면 안 ----------
+  const holder = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const [barAt, setBarAt] = useState<{ left: number; top: number; below: boolean } | null>(null);
+  const anchor = selBox ? `${selBox.left},${selBox.top},${selBox.width},${selBox.height}` : '';
+  const placeBar = useCallback(() => {
+    const h = holder.current;
+    const el = bar.current?.querySelector<HTMLElement>('.toolbar');
+    if (!h || !el || anchor === '') return;
+    const [left, top, width, height] = anchor.split(',').map(Number) as [number, number, number, number];
+    const stage = h.closest<HTMLElement>('.stage');
+    const hr = h.getBoundingClientRect();
+    const sr = stage?.getBoundingClientRect();
+    // 종이 기준 자리를 작업 면의 내용 좌표로 옮겨 계산하고, 다시 종이 기준으로 돌려준다.
+    const dx = stage && sr ? hr.left - sr.left + stage.scrollLeft : 0;
+    const dy = stage && sr ? hr.top - sr.top + stage.scrollTop : 0;
+    const at = barPosition(
+      { left: left + dx, top: top + dy, width, height },
+      { width: el.offsetWidth, height: el.offsetHeight },
+      { width: stage?.clientWidth || Infinity, scrollTop: stage?.scrollTop ?? 0, height: stage?.clientHeight ?? 0 },
+    );
+    const next = { left: at.left - dx, top: at.top - dy, below: at.below };
+    setBarAt((p) => (p && p.left === next.left && p.top === next.top && p.below === next.below ? p : next));
+  }, [anchor]);
+  const selKey = selected ? `${selected.blockId}/${selected.itemId ?? ''}/${selected.labelId ?? ''}` : '';
+  useLayoutEffect(placeBar, [placeBar, selKey, s]);
+  useEffect(() => {
+    const stage = holder.current?.closest('.stage');
+    if (!stage || anchor === '') return;
+    stage.addEventListener('scroll', placeBar, { passive: true });
+    window.addEventListener('resize', placeBar);
+    return () => {
+      stage.removeEventListener('scroll', placeBar);
+      window.removeEventListener('resize', placeBar);
+    };
+  }, [placeBar, anchor]);
+
   // 고른 사진 위의 장치: 문서의 사진(끌기의 시작점)과 지금 보이는 사진(손잡이 자리)
   const docItem = found?.item;
   const docBlock = found?.block.type === 'photos' ? (found.block as PhotosBlock) : undefined;
@@ -518,7 +567,7 @@ export function StoryPane(props: {
 
   return (
     <div className="story-pane" ref={root} onClick={() => onSelect(null)}>
-      <div className="paper-holder" style={{ width: `${paperW}px` }} onPointerLeave={() => setHover(null)}>
+      <div className="paper-holder" ref={holder} style={{ width: `${paperW}px` }} onPointerLeave={() => setHover(null)}>
         <BlockHandles
           blockTops={blockTops}
           end={endY}
@@ -660,6 +709,23 @@ export function StoryPane(props: {
             />
           )}
         </div>
+        {selected && entry === null && (
+          <div
+            className={`toolbar-anchor${barAt?.below ? ' is-below' : ''}`}
+            ref={bar}
+            style={barAt ? { left: `${barAt.left}px`, top: `${barAt.top}px` } : { left: 0, top: 0, visibility: 'hidden' }}
+          >
+            <Toolbar
+              story={story}
+              selected={selected}
+              members={props.members ?? NO_MEMBERS}
+              run={run}
+              onSelect={onSelect}
+              assets={ctx.assets}
+              onEditText={(blockId) => setEntry({ kind: 'edit', blockId })}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

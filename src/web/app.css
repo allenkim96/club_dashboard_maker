@@ -557,19 +557,6 @@ ol {
   background: var(--panel);
   border-left: 1px solid var(--edge);
 }
-/* 임시 칸(계획 Task 6에서 없앤다) */
-.col-settings {
-  flex: none;
-  width: 300px;
-  padding: 20px;
-  background: #f4f6f3;
-  color: var(--ink);
-  border-left: 1px solid var(--line);
-}
-.placeholder {
-  color: var(--ink-soft);
-  font-size: var(--fs-13);
-}
 
 /* ---------- 자료 칸 ---------- */
 
@@ -1004,7 +991,7 @@ ol {
   flex: none;
   flex-direction: column;
   align-items: center;
-  width: 88px;
+  width: 100px;
   padding: 16px 0 10px;
   background: #d9dcd8;
   border-left: 1px solid rgba(27, 35, 33, 0.1);
@@ -1016,7 +1003,7 @@ ol {
   min-height: 0;
   width: 100%;
   overflow: hidden;
-  padding: 0 0 0 10px;
+  padding: 2px 0 2px 10px;
 }
 .minimap-map {
   position: relative;
@@ -1270,177 +1257,174 @@ ol {
   outline-offset: 0;
 }
 
-/* ---------- 설정 칸 ---------- */
+/* ---------- 도구 띠와 작은 판 ---------- */
 
-.inspector {
+.toolbar-anchor {
+  position: absolute;
+  z-index: 8;
+  transition: left 180ms var(--ease-out), top 180ms var(--ease-out);
+}
+.toolbar-wrap {
+  position: relative;
+}
+.toolbar {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  height: 44px;
+  padding: 0 5px;
+  white-space: nowrap;
+  animation: bar-in var(--t-mid) var(--ease-out) both;
 }
-.insp-section {
-  padding-bottom: 20px;
+@keyframes bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
 }
-.insp-section + .insp-section {
-  padding-top: 18px;
-  border-top: 1px solid var(--line);
+.toolbar-anchor.is-below .toolbar {
+  animation-name: bar-in-below;
 }
-.insp-title {
-  font-size: var(--fs-18);
-  font-weight: 700;
-  line-height: 1.3;
+@keyframes bar-in-below {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
 }
-.insp-note {
-  margin-top: 4px;
-  font-size: var(--fs-13);
-  color: var(--ink-soft);
+.toolbar .icon-btn {
+  width: 34px;
+  height: 34px;
 }
-.insp-group {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  margin-top: 16px;
-}
-.insp-group > .insp-note {
-  margin-top: -2px;
-}
-.insp-field-label {
-  font-size: var(--fs-13);
-  font-weight: 700;
-}
-.insp-input,
-.insp-select {
-  width: 100%;
-}
-.insp-select {
-  height: 36px;
-  color: var(--ink-soft);
-  cursor: pointer;
-}
-
-/* 배치: 저장될 모양을 작게 그린 단추 */
-.layout-picker {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.bar-btn {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
-  width: 100%;
-}
-.layout-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 8px 8px 6px;
-  border: 1px solid var(--line);
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
   border-radius: var(--radius-control);
-  background: var(--paper);
-  color: var(--ink);
+  background: transparent;
+  color: var(--text);
   font: inherit;
   font-size: var(--fs-13);
-  font-weight: 600;
-  line-height: 1.3;
-  text-align: left;
-  white-space: nowrap;
+  font-weight: 500;
   cursor: pointer;
+}
+.bar-btn:hover {
+  background: var(--raise);
+}
+.bar-btn[aria-expanded='true'] {
+  background: var(--raise);
+  color: var(--go);
+}
+.layout-picker {
+  display: flex;
+  gap: 1px;
+}
+.layout-btn {
+  position: relative;
+  color: var(--text-dim);
 }
 .layout-btn:hover {
-  border-color: rgba(29, 43, 36, 0.3);
+  color: var(--text);
 }
 .layout-btn[aria-pressed='true'] {
-  border-color: var(--blue-tee);
-  box-shadow: inset 0 0 0 1px var(--blue-tee);
-  background: var(--blue-tee-wash);
-  color: var(--blue-tee);
+  color: var(--go);
 }
-.layout-icon {
-  display: block;
-  fill: currentColor;
-  fill-opacity: 0.18;
-  stroke: currentColor;
-  stroke-width: 1.5;
+/* 자동이 지금 풀린 배치: 점 하나 */
+.layout-btn[data-resolved='true']::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: var(--go);
+  animation: pop-in 180ms ease both;
 }
-.layout-icon.is-auto {
-  fill: none;
-  stroke-dasharray: 3 2;
-}
-
-/* 색과 크기 */
-.insp-row {
-  display: grid;
-  grid-template-columns: 52px minmax(0, 1fr) auto;
-  align-items: center;
-  column-gap: 10px;
-  width: 100%;
-  min-height: 32px;
-}
-.insp-label {
-  font-size: var(--fs-13);
-  color: var(--ink-soft);
-}
-.insp-value {
-  min-width: 44px;
-  font-size: var(--fs-13);
-  font-weight: 600;
-  text-align: right;
-}
-.insp-range {
-  width: 100%;
-  accent-color: var(--blue-tee);
-  cursor: pointer;
-}
-.insp-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: 100%;
+.label-input {
+  width: 150px;
+  height: 32px;
+  margin: 0 3px;
 }
 .swatches {
+  display: flex;
+  gap: 6px;
+  padding: 0 6px;
+}
+/* 칩은 이야기 속 글자 색 그대로 보여 준다(화면 장치의 색이 아니다) */
+.swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 50%;
+  cursor: pointer;
+}
+.swatch.is-auto {
+  background: linear-gradient(135deg, #fff 50%, #111 50%);
+}
+.swatch:hover {
+  transform: scale(1.12);
+}
+.swatch[aria-pressed='true'] {
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--pick);
+}
+.size-picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.size-number {
+  width: 62px;
+  height: 32px;
+  padding: 0 6px 0 10px;
+}
+/* 판: 띠 바로 아래에서 펼쳐진다 */
+.title-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  display: grid;
+  gap: 12px;
+  width: 340px;
+  padding: 14px;
+  transform-origin: 40px 0;
+  animation: panel-in var(--t-mid) var(--ease-out) both;
+}
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(-4px);
+  }
+}
+.title-input {
+  width: 100%;
+}
+.member-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
-.swatch {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 10px 0 7px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  background: var(--paper);
-  color: var(--ink);
-  font: inherit;
+.panel-note {
+  color: var(--text-dim);
   font-size: var(--fs-13);
-  font-weight: 600;
-  cursor: pointer;
 }
-.swatch[aria-pressed='true'] {
-  border-color: var(--blue-tee);
-  box-shadow: inset 0 0 0 1px var(--blue-tee);
-  color: var(--blue-tee);
+.panel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
-/* 칩은 이야기 속 글자 색 그대로 보여 준다(화면 장치의 색이 아니다) */
-.swatch-chip {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1px rgba(29, 43, 36, 0.3);
+.panel-row .swatches {
+  padding: 0;
 }
-.swatch-chip.is-auto {
-  background: linear-gradient(135deg, #ffffff 50%, #111111 50%);
-}
-
-/* 지우기: 레드 티 */
-.insp-delete {
-  padding-top: 18px;
-  border-top: 1px solid var(--line);
-}
-.btn-delete {
-  border-color: rgba(212, 53, 43, 0.4);
-  color: var(--red-tee);
-}
-.btn-delete:hover {
-  background: rgba(212, 53, 43, 0.08);
-  border-color: var(--red-tee);
+.panel-lower {
+  justify-self: start;
+  margin: -2px 0 -4px -10px;
+  color: var(--text-dim);
 }
 
 /* ---------- 긴 이미지로 저장 (대화 상자) ---------- */

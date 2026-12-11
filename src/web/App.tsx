@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { indexAssets } from '../core/assetIndex';
 import type { AssetInfo } from '../core/library';
-import type { Command } from '../core/commands';
 import type { AssetRef } from '../core/types';
 import { assetKey, type RenderCtx } from '../render/StoryView';
 import { ActivityPicker, splitActivityName } from './ActivityPicker';
@@ -9,7 +8,6 @@ import { api, explain, type ConfigView } from './api';
 import { AssetPane, DRAG_TYPE } from './AssetPane';
 import { ExportDialog } from './ExportDialog';
 import { Icon } from './Icon';
-import { Inspector } from './Inspector';
 import { Minimap } from './Minimap';
 import { Setup } from './Setup';
 import { findSelection, isTextField, StoryPane, withEndLogo, type Selection } from './StoryPane';
@@ -171,7 +169,6 @@ export function Editor(props: {
   const [selected, setSelected] = useState<Selection>(null);
   const [pending, setPending] = useState<AssetRef[]>([]);
   const [clearPick, setClearPick] = useState(0);
-  const [preview, setPreview] = useState<Command | null>(null);
   const logoVersion = useRef(Date.now());
   const [exporting, setExporting] = useState(false);
   const saveButton = useRef<HTMLButtonElement>(null);
@@ -352,7 +349,7 @@ export function Editor(props: {
                   run={run}
                   pendingAssets={pending}
                   onPlaced={placed}
-                  preview={preview}
+                  members={members}
                   writeKey={writeKey}
                   scale={zoom.zoom}
                   insertRequest={insertRequest}
@@ -365,20 +362,6 @@ export function Editor(props: {
               <Minimap story={miniStory} ctx={miniCtx} total={total} view={view} onJump={jumpTo} />
             )}
           </div>
-          {/* 임시: 도구 띠(계획 Task 6)가 생기면 없앤다 */}
-          {story !== null && live !== null && (
-            <aside className="col col-settings" data-slot="settings" aria-label="블록 설정">
-              <Inspector
-                story={story}
-                selected={live}
-                members={members}
-                run={run}
-                onSelect={setSelected}
-                onPreview={setPreview}
-                assets={ctx.assets}
-              />
-            </aside>
-          )}
         </div>
       )}
     </div>
