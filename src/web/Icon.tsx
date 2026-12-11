@@ -1,0 +1,62 @@
+/** 화면 장치에 쓰는 선 아이콘 한 벌. 24 격자, 굵기 1.7, 색은 글자 색을 따른다. */
+
+const GEAR = 'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z';
+
+const p = (d: string) => <path key={d} d={d} />;
+const r = (x: number, y: number, w: number, h: number, rx = 1) => <rect key={`${x}-${y}-${w}`} x={x} y={y} width={w} height={h} rx={rx} />;
+const c = (cx: number, cy: number, radius: number, solid = false) => (
+  <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r={radius} fill={solid ? 'currentColor' : 'none'} stroke={solid ? 'none' : undefined} />
+);
+
+const SHAPES = {
+  back: [p('M15 6l-6 6 6 6')],
+  image: [r(3, 5, 18, 14, 2), c(8.5, 10, 1.5), p('M21 16l-5-5-8 8')],
+  video: [r(3, 6, 13, 12, 2), p('M16 10.5l5-3v9l-5-3')],
+  type: [p('M5 7V5h14v2'), p('M12 5v14'), p('M9 19h6')],
+  gear: [p(GEAR), c(12, 12, 3)],
+  undo: [p('M9 14L4 9l5-5'), p('M4 9h10.5a5.5 5.5 0 0 1 0 11H11')],
+  redo: [p('M15 14l5-5-5-5'), p('M20 9H9.5a5.5 5.5 0 0 0 0 11H13')],
+  download: [p('M12 3v12'), p('M7 10l5 5 5-5'), p('M5 21h14')],
+  plus: [p('M12 5v14'), p('M5 12h14')],
+  minus: [p('M5 12h14')],
+  grip: [c(9, 6, 1.4, true), c(15, 6, 1.4, true), c(9, 12, 1.4, true), c(15, 12, 1.4, true), c(9, 18, 1.4, true), c(15, 18, 1.4, true)],
+  trash: [p('M3 6h18'), p('M8 6V4h8v2'), p('M6 6l1 14h10l1-14'), p('M10 11v6'), p('M14 11v6')],
+  check: [p('M5 12.5l4.5 4.5L19 7')],
+  user: [c(12, 8, 4), p('M4 21a8 8 0 0 1 16 0')],
+  title: [r(3, 4, 18, 16, 2), p('M7 9h7'), p('M7 13h4')],
+  fit: [p('M4 9V4h5'), p('M20 9V4h-5'), p('M4 15v5h5'), p('M20 15v5h-5')],
+  folder: [p('M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z')],
+  copy: [r(9, 9, 11, 11, 2), p('M5 15V5a2 2 0 0 1 2-2h8')],
+  close: [p('M6 6l12 12'), p('M18 6L6 18')],
+  chevron: [p('M9 6l6 6-6 6')],
+  rotate: [p('M20 11a8 8 0 1 0-2.3 6.3'), p('M20 4v7h-7')],
+  layers: [p('M12 3l9 5-9 5-9-5z'), p('M3 13l9 5 9-5')],
+  'layout-auto': [r(3, 4, 18, 16, 1.5), p('M9 15l3-6 3 6'), p('M10 13h4')],
+  'layout-row': [r(3, 6, 8, 12), r(13, 6, 8, 12)],
+  'layout-column': [r(5, 3, 14, 8), r(5, 13, 14, 8)],
+  'layout-bigTop': [r(3, 3, 18, 10), r(3, 15, 8, 6), r(13, 15, 8, 6)],
+  'layout-grid': [r(3, 3, 8, 8), r(13, 3, 8, 8), r(3, 13, 8, 8), r(13, 13, 8, 8)],
+  'layout-half': [r(3, 3, 9, 18)],
+} as const;
+
+export type IconName = keyof typeof SHAPES;
+
+export function Icon(props: { name: IconName; size?: number }): React.JSX.Element {
+  const size = props.size ?? 18;
+  return (
+    <svg
+      className="icon"
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {SHAPES[props.name]}
+    </svg>
+  );
+}
