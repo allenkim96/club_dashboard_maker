@@ -6,7 +6,7 @@ import type { AssetRef } from '../core/types';
 import { assetKey, type RenderCtx } from '../render/StoryView';
 import { ActivityPicker } from './ActivityPicker';
 import { api, explain, type ConfigView } from './api';
-import { AssetPane } from './AssetPane';
+import { AssetPane, DRAG_TYPE } from './AssetPane';
 import { ExportDialog } from './ExportDialog';
 import { Inspector } from './Inspector';
 import { Setup } from './Setup';
@@ -28,6 +28,28 @@ const writeHash = (name: string | null) => {
   window.location.hash = name === null ? '' : `/${encodeURIComponent(name)}`;
 };
 
+/**
+ * 탐색기에서 파일(또는 다른 곳의 글·주소)을 페이지에 떨어뜨리면 브라우저가 그 파일로 탭을 바꿔 버린다.
+ * 이 도구의 사진 끌기(DRAG_TYPE)가 아닌 것은 페이지 어디에서나 받지 않는다. 돌려준 함수로 푼다.
+ */
+function refuseForeignDrops(): () => void {
+  const foreign = (e: DragEvent) => !Array.from(e.dataTransfer?.types ?? []).includes(DRAG_TYPE);
+  const onOver = (e: DragEvent) => {
+    if (!foreign(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+  };
+  const onDrop = (e: DragEvent) => {
+    if (foreign(e)) e.preventDefault();
+  };
+  window.addEventListener('dragover', onOver);
+  window.addEventListener('drop', onDrop);
+  return () => {
+    window.removeEventListener('dragover', onOver);
+    window.removeEventListener('drop', onDrop);
+  };
+}
+
 export function App(): React.JSX.Element {
   const [config, setConfig] = useState<ConfigView | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -47,6 +69,7 @@ export function App(): React.JSX.Element {
   }, []);
 
   useEffect(load, [load]);
+  useEffect(refuseForeignDrops, []);
 
   useEffect(() => {
     const onHash = () => setActivity(readHash());
