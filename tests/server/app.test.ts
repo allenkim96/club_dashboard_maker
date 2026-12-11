@@ -263,9 +263,125 @@ describe('request guard', () => {
       expect(res.statusCode, origin).toBe(403);
     }
     expect((await app.inject({ url: `${base}/story` })).json().blocks).toEqual([]);
-    const ok = await app.inject({ method: 'POST', url: `${base}/commands`, headers: { origin: 'http://localhost:5173' }, payload: insertText('좋음') });
+    const ok = await app.inject({
+      method: 'POST', url: `${base}/commands`, headers: { host: '127.0.0.1:4300', origin: 'http://127.0.0.1:4300' }, payload: insertText('좋음'),
+    });
     expect(ok.statusCode).toBe(200);
     expect(ok.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  test('a percent-encoded path does not slip past the guard', async () => {
+    const { app, base } = await setup({ photos: [{ name: '빨강.jpg', width: 64, height: 48, color: '#ff0000' }] });
+    const encoded = base.replace('/api/', '/%61pi/');
+    const evil = { host: 'evil.example:4300' };
+    for (const url of ['/%61pi/config', '/%61pi/dirs?path=', `${encoded}/story`, `${encoded}/image?root=activity&path=${encodeURIComponent('빨강.jpg')}&size=320`]) {
+      const res = await app.inject({ url, headers: evil });
+      expect(res.statusCode, url).toBe(403);
+      expect(res.json()).toEqual({ error: expect.any(String) });
+    }
+    // 같은 길로 이 PC의 Host와 바깥 Origin이 오면 명령도 막고 이야기는 그대로다.
+    const post = await app.inject({
+      method: 'POST', url: `${encoded}/commands`, headers: { host: '127.0.0.1:4300', origin: 'https://evil.example' }, payload: insertText('해킹'),
+    });
+    expect(post.statusCode).toBe(403);
+    const hostOnly = await app.inject({ method: 'POST', url: `${encoded}/commands`, headers: evil, payload: insertText('해킹') });
+    expect(hostOnly.statusCode).toBe(403);
+    expect((await app.inject({ url: `${base}/story` })).json()).toMatchObject({ rev: 0, blocks: [] });
+  });
+
+  test('the guard also covers paths that match no route and the page files', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), '웹 파일 '));
+    temps.push(dir);
+    await fs.writeFile(path.join(dir, 'index.html'), '<html>화면</html>');
+    const app = await newApp({ webRoot: dir });
+    for (const url of ['/', '/index.html', '/api/nothing', '/%2e%2e/x']) {
+      expect((await app.inject({ url, headers: { host: 'evil.example' } })).statusCode, url).toBe(403);
+    }
+    expect((await app.inject({ url: '/', headers: { host: '127.0.0.1:4300' } })).statusCode).toBe(200);
+  });
+
+  test('Origin must be this server itself: another local port is refused', async () => {
+    const { app, base } = await setup();
+    const headers = (origin: string) => ({ host: '127.0.0.1:4300', origin });
+    for (const origin of ['http://localhost:3000', 'http://127.0.0.1:4301', 'http://localhost:4300', 'https://127.0.0.1:4300']) {
+      const res = await app.inject({ method: 'POST', url: `${base}/commands`, headers: headers(origin), payload: insertText('다른 앱') });
+      expect(res.statusCode, origin).toBe(403);
+    }
+    const undo = await app.inject({ method: 'POST', url: `${base}/undo`, headers: headers('http://localhost:3000') });
+    expect(undo.statusCode).toBe(403);
+    expect((await app.inject({ url: `${base}/story` })).json().blocks).toEqual([]);
+    // localhost로 연 화면은 localhost가 자기 자신이다.
+    const self = await app.inject({
+      method: 'POST', url: `${base}/commands`, headers: { host: 'localhost:4300', origin: 'http://localhost:4300' }, payload: insertText('자기 화면'),
+    });
+    expect(self.statusCode).toBe(200);
+  });
+
+  test('origins listed in CLUB_POST_MAKER_DEV_ORIGINS are accepted (Vite dev server)', async () => {
+    const c = await club();
+    await writeUserConfig({ clubRoot: c.roots.clubRoot });
+    const before = process.env.CLUB_POST_MAKER_DEV_ORIGINS;
+    process.env.CLUB_POST_MAKER_DEV_ORIGINS = ' http://127.0.0.1:5173 , http://localhost:5173';
+    try {
+      const app = await newApp();
+      const ask = (origin: string) => app.inject({ url: '/api/config', headers: { host: '127.0.0.1:4300', origin } });
+      expect((await ask('http://127.0.0.1:5173')).statusCode).toBe(200);
+      expect((await ask('http://localhost:5173')).statusCode).toBe(200);
+      expect((await ask('http://localhost:5174')).statusCode).toBe(403);
+    } finally {
+      if (before === undefined) delete process.env.CLUB_POST_MAKER_DEV_ORIGINS;
+      else process.env.CLUB_POST_MAKER_DEV_ORIGINS = before;
+    }
+    // 목록이 없으면 개발 서버 주소도 남이다.
+    const plain = await newApp();
+    expect((await plain.inject({ url: '/api/config', headers: { host: '127.0.0.1:4300', origin: 'http://127.0.0.1:5173' } })).statusCode).toBe(403);
+  });
+
+  test('Sec-Fetch-Site cross-site and same-site are refused; same-origin and none pass', async () => {
+    const { app, base } = await setup({ photos: [{ name: '빨강.jpg', width: 64, height: 48, color: '#ff0000' }] });
+    const url = `${base}/image?root=activity&path=${encodeURIComponent('빨강.jpg')}&size=320`;
+    const ask = (site: string) => app.inject({ url, headers: { host: '127.0.0.1:4300', 'sec-fetch-site': site } });
+    expect((await ask('cross-site')).statusCode).toBe(403);
+    expect((await ask('same-site')).statusCode).toBe(403);
+    expect((await ask('whatever')).statusCode).toBe(403);
+    expect((await ask('same-origin')).statusCode).toBe(200);
+    expect((await ask('none')).statusCode).toBe(200);
+    const post = await app.inject({
+      method: 'POST', url: `${base}/commands`, headers: { host: '127.0.0.1:4300', 'sec-fetch-site': 'cross-site' }, payload: insertText('해킹'),
+    });
+    expect(post.statusCode).toBe(403);
+    expect((await app.inject({ url: `${base}/story` })).json().blocks).toEqual([]);
+  });
+
+  test('network (UNC) and drive-less paths are refused for dirs and config', async () => {
+    const c = await club();
+    const app = await newApp();
+    for (const p of ['\\\\evil-host\\share', '//evil-host/share', '\\\\?\\C:\\Windows', '\\Windows', '/Windows', 'C:Windows']) {
+      const dirs = await app.inject({ url: `/api/dirs?path=${encodeURIComponent(p)}` });
+      expect(dirs.statusCode, p).toBe(400);
+      expect(dirs.json().error, p).toMatch(/드라이브/);
+      const put = await app.inject({ method: 'PUT', url: '/api/config', payload: { clubRoot: p } });
+      expect(put.statusCode, p).toBe(400);
+      expect(put.json().error, p).toMatch(/드라이브/);
+    }
+    expect((await readUserConfig()).clubRoot).toBeNull();
+    // 드라이브 문자로 시작하는 경로는 그대로 된다(한글과 공백 포함).
+    expect((await app.inject({ url: `/api/dirs?path=${encodeURIComponent(c.roots.clubRoot)}` })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'PUT', url: '/api/config', payload: { clubRoot: c.roots.clubRoot } })).statusCode).toBe(200);
+  });
+
+  test('one story store per activity folder, whatever the letter case in the address', async () => {
+    const { app, activity } = await setup();
+    const lower = `/api/activities/${encodeURIComponent(activity.toLowerCase().replace('cc', 'cC'))}`;
+    const upper = `/api/activities/${encodeURIComponent(activity)}`;
+    // 두 주소로 번갈아 동시에 보낸다: 저장소가 하나면 하나씩 실행되어 모두 남는다.
+    const sends = Array.from({ length: 12 }, (_, i) =>
+      app.inject({ method: 'POST', url: `${i % 2 ? lower : upper}/commands`, payload: insertText(`글 ${i}`) }));
+    const results = await Promise.all(sends);
+    expect(results.map((r) => r.statusCode)).toEqual(Array(12).fill(200));
+    const story = (await app.inject({ url: `${upper}/story` })).json();
+    expect(story.blocks).toHaveLength(12);
+    expect(story.rev).toBe(12);
   });
 });
 

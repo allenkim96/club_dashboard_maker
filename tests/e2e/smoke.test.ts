@@ -166,6 +166,25 @@ test('whole flow on a Korean-path club folder', async () => {
       for (let c = 0; c < 3; c++) expect(Math.abs(got[c]! - want[c]!), `${f.name} 색`).toBeLessThan(24);
     }
 
+    // 약속 3: 이 도구의 화면이 아닌 곳(다른 출처)에서는 사진을 읽지 못한다. 같은 출처의 화면은 읽는다.
+    const port = (app.server.address() as net.AddressInfo).port;
+    const imagePath = `${activityApi}/image?root=activity&path=${encodeURIComponent(PHOTOS[0]!.name)}&size=320`;
+    const loadImage = (src: string) => page.evaluate((u) => new Promise<boolean>((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(true);
+      img.onerror = () => resolve(false);
+      img.src = u;
+    }), src);
+    expect(await loadImage(`${base}${imagePath}&own=1`)).toBe(true);
+    const foreign = `http://localhost:${port}${imagePath}&foreign=1`; // 127.0.0.1에서 연 화면에게 localhost는 다른 출처다
+    const outcome = new Promise<string>((resolve) => {
+      page.on('response', (r) => r.url() === foreign && resolve(`status ${r.status()}`));
+      page.on('requestfailed', (r) => r.url() === foreign && resolve(`failed ${r.failure()?.errorText ?? ''}`));
+    });
+    expect(await loadImage(foreign)).toBe(false);
+    // 서버가 403을 보내면 Chrome은 그림 요청의 JSON 답을 ORB로 막는다(failed). 검사 전에는 'status 200'이었다.
+    expect(await outcome).toMatch(/^(status 403|failed )/);
+
     // 약속 2: 원본은 이름도 내용도 그대로이고, 새로 생긴 것은 등록 폴더뿐이다.
     expect(await snapshot(activityDir)).toEqual(before);
     expect((await fs.readdir(activityDir)).sort()).toEqual([...namesBefore, '등록'].sort());

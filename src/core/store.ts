@@ -16,7 +16,11 @@ const isMissing = (e: unknown) => (e as NodeJS.ErrnoException)?.code === 'ENOENT
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const capped = (list: Story[]) => list.slice(-HISTORY_LIMIT);
 
-/** 파일 기반 문서 저장소. 모든 작업은 파일을 새로 읽고, 되돌리기 기록도 파일에 둔다(여러 프로세스가 같은 폴더를 쓸 수 있다). */
+/**
+ * 파일 기반 문서 저장소. 모든 작업은 파일을 새로 읽고, 되돌리기 기록도 파일에 둔다.
+ * 작업은 인스턴스 하나 안에서만 하나씩 실행된다. 같은 폴더에 인스턴스(또는 프로세스)가 둘이면
+ * 읽기→쓰기 사이에 서로 끼어들어 한쪽의 변경을 잃을 수 있으므로, 폴더 하나에는 인스턴스 하나만 쓴다.
+ */
 export class StoryStore {
   private queue: Promise<unknown> = Promise.resolve();
 

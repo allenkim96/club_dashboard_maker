@@ -30,14 +30,37 @@ class HttpError extends Error {
   }
 }
 
-const hostnameOf = (value: string | undefined, kind: 'host' | 'origin'): string | null => {
+/** Host 머리글을 URL로 읽는다. 읽지 못하면 null. */
+const hostUrl = (value: string | undefined): URL | null => {
   if (!value) return null;
   try {
-    return new URL(kind === 'host' ? `http://${value}` : value).hostname;
+    return new URL(`http://${value}`);
   } catch {
     return null;
   }
 };
+
+const originOf = (value: string): string | null => {
+  try {
+    return new URL(value).origin;
+  } catch {
+    return null;
+  }
+};
+
+/** 개발 서버(Vite) 주소처럼 따로 허용할 Origin 목록. 쉼표로 나눈다. */
+const devOriginsFromEnv = (): Set<string> =>
+  new Set((process.env.CLUB_POST_MAKER_DEV_ORIGINS ?? '').split(',').map((s) => originOf(s.trim())).filter((o): o is string => o !== null));
+
+const ALLOWED_FETCH_SITES = new Set(['same-origin', 'none']);
+const DRIVE_PATH_MESSAGE = '이 PC의 드라이브 경로(예: D:\\동호회)만 쓸 수 있습니다';
+
+/** 이 PC의 드라이브 문자로 시작하는 절대 경로인가. 네트워크 경로(\\host, //host)와 드라이브 없는 경로는 아니다. */
+function isLocalDrivePath(p: string): boolean {
+  if (p.includes('\0')) return false;
+  if (process.platform === 'win32') return /^[A-Za-z]:[\\/]/.test(p);
+  return p.startsWith('/') && !p.startsWith('//');
+}
 
 const isDir = (p: string) => fs.stat(p).then((s) => s.isDirectory(), () => false);
 
@@ -86,14 +109,19 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   });
 
   // ---------- 요청 검사: 이 PC의 이 도구 화면만 허용한다 ----------
+  // 주소 모양과 상관없이 모든 요청에 한다(라우터는 %61pi처럼 인코딩된 경로도 풀어서 맞춘다).
+  const devOrigins = devOriginsFromEnv();
   app.addHook('onRequest', async (req) => {
-    if (!req.raw.url?.startsWith('/api')) return;
-    const host = hostnameOf(req.headers.host, 'host');
-    if (host === null || !ALLOWED_HOSTNAMES.has(host)) throw new HttpError(403, '허용되지 않은 접근입니다');
-    if (req.headers.origin !== undefined) {
-      const origin = hostnameOf(req.headers.origin, 'origin');
-      if (origin === null || !ALLOWED_HOSTNAMES.has(origin)) throw new HttpError(403, '허용되지 않은 접근입니다');
+    const refuse = () => new HttpError(403, '허용되지 않은 접근입니다');
+    const host = hostUrl(req.headers.host);
+    if (host === null || !ALLOWED_HOSTNAMES.has(host.hostname)) throw refuse();
+    const origin = req.headers.origin;
+    if (origin !== undefined) {
+      const o = originOf(origin);
+      if (o === null || (o !== host.origin && !devOrigins.has(o))) throw refuse();
     }
+    const site = req.headers['sec-fetch-site'];
+    if (site !== undefined && !ALLOWED_FETCH_SITES.has(String(site))) throw refuse();
   });
 
   app.setErrorHandler((err: Error & { statusCode?: number }, req, reply) => {
@@ -137,8 +165,10 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     return { clubRoot, activityDir };
   }
 
+  // 폴더 하나에 저장소 하나: Windows는 경로의 대소문자를 가리지 않으므로 키도 가리지 않는다.
   const storeFor = (roots: Roots): StoryStore => {
-    const key = path.resolve(roots.activityDir);
+    const resolved = path.resolve(roots.activityDir);
+    const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
     let s = stores.get(key);
     if (!s) {
       s = new StoryStore(roots);
@@ -158,7 +188,8 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
 
   app.put('/api/config', async (req) => {
     const { clubRoot } = parse(PutConfigBody, req.body, '폴더 경로가 올바르지 않습니다');
-    if (!path.isAbsolute(clubRoot) || !(await isDir(clubRoot))) throw new HttpError(400, '폴더를 찾을 수 없습니다');
+    if (!isLocalDrivePath(clubRoot)) throw new HttpError(400, DRIVE_PATH_MESSAGE);
+    if (!(await isDir(clubRoot))) throw new HttpError(400, '폴더를 찾을 수 없습니다');
     await writeUserConfig({ clubRoot: path.resolve(clubRoot) });
     return configView();
   });
@@ -172,7 +203,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
       const found = await Promise.all(letters.map(async (l) => ((await isDir(`${l}:\\`)) ? `${l}:\\` : null)));
       return { path: '', parent: null, dirs: found.filter((d): d is string => d !== null) };
     }
-    if (!path.isAbsolute(p)) throw new HttpError(400, '폴더 경로가 올바르지 않습니다');
+    if (!isLocalDrivePath(p)) throw new HttpError(400, DRIVE_PATH_MESSAGE);
     let entries;
     try {
       entries = await fs.readdir(p, { withFileTypes: true });
