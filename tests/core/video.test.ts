@@ -302,7 +302,11 @@ async function tree(dir: string): Promise<Map<string, number>> {
   return out;
 }
 const cutsListing = async () => (await fs.readdir(cutsDir(roots.activityDir)).catch(() => [] as string[])).sort();
-const shortHash = (p: string) => crypto.createHash('sha1').update(p).digest('hex').slice(0, 6);
+/** 컷 이름의 해시: 영상의 root, 상대 경로, 바이트 수, 고친 시각. */
+async function cutHash(ref: AssetRef): Promise<string> {
+  const st = await fs.stat(resolveAsset(ref, roots));
+  return crypto.createHash('sha1').update(JSON.stringify([ref.root, ref.path, st.size, st.mtimeMs])).digest('hex').slice(0, 6);
+}
 
 test('extracts the frames the preview showed, at original size', async () => {
   const cuts = await extractCuts(roots, markedRef, [10, 45, 80]);
@@ -329,7 +333,7 @@ test('cut file names carry the video name, a path hash and the frame', async () 
   const [c] = await extractCuts(roots, { root: 'activity', path: '영상 모음/스윙 01.mp4' }, [45]);
   expect(c!.src.root).toBe('activity');
   expect(c!.src.path).toMatch(/^등록\/_도구\/컷\/스윙 01-[0-9a-f]{6}-f00045\.jpg$/);
-  expect(c!.src.path).toBe(`등록/_도구/컷/스윙 01-${shortHash('영상 모음/스윙 01.mp4')}-f00045.jpg`);
+  expect(c!.src.path).toBe(`등록/_도구/컷/스윙 01-${await cutHash({ root: 'activity', path: '영상 모음/스윙 01.mp4' })}-f00045.jpg`);
   expect(resolveAsset(c!.src, roots)).toBe(path.join(cutsDir(roots.activityDir), path.basename(c!.src.path)));
   // 이름이 같은 다른 영상의 컷은 다른 파일이다.
   const [other] = await extractCuts(roots, { root: 'activity', path: '다른 날/스윙 01.mp4' }, [45]);
@@ -441,3 +445,61 @@ test('a stopped extraction leaves no half-written cut behind', async () => {
   const cuts = await extractCuts(roots, ref, [100, 110, 119]);
   expect(cuts.map((c) => [c.width, c.height])).toEqual([[720, 1280], [720, 1280], [720, 1280]]);
 }, 60_000);
+
+test('a video replaced in place gets new cuts from its new frames', async () => {
+  const name = '교체 replaced.mp4';
+  const ref: AssetRef = { root: 'activity', path: `${CLIPS}/${name}` };
+  const clips = path.join(roots.activityDir, CLIPS);
+  await makeVideo(clips, { ...still(90), name });
+  const old = await extractCuts(roots, ref, [10, 45]);
+  const oldFiles = old.map((c) => resolveAsset(c.src, roots));
+  const oldState = await Promise.all(oldFiles.map(async (f) => [(await fs.stat(f)).mtimeMs, await sha1(f)]));
+
+  // 같은 경로에 다른 영상(다른 내용, 다른 크기와 시각)을 덮어쓴다.
+  await new Promise((r) => setTimeout(r, 20));
+  await makeVideo(clips, { ...marked, name });
+  const fresh = await extractCuts(roots, ref, [10, 45]);
+  for (const [k, i] of [10, 45].entries()) {
+    expect(fresh[k]!.src.path).not.toBe(old[k]!.src.path);
+    expect(fresh[k]!.src.path).toMatch(/^등록\/_도구\/컷\/교체 replaced-[0-9a-f]{6}-f000(10|45)\.jpg$/);
+    expect(await frameIndexOf(await fs.readFile(resolveAsset(fresh[k]!.src, roots)))).toBe(i);
+  }
+  // 옛 컷은 건드리지 않는다.
+  expect(await Promise.all(oldFiles.map(async (f) => [(await fs.stat(f)).mtimeMs, await sha1(f)]))).toEqual(oldState);
+});
+
+test('a club-root video and an activity video with the same relative path get different cut names', async () => {
+  const rel = `${CLIPS}/같은 이름 same.mp4`;
+  const inActivity = await makeVideo(path.join(roots.activityDir, CLIPS), { ...marked, name: '같은 이름 same.mp4' });
+  const inClub = path.join(roots.clubRoot, rel);
+  await fs.mkdir(path.dirname(inClub), { recursive: true });
+  await fs.copyFile(inActivity, inClub);
+  const when = new Date(2026, 4, 24, 12, 0, 0);
+  await fs.utimes(inActivity, when, when);
+  await fs.utimes(inClub, when, when);
+
+  const [a] = await extractCuts(roots, { root: 'activity', path: rel }, [12]);
+  const [c] = await extractCuts(roots, { root: 'club', path: rel }, [12]);
+  expect(a!.src.path).not.toBe(c!.src.path);
+  for (const cut of [a!, c!]) {
+    expect(cut.src.root).toBe('activity');
+    expect(await frameIndexOf(await fs.readFile(resolveAsset(cut.src, roots)))).toBe(12);
+  }
+});
+
+test('an empty or broken file under a cut name is replaced by a valid cut', async () => {
+  const [empty, garbage] = await extractCuts(roots, markedRef, [7, 8]);
+  const files = [empty!, garbage!].map((c) => resolveAsset(c.src, roots));
+  await fs.writeFile(files[0]!, '');
+  await fs.writeFile(files[1]!, 'not a jpeg at all');
+
+  const again = await extractCuts(roots, markedRef, [7, 8]);
+  expect(again.map((c) => c.src.path)).toEqual([empty!.src.path, garbage!.src.path]);
+  for (const [k, i] of [7, 8].entries()) {
+    const meta = await sharp(files[k]!).metadata();
+    expect([meta.format, meta.width, meta.height]).toEqual(['jpeg', 180, 320]);
+    expect([again[k]!.width, again[k]!.height]).toEqual([180, 320]);
+    expect(await frameIndexOf(await fs.readFile(files[k]!))).toBe(i);
+  }
+  expect((await cutsListing()).filter((n) => n.startsWith('.'))).toEqual([]);
+});

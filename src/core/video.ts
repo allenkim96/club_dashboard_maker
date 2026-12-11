@@ -26,6 +26,7 @@ const OUT_OF_RANGE = '영상 길이를 벗어난 프레임은 볼 수 없습니�
 const CUT_COUNT = '컷은 한 번에 1~6개까지 뽑을 수 있습니다.';
 const CUT_RANGE = '영상 길이를 벗어난 컷입니다.';
 const CUT_DUPLICATE = '같은 프레임을 두 번 고를 수 없습니다. 다른 프레임을 고르세요.';
+const CUT_UNSAVED = '컷을 저장하지 못했습니다. 다시 시도하세요.';
 
 const ANALYSIS_WIDTH = 64;
 const POSTER_SIZE = 320;
@@ -264,14 +265,27 @@ export async function previewFrame(absPath: string, index: number): Promise<Buff
 /** 이야기 문서에 들어가는 컷: src는 활동 폴더의 '등록/_도구/컷/<이름>', t는 초(프레임 번호 / 30, 소수 셋째 자리). */
 export type CutFile = { src: AssetRef; t: number; width: number; height: number };
 
-/** <영상 이름(확장자 뺌)>-<sha1(video.path) 앞 6자>-f<다섯 자리 프레임 번호>.jpg. 이름이 같은 다른 영상의 컷과 섞이지 않는다. */
-function cutName(video: AssetRef, frame: number): string {
-  const hash = crypto.createHash('sha1').update(video.path).digest('hex').slice(0, 6);
+/**
+ * <영상 이름(확장자 뺌)>-<해시 앞 6자>-f<다섯 자리 프레임 번호>.jpg. 해시는 root, 상대 경로, 바이트 수, 고친 시각을 담는다:
+ * 이름이 같은 다른 영상(다른 폴더, 동호회 폴더)이나 같은 자리에 새로 덮어쓴 영상의 컷과 섞이지 않는다.
+ * 절대 경로는 넣지 않는다(다른 PC에서는 같은 드라이브 폴더가 다른 드라이브 문자에 붙는다).
+ */
+function cutName(video: AssetRef, st: { size: number; mtimeMs: number }, frame: number): string {
+  const hash = crypto.createHash('sha1').update(JSON.stringify([video.root, video.path, st.size, st.mtimeMs])).digest('hex').slice(0, 6);
   return `${path.posix.parse(video.path).name}-${hash}-f${String(frame).padStart(5, '0')}.jpg`;
 }
 
-async function exists(p: string): Promise<boolean> {
-  return fs.access(p).then(() => true, () => false);
+/** 쓸 수 있는 컷이면 크기, 없거나 비었거나 그림으로 읽히지 않으면(동기화 충돌, 깨진 파일) null. */
+async function readCut(file: string): Promise<{ width: number; height: number } | null> {
+  try {
+    // 파일을 직접 열지 않고 버퍼로 읽는다: 열린 채로 남아 다음 이름 바꾸기를 막지 않게 한다.
+    const data = await fs.readFile(file);
+    if (data.length === 0) return null;
+    const meta = await sharp(data).metadata();
+    return meta.format === 'jpeg' && meta.width > 0 && meta.height > 0 ? { width: meta.width, height: meta.height } : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -298,8 +312,8 @@ async function writeCuts(roots: Roots, absVideo: string, frames: number[], targe
     if (sizes.some((s) => s === 0)) throw new VideoError(NOT_VIDEO, { cause: `expected ${frames.length} cuts` });
     for (const [k, target] of targets.entries()) {
       assertWritable(target, roots);
-      if (await exists(target)) continue; // 그사이 다른 요청이 같은 컷을 놓았다
-      await renameWithRetry(made[k]!, target);
+      if (await readCut(target)) continue; // 그사이 다른 요청이 같은 컷을 놓았다
+      await renameWithRetry(made[k]!, target); // 비었거나 깨진 파일이 있으면 한 번에 바꿔 놓는다
     }
   } finally {
     await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined);
@@ -320,20 +334,21 @@ export async function extractCuts(roots: Roots, video: AssetRef, frames: number[
 
   const dir = cutsDir(roots.activityDir);
   const relDir = path.relative(path.resolve(roots.activityDir), dir).split(path.sep).join('/');
-  const names = frames.map((f) => cutName(video, f));
+  const st = await fs.stat(abs);
+  const names = frames.map((f) => cutName(video, st, f));
   const targets = names.map((n) => path.join(dir, n));
 
-  const have = await Promise.all(targets.map(exists));
+  const have = await Promise.all(targets.map(readCut));
   const missing = frames.map((f, k) => ({ f, target: targets[k]! })).filter((_, k) => !have[k]).sort((a, b) => a.f - b.f);
   if (missing.length > 0) await writeCuts(roots, abs, missing.map((m) => m.f), missing.map((m) => m.target));
 
   return Promise.all(frames.map(async (f, k): Promise<CutFile> => {
-    const meta = await sharp(targets[k]!).metadata();
+    const size = have[k] ?? await readCut(targets[k]!);
+    if (!size) throw new VideoError(CUT_UNSAVED);
     return {
       src: { root: 'activity', path: `${relDir}/${names[k]}` },
       t: Math.round((f / PREVIEW_FPS) * 1000) / 1000,
-      width: meta.width,
-      height: meta.height,
+      ...size,
     };
   }));
 }
