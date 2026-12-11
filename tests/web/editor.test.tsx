@@ -208,3 +208,69 @@ describe('Editor and gif blocks', () => {
     expect(document.querySelector('.paper section[data-block-id="g1"] img')).toBeNull();
   });
 });
+
+describe('Editor and the film strip', () => {
+  const VIDEO: AssetInfo = { ...photo('스윙 1.mp4'), kind: 'video', width: 0, height: 0, topLuma: null };
+  const SHEET = {
+    key: 'k1', frameCount: 300, fps: 30 as const, duration: 10, width: 1080, height: 1920, previewWidth: 270, previewHeight: 480,
+    motion: new Array<number>(300).fill(0), candidates: [60, 90, 120, 150, 180],
+  };
+  const logo = { id: 'logo', type: 'logo' as const };
+  const base = (blocks: Story['blocks'], rev = 1): Story => ({ version: 1, rev, title: ACTIVITY, width: 1200, exports: [], blocks });
+  const text = { id: 't1', type: 'text' as const, paragraphs: ['첫 문단'] };
+
+  test('연속 컷으로 넣기 puts the cuts at the end before the logo, closes the strip and selects the new block', async () => {
+    HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    };
+    const user = userEvent.setup();
+    const cutPath = (f: number) => `등록/_도구/컷/스윙 1-abcdef-f${String(f).padStart(5, '0')}.jpg`;
+    const cuts = SHEET.candidates.map((f) => ({ src: ref(cutPath(f)), t: f / 30, width: 1080, height: 1920 }));
+    const cutAssets = cuts.map((c): AssetInfo => ({ ...photo(c.src.path), ref: c.src, kind: 'cut', takenAt: null }));
+    const assets = vi.spyOn(api, 'assets').mockResolvedValueOnce([photo('a.jpg'), VIDEO]).mockResolvedValue([photo('a.jpg'), VIDEO, ...cutAssets]);
+    vi.spyOn(api, 'story').mockResolvedValue(base([text, logo]));
+    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'videoSheet').mockResolvedValue(SHEET);
+    vi.spyOn(api, 'extractCuts').mockResolvedValue(cuts);
+    const seq = { id: 's1', type: 'sequence' as const, video: VIDEO.ref, cuts: cuts.map((c, k) => ({ id: `c${k}`, src: c.src, t: c.t })) };
+    const command = vi.spyOn(api, 'command').mockResolvedValue(base([text, seq, logo], 2));
+    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+
+    const videoTile = await screen.findByRole('button', { name: '스윙 1.mp4, 영상' });
+    await user.click(videoTile);
+    await screen.findAllByRole('slider');
+    // 펼친 영상은 자료 칸에 길이를 적는다
+    expect(within(videoTile).getByText('0:10')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: '연속 컷으로 넣기' }));
+
+    await waitFor(() => expect(command).toHaveBeenCalledWith(ACTIVITY, {
+      type: 'insertSequence', at: 2, video: VIDEO.ref, cuts: cuts.map((c) => ({ src: c.src, t: c.t })),
+    }));
+    expect(document.querySelector('dialog.film')).toBeNull();
+    expect(assets).toHaveBeenCalledTimes(2); // 새 컷을 그리려고 자료 목록을 다시 읽었다
+    await waitFor(() => expect(document.querySelector('.paper section[data-block-id="s1"]')).not.toBeNull());
+    expect(document.querySelector('.paper section[data-block-id="s1"]')!.textContent).not.toContain('사진을 찾을 수 없습니다');
+    expect(await screen.findByRole('toolbar', { name: /연속 컷/ })).toBeTruthy();
+  });
+
+  test('움짤로 넣기 sends insertGif with the video and the made file', async () => {
+    HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    };
+    const user = userEvent.setup();
+    vi.spyOn(api, 'assets').mockResolvedValue([VIDEO]);
+    vi.spyOn(api, 'story').mockResolvedValue(base([text]));
+    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'videoSheet').mockResolvedValue(SHEET);
+    const made = { src: ref('등록/_도구/움짤/스윙 1-abcdef-f00051-00189-x1.gif'), from: 51, to: 189, speed: 1 as const, width: 360, height: 640, bytes: 3_000_000 };
+    vi.spyOn(api, 'makeGif').mockResolvedValue(made);
+    const command = vi.spyOn(api, 'command').mockResolvedValue(base([text, { id: 'g1', type: 'gif', video: VIDEO.ref, ...made }], 2));
+    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: '스윙 1.mp4, 영상' }));
+    await screen.findAllByRole('slider');
+    await user.click(screen.getByRole('button', { name: '움짤' }));
+    await user.click(screen.getByRole('button', { name: '움짤로 넣기' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith(ACTIVITY, { type: 'insertGif', at: 1, gif: { video: VIDEO.ref, ...made } }));
+    expect(await screen.findByRole('toolbar', { name: '움짤 도구' })).toBeTruthy();
+  });
+});

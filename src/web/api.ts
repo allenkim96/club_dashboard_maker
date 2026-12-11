@@ -1,6 +1,6 @@
 import type { Command } from '../core/commands';
 import type { ClubData, UserConfig } from '../core/config';
-import type { GifFile, GifSpeed } from '../core/gif';
+import type { GifFile, GifSpeed } from '../core/gifRules';
 import type { Activity, AssetInfo } from '../core/library';
 import type { AssetRef, Story } from '../core/types';
 import type { CutFile, VideoSheet } from '../core/video';

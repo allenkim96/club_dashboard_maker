@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { indexAssets } from '../core/assetIndex';
 import type { AssetInfo } from '../core/library';
-import type { AssetRef } from '../core/types';
+import type { Command } from '../core/commands';
+import type { AssetRef, Block } from '../core/types';
 import { assetKey, type RenderCtx } from '../render/StoryView';
 import { ActivityPicker, splitActivityName } from './ActivityPicker';
 import { api, explain, type ConfigView } from './api';
 import { AssetPane, DRAG_TYPE } from './AssetPane';
 import { ExportDialog } from './ExportDialog';
+import { FilmStrip } from './FilmStrip';
 import { Icon } from './Icon';
 import { StageMinimap } from './Minimap';
 import { Setup } from './Setup';
@@ -166,6 +168,11 @@ export function Editor(props: {
   const logoVersion = useRef(Date.now());
   const [exporting, setExporting] = useState(false);
   const saveButton = useRef<HTMLButtonElement>(null);
+  // 필름 띠로 연 영상, 이번 실행에서 펼쳐 본 영상의 길이(자료 칸의 0:12)
+  const [film, setFilm] = useState<AssetInfo | null>(null);
+  const [videoSeconds, setVideoSeconds] = useState<ReadonlyMap<string, number>>(() => new Map());
+  // 필름 띠가 넣은 블록: 문서가 그 블록을 담아 돌아오면 고른다.
+  const awaitBlock = useRef<{ before: Set<string>; type: Block['type'] } | null>(null);
 
   // 고른 것이 문서에서 사라지면(되돌리기, 지우기, 바깥 변경) 고른 것을 푼다.
   const live = story !== null && findSelection(story, selected) !== null ? selected : null;
@@ -173,6 +180,23 @@ export function Editor(props: {
     if (story !== null && selected !== null && live === null) setSelected(null);
   }, [story, selected, live]);
   const placed = useCallback(() => setClearPick((n) => n + 1), []);
+
+  useEffect(() => {
+    const wait = awaitBlock.current;
+    if (story === null || wait === null) return;
+    const added = story.blocks.find((b) => b.type === wait.type && !wait.before.has(b.id));
+    if (!added) return;
+    awaitBlock.current = null;
+    setSelected({ blockId: added.id });
+  }, [story]);
+
+  // 필름 띠에서 만든 블록을 이야기 맨 끝(로고 앞)에 넣고 띠를 닫는다. 넣은 블록을 고른다.
+  const insertFromFilm = useCallback((cmd: Command & { type: 'insertSequence' | 'insertGif' }) => {
+    awaitBlock.current = { before: new Set(story?.blocks.map((b) => b.id) ?? []), type: cmd.type === 'insertGif' ? 'gif' : 'sequence' };
+    setFilm(null);
+    // 새로 뽑은 컷은 자료 목록을 다시 읽어야 종이에 그려진다: 목록을 먼저 받고 블록을 넣는다(실패해도 넣는다).
+    void api.assets(activity).then(setAssets, () => undefined).then(() => run(cmd));
+  }, [story, run, activity]);
 
   // 사진 목록은 처음에 한 번, 그리고 창으로 돌아올 때마다(폴더에 사진을 더 넣었을 수 있다)다시 읽는다.
   useEffect(() => {
@@ -290,6 +314,17 @@ export function Editor(props: {
           </button>
         </div>
       </header>
+      {film !== null && story !== null && (
+        <FilmStrip
+          key={assetKey(film.ref)}
+          activity={activity}
+          video={film}
+          onSheet={(sheet) => setVideoSeconds((m) => new Map(m).set(assetKey(film.ref), sheet.duration))}
+          onSequence={(cuts) => insertFromFilm({ type: 'insertSequence', at: story.blocks.length, video: film.ref, cuts: cuts.map((c) => ({ src: c.src, t: c.t })) })}
+          onGif={(gif) => insertFromFilm({ type: 'insertGif', at: story.blocks.length, gif: { video: film.ref, ...gif } })}
+          onClose={() => setFilm(null)}
+        />
+      )}
       {exporting && story && (
         <ExportDialog
           activity={activity}
@@ -329,7 +364,7 @@ export function Editor(props: {
               {paneAssets === null ? (
                 <p className="pane-empty">사진을 읽는 중입니다.</p>
               ) : (
-                <AssetPane activity={activity} assets={paneAssets} used={used} onSelectionChange={setPending} clearKey={clearPick} onInsert={insertAtEnd} />
+                <AssetPane activity={activity} assets={paneAssets} used={used} onSelectionChange={setPending} clearKey={clearPick} onInsert={insertAtEnd} onOpenVideo={setFilm} videoSeconds={videoSeconds} />
               )}
             </aside>
           )}

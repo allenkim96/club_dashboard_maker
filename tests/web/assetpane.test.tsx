@@ -48,24 +48,50 @@ describe('AssetPane', () => {
 
   test('photos show 320px thumbnails in the order given', () => {
     render(<AssetPane activity={ACTIVITY} assets={assets} used={new Set()} />);
-    const imgs = [...document.querySelectorAll('img')];
+    const imgs = [...document.querySelectorAll('[data-kind="photo"] img')] as HTMLImageElement[];
     expect(imgs).toHaveLength(4);
     const paths = imgs.map((i) => new URL(i.src).searchParams.get('path'));
     expect(paths).toEqual(['a 1.jpg', 'b 2.jpg', 'c 3.jpg', 'd 4.jpg']);
     for (const i of imgs) expect(new URL(i.src).searchParams.get('size')).toBe('320');
   });
 
-  test('a video tile tells that cuts come in the next stage when pressed', async () => {
+  test('a video tile shows a poster and opens the strip on click and on Enter', async () => {
     const user = userEvent.setup();
-    render(<AssetPane activity={ACTIVITY} assets={assets} used={new Set()} />);
-    const v = screen.getByText('스윙 1.mp4').closest('[data-kind="video"]') as HTMLElement;
-    expect(v).toBeTruthy();
+    const onOpenVideo = vi.fn();
+    render(<AssetPane activity={ACTIVITY} assets={assets} used={new Set()} onOpenVideo={onOpenVideo} />);
+    const v = screen.getByRole('button', { name: '스윙 1.mp4, 영상' });
+    expect(v.getAttribute('data-kind')).toBe('video');
+    // 대표 그림은 영상을 펼치지 않는 poster 주소에서 온다
+    const poster = v.querySelector('img') as HTMLImageElement;
+    const url = new URL(poster.src);
+    expect(url.pathname).toBe(`/api/activities/${encodeURIComponent(ACTIVITY)}/video/poster`);
+    expect(url.searchParams.get('path')).toBe('스윙 1.mp4');
+    expect(v.querySelector('.asset-video-badge svg')).not.toBeNull(); // 왼쪽 위 영상 아이콘
+    expect(screen.queryByText('영상 컷은 다음 단계에서 넣을 수 있습니다')).toBeNull();
     expect(v.getAttribute('draggable')).not.toBe('true');
-    expect(screen.queryByRole('status')).toBeNull();
+
     await user.click(v);
-    expect(screen.getByRole('status').textContent).toBe('영상 컷은 다음 단계에서 넣을 수 있습니다');
-    expect(v.getAttribute('aria-pressed')).not.toBe('true');
+    expect(onOpenVideo).toHaveBeenCalledTimes(1);
+    expect(onOpenVideo).toHaveBeenLastCalledWith(assets[2]);
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(v.getAttribute('aria-pressed')).toBeNull();
     expect(dragFrom(v)).toBeNull();
+
+    v.focus();
+    await user.keyboard('{Enter}');
+    expect(onOpenVideo).toHaveBeenCalledTimes(2);
+    await user.keyboard(' ');
+    expect(onOpenVideo).toHaveBeenCalledTimes(3);
+    expect(screen.queryByText(/골랐습니다/)).toBeNull(); // 영상은 고른 사진이 되지 않는다
+  });
+
+  test('a video tile shows its length only once the video has been opened', () => {
+    const { rerender } = render(<AssetPane activity={ACTIVITY} assets={assets} used={new Set()} />);
+    const v = () => screen.getByRole('button', { name: /스윙 1\.mp4, 영상/ });
+    expect(v().querySelector('.asset-length')).toBeNull();
+    rerender(<AssetPane activity={ACTIVITY} assets={assets} used={new Set()} videoSeconds={new Map([[assetKey(ref('스윙 1.mp4')), 12.4]])} />);
+    expect(v().querySelector('.asset-length')?.textContent).toBe('0:12');
+    expect(v().getAttribute('aria-label')).toBe('스윙 1.mp4, 영상, 0:12');
   });
 
   test('dragging a multi-selection carries all refs in time order', async () => {

@@ -6,14 +6,12 @@ import { VideoError, runFfmpeg } from './ffmpeg';
 import { assertWritable, gifsDir, resolveAsset, type Roots } from './paths';
 import type { AssetRef } from './types';
 import { CUT_RANGE, FRAME_CHAIN, PREVIEW_FPS, TEMP_PREFIX, renameWithRetry, videoNameHash, videoSheet } from './video';
+import { GIF_FPS, GIF_MAX_SECONDS, GIF_MIN_SECONDS, gifSize, type GifFile, type GifSpeed } from './gifRules';
 
-export const GIF_FPS = 15;
-export const GIF_MIN_SECONDS = 0.5;
-export const GIF_MAX_SECONDS = 10;
-export const GIF_PORTRAIT_WIDTH = 360;                      // 보는 방향으로 세로가 더 긴 영상
-export const GIF_LANDSCAPE_WIDTH = 640;
-export type GifSpeed = 1 | 0.5;
-export type GifFile = { src: AssetRef; from: number; to: number; speed: GifSpeed; width: number; height: number; bytes: number };
+export {
+  GIF_FPS, GIF_LANDSCAPE_WIDTH, GIF_MAX_SECONDS, GIF_MIN_SECONDS, GIF_PORTRAIT_WIDTH, estimateGifBytes, gifSize,
+  type GifFile, type GifSpeed,
+} from './gifRules';
 
 const GIF_LENGTH = '움짤은 0.5초에서 10초 사이로 고르세요.';
 const GIF_SPEED = '움짤 속도는 보통(1배)이나 느리게(0.5배) 중에서 고르세요.';
@@ -25,23 +23,6 @@ const GIF_UNSAVED = '움짤을 저장하지 못했습니다. 다시 시도하세
  * 커지고, 점찍기를 끄면 하늘·피부에 띠가 생긴다. 크기 2는 무늬가 눈에 띄고, 4~5는 띠가 보이기 시작한다.
  */
 const DITHER = 'bayer:bayer_scale=3';
-/**
- * 바이트 어림값의 상수(바이트 / (폭 × 높이 × 장 수)). 화면 전체가 장마다 움직이는 시험 영상들에서 0.24(640×360)~0.42(360×640)로
- * 잰 값의 가운데다. 거의 멈춘 시험 영상은 0.06~0.09로 훨씬 작다. 실제 휴대폰 영상으로 다시 맞춘다.
- */
-const BYTES_PER_PIXEL_FRAME = 0.32;
-
-/** 폭은 세로 영상 360, 가로 영상 640(원본이 더 좁으면 원본 폭), 높이는 비율대로 반올림. 크기는 보는 방향 기준. */
-export function gifSize(videoWidth: number, videoHeight: number): { width: number; height: number } {
-  const limit = videoHeight > videoWidth ? GIF_PORTRAIT_WIDTH : GIF_LANDSCAPE_WIDTH;
-  const width = Math.min(limit, videoWidth);
-  return { width, height: Math.round((videoHeight * width) / videoWidth) };
-}
-
-/** 화면의 "약 3MB"용 어림값: 장 수 × 폭 × 높이 × 상수. */
-export function estimateGifBytes(width: number, height: number, frames: number): number {
-  return Math.round(frames * width * height * BYTES_PER_PIXEL_FRAME);
-}
 
 /** 쓸 수 있는 움짤(두 장 이상인 GIF)이면 한 장의 크기와 바이트 수, 없거나 비었거나 깨졌거나 한 장짜리면 null. */
 async function readGif(file: string): Promise<{ width: number; height: number; bytes: number } | null> {

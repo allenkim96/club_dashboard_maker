@@ -3,13 +3,13 @@ import type { AssetInfo } from '../core/library';
 import type { AssetRef } from '../core/types';
 import { assetKey } from '../render/StoryView';
 import { api } from './api';
+import { clockLabel } from './filmstripRules';
 import { filterAssets, groupByTime, groupNote, groupTitle, type AssetFilter } from './assetGroups';
 import { Icon } from './Icon';
 
 /** 사진을 끌 때 dataTransfer에 싣는 형식. 값은 AssetRef[] JSON(목록 순서). */
 export const DRAG_TYPE = 'application/x-club-assets';
 const THUMB_SIZE = 320;
-export const VIDEO_NOTICE = '영상 컷은 다음 단계에서 넣을 수 있습니다';
 
 const FILTERS: { value: AssetFilter; name: string }[] = [
   { value: 'all', name: '전체' },
@@ -34,11 +34,14 @@ export function AssetPane(props: {
   clearKey?: number;
   /** "묶음으로 넣기", "이야기 끝에 넣기": 이 사진들을 이야기 끝에 넣는다. */
   onInsert?(refs: AssetRef[]): void;
+  /** 영상 칸을 누르면(Enter·Space 포함) 그 영상의 필름 띠를 연다. */
+  onOpenVideo?(video: AssetInfo): void;
+  /** 이번 실행에서 펼쳐 본 영상의 길이(초). assetKey → 초. 없는 영상은 길이를 적지 않는다(칸을 그리려고 영상을 펼치지 않는다). */
+  videoSeconds?: ReadonlyMap<string, number>;
 }): React.JSX.Element {
   const { activity, assets, used, onSelectionChange, clearKey } = props;
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [filter, setFilter] = useState<AssetFilter>('all');
-  const [notice, setNotice] = useState<string | null>(null);
   const anchor = useRef<number | null>(null);
   const tiles = useRef<(HTMLElement | null)[]>([]);
 
@@ -66,7 +69,6 @@ export function AssetPane(props: {
     const asset = order[index];
     if (!asset || asset.kind !== 'photo') return;
     const key = keyOf(asset);
-    setNotice(null);
     setSelected((prev) => {
       if (mods.range && anchor.current !== null) {
         const [from, to] = anchor.current < index ? [anchor.current, index] : [index, anchor.current];
@@ -90,10 +92,10 @@ export function AssetPane(props: {
   }
 
   function onKeyDown(index: number, e: KeyboardEvent) {
-    if (e.key === ' ' || e.key === 'Enter') {
+    // 영상 칸은 단추가 Enter·Space를 누름으로 바꿔 필름 띠를 연다.
+    if ((e.key === ' ' || e.key === 'Enter') && order[index]?.kind !== 'video') {
       e.preventDefault();
-      if (order[index]?.kind === 'video') setNotice(VIDEO_NOTICE);
-      else choose(index, { toggle: e.ctrlKey || e.metaKey, range: e.shiftKey });
+      choose(index, { toggle: e.ctrlKey || e.metaKey, range: e.shiftKey });
       return;
     }
     const move = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
@@ -165,22 +167,39 @@ export function AssetPane(props: {
                     const key = keyOf(a);
                     const i = indexOf.get(key)!;
                     if (a.kind === 'video') {
+                      const seconds = props.videoSeconds?.get(key);
+                      const length = seconds === undefined ? null : clockLabel(seconds);
                       return (
                         <li key={key}>
-                          <div
+                          <button
                             ref={(el) => { tiles.current[i] = el; }}
+                            type="button"
                             className="asset asset-video"
                             data-kind="video"
-                            role="button"
-                            tabIndex={0}
-                            aria-label={`${a.name}, 영상`}
+                            aria-label={`${a.name}, 영상${length === null ? '' : `, ${length}`}`}
                             title={a.name}
-                            onClick={() => setNotice(VIDEO_NOTICE)}
+                            onClick={() => props.onOpenVideo?.(a)}
                             onKeyDown={(e) => onKeyDown(i, e)}
                           >
-                            <Icon name="video" size={22} />
-                            <span className="asset-name">{a.name}</span>
-                          </div>
+                            <img
+                              src={api.videoPosterUrl(activity, a.ref)}
+                              alt=""
+                              loading="lazy"
+                              decoding="async"
+                              draggable={false}
+                              onLoad={(e) => {
+                                const img = e.currentTarget;
+                                // 대표 그림이 오면 칸이 영상의 비율을 따른다(그 전에는 정사각형).
+                                if (img.naturalWidth > 0 && img.naturalHeight > 0) img.parentElement!.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
+                                img.classList.add('is-loaded');
+                              }}
+                              onError={(e) => e.currentTarget.classList.add('is-broken')}
+                            />
+                            <span className="asset-video-badge" aria-hidden="true">
+                              <Icon name="video" size={14} />
+                            </span>
+                            {length !== null && <span className="asset-length num" aria-hidden="true">{length}</span>}
+                          </button>
                         </li>
                       );
                     }
@@ -233,7 +252,6 @@ export function AssetPane(props: {
         </div>
       )}
 
-      {notice !== null && selectedCount === 0 && <p className="asset-notice" role="status">{notice}</p>}
       {selectedCount > 0 && (
         <div className="asset-tray" role="group" aria-label="고른 사진">
           <p className="asset-tray-count num" aria-live="polite">{selectedCount}장 골랐습니다</p>

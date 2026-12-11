@@ -864,29 +864,57 @@ ol {
   color: #fff;
   animation: pop-in 180ms cubic-bezier(0.3, 1.5, 0.5, 1) both;
 }
+/* 영상: 대표 그림(영상을 펼치지 않는다), 왼쪽 위 영상 아이콘, 펼쳐 본 영상이면 오른쪽 아래 길이. 누르면 필름 띠 */
 .asset-video {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: 92px;
-  padding: 0 6px;
-  background: #141a18;
-  color: var(--text-dim);
+  aspect-ratio: 1 / 1;
+  max-width: 284px;
+  background: var(--film);
+  transition: transform var(--t-fast) var(--ease-out), box-shadow var(--t-fast) ease;
+}
+.asset-video img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity var(--t-mid) ease;
+}
+.asset-video img.is-loaded {
+  opacity: 1;
+}
+.asset-video img.is-broken {
+  visibility: hidden;
 }
 .asset-video:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.35);
+}
+.asset-video-badge,
+.asset-length {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--chrome) 80%, transparent);
   color: var(--text);
 }
-.asset-name {
-  max-width: 100%;
-  font-size: 10.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.asset-video-badge {
+  left: 5px;
+  top: 5px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
 }
-/* 아래에 붙는 한 줄: 영상 안내, 고른 수와 넣기 */
-.asset-notice,
+.asset-length {
+  right: 5px;
+  bottom: 5px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  font-size: var(--fs-11);
+  font-weight: 600;
+  animation: fade-in var(--t-mid) ease both;
+}
+/* 아래에 붙는 한 줄: 고른 수와 넣기 */
 .asset-tray {
   position: sticky;
   bottom: 0;
@@ -896,10 +924,6 @@ ol {
   background: var(--chrome);
   border-top: 1px solid var(--edge);
   animation: rise-in var(--t-mid) var(--ease-out) both;
-}
-.asset-notice {
-  color: var(--text-dim);
-  font-size: var(--fs-13);
 }
 .asset-tray {
   display: flex;
@@ -1820,6 +1844,420 @@ ol {
   .export-preview {
     display: none;
   }
+}
+
+/* ---------- 필름 띠 (창 전체를 덮는 어두운 화면): 큰 미리 보기, 넣을 모습, 필름 띠, 초 눈금과 움직임 선 ---------- */
+
+.film {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--chrome);
+  color: var(--text);
+  overflow: hidden;
+}
+.film:focus {
+  outline: none;
+}
+.film[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr);
+  animation: fade-in var(--t-mid) ease both;
+}
+.film::backdrop {
+  background: var(--chrome);
+}
+.film-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  height: 56px;
+  padding: 0 16px 0 20px;
+  border-bottom: 1px solid var(--edge);
+}
+.film-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: var(--fs-15);
+  font-weight: 600;
+}
+.film-title .icon {
+  color: var(--text-dim);
+}
+.film-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.film-length {
+  color: var(--text-dim);
+  font-weight: 500;
+}
+.film-modes {
+  justify-self: center;
+  background: var(--panel);
+}
+.film-close {
+  grid-column: 3;
+  justify-self: end;
+}
+.film-wait {
+  grid-row: 2 / -1;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.film-wait-note {
+  color: var(--text-dim);
+  font-size: var(--fs-14);
+  animation: breathe-text 1.6s ease-in-out infinite;
+}
+@keyframes breathe-text {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* 위: 큰 미리 보기와 그 아래 넣을 모습(또는 움짤의 길이·크기·속도) */
+.film-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  min-height: 0;
+  padding: 20px 24px 26px;
+  animation: rise-in var(--t-slow) var(--ease-out) both;
+}
+.film-preview {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  max-width: 100%;
+  margin: 0;
+  border-radius: var(--radius-control);
+  overflow: hidden;
+  background: var(--film);
+  box-shadow: var(--shadow-float);
+}
+.film-preview img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+}
+.film-time {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--chrome) 82%, transparent);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  line-height: 24px;
+}
+.film-result {
+  display: flex;
+  flex: none;
+  height: 116px;
+  border-radius: var(--radius-thumb);
+  overflow: hidden;
+  animation: fade-in var(--t-mid) ease both;
+}
+.film-result > li {
+  height: 100%;
+}
+.film-result-cut {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: var(--film);
+  cursor: pointer;
+}
+.film-result-cut img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.film-result-cut::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 0 3px var(--pick);
+  opacity: 0;
+  transition: opacity var(--t-fast) ease;
+}
+.film-result-cut[aria-pressed='true']::after {
+  opacity: 1;
+}
+.film-result-cut:active:not(:disabled) {
+  transform: none;
+}
+.film-gif {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 18px;
+  height: 116px;
+  animation: fade-in var(--t-mid) ease both;
+}
+.film-play {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--raise);
+}
+.film-gif-length {
+  min-width: 4.2em;
+  font-size: var(--fs-20);
+  font-weight: 700;
+}
+.film-gif-size {
+  min-width: 5.4em;
+  color: var(--text-dim);
+  font-size: var(--fs-14);
+}
+
+/* 필름 띠: 위아래 구멍 줄이 있는 어두운 띠. 띠 안쪽(.film-frames)이 영상 처음부터 끝까지다. */
+.film-track {
+  padding: 0 24px;
+  animation: rise-in var(--t-slow) var(--ease-out) 60ms both;
+}
+.film-band {
+  position: relative;
+  padding: 14px calc(var(--marker-w) / 2);
+  border-radius: var(--radius-control);
+  background: var(--film);
+}
+.film-band::before,
+.film-band::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  height: 4px;
+  background-image: repeating-linear-gradient(90deg, var(--edge) 0 7px, transparent 7px 17px);
+  border-radius: 1px;
+}
+.film-band::before {
+  top: 5px;
+}
+.film-band::after {
+  bottom: 5px;
+}
+.film-frames {
+  position: relative;
+  height: 72px;
+  touch-action: none;
+  user-select: none;
+}
+.film-thumbs {
+  display: flex;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 2px;
+}
+.film-thumbs img {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.8;
+}
+
+/* 컷 표시: 그 프레임에 얹은 블루 티 틀과 번호. 고른 틀은 더 굵다. 끄는 동안은 손을 바로 따라간다 */
+.film-marker {
+  position: absolute;
+  top: -7px;
+  bottom: -7px;
+  z-index: 1;
+  width: var(--marker-w);
+  transform: translateX(-50%);
+  border: 2px solid var(--pick);
+  border-radius: 4px;
+  background: var(--film);
+  cursor: grab;
+  transition: left var(--t-mid) var(--ease-out), border-width var(--t-fast) ease;
+}
+.film-marker img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+.film-marker.is-chosen {
+  z-index: 2;
+  border-width: 4px;
+  box-shadow: 0 0 0 1px var(--film), var(--shadow-float);
+}
+.film-marker-no {
+  position: absolute;
+  left: 50%;
+  top: -22px;
+  display: grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  transform: translateX(-50%);
+  border-radius: 9px;
+  background: var(--pick);
+  color: var(--text);
+  font-size: var(--fs-11);
+  font-weight: 700;
+  line-height: 1;
+}
+.film-marker:focus-visible {
+  outline-offset: 3px;
+}
+
+/* 움짤 구간: 바깥은 어둡게, 안은 블루 티 틀, 양 끝에 손잡이 */
+.film-shade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in srgb, var(--film) 74%, transparent);
+  pointer-events: none;
+}
+.film-range {
+  position: absolute;
+  top: -7px;
+  bottom: -7px;
+  z-index: 1;
+  border-top: 3px solid var(--pick);
+  border-bottom: 3px solid var(--pick);
+  cursor: grab;
+}
+.film-handle {
+  position: absolute;
+  top: -9px;
+  bottom: -9px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  background: var(--pick);
+  cursor: ew-resize;
+}
+.film-handle.is-from {
+  transform: translateX(-100%);
+  border-radius: 6px 0 0 6px;
+}
+.film-handle.is-to {
+  border-radius: 0 6px 6px 0;
+}
+.film-handle-grip {
+  width: 2px;
+  height: 22px;
+  border-radius: 1px;
+  background: var(--text);
+}
+.film-range,
+.film-handle,
+.film-shade {
+  transition: left var(--t-mid) var(--ease-out), width var(--t-mid) var(--ease-out);
+}
+.film-frames.is-dragging .film-marker,
+.film-frames.is-dragging .film-range,
+.film-frames.is-dragging .film-handle,
+.film-frames.is-dragging .film-shade {
+  transition: none;
+}
+.film-frames.is-dragging,
+.film-frames.is-dragging .film-marker,
+.film-frames.is-dragging .film-range {
+  cursor: grabbing;
+}
+
+/* 띠 바로 아래: 움직임 선과 초 눈금 */
+.film-ruler {
+  position: relative;
+  height: 48px;
+  margin: 4px calc(var(--marker-w) / 2) 0;
+}
+.film-motion {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 24px;
+}
+.film-motion polygon {
+  fill: var(--go);
+  fill-opacity: 0.14;
+}
+.film-motion polyline {
+  fill: none;
+  stroke: var(--go);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.film-tick {
+  position: absolute;
+  top: 25px;
+  width: 1px;
+  height: 4px;
+  background: var(--edge);
+}
+.film-tick.is-major {
+  height: 8px;
+  background: var(--text-dim);
+}
+.film-tick-label {
+  position: absolute;
+  top: 9px;
+  left: 0;
+  transform: translateX(-50%);
+  color: var(--text-dim);
+  font-size: var(--fs-11);
+  white-space: nowrap;
+}
+
+/* 아래: 컷 더하기·빼기, 알림 한 줄, 주요 단추 */
+.film-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 68px;
+  padding: 12px 24px 16px;
+}
+.film-tools {
+  display: flex;
+  gap: 4px;
+}
+.film-note {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-14);
+  text-align: right;
+}
+.film-status {
+  color: var(--text-dim);
+}
+.film-rule {
+  color: var(--text);
+  font-weight: 600;
+}
+.film-submit {
+  min-width: 148px;
 }
 
 /* ==================== 스튜디오 화면의 공통 장치 ==================== */

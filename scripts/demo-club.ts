@@ -1,12 +1,14 @@
 /**
  * 화면을 눈으로 확인할 때 쓰는 버릴 동호회 폴더를 OS 임시 폴더에 만든다(실제 폴더는 건드리지 않는다).
- * 활동 폴더 두 개, 서로 다른 모양(가로·세로·EXIF로 돌린 사진)의 사진 14장, 가짜 영상 두 개.
+ * 활동 폴더 두 개, 서로 다른 모양(가로·세로·EXIF로 돌린 사진)의 사진 14장, 시험용 영상 두 개(ffmpeg으로 만든다):
+ * 회전 정보가 붙은 세로 영상(한 번 크게 움직인다)과 가로 영상(두 번 움직인다).
  * 사진마다 큰 번호를 그려 구별한다. 실행: npx tsx scripts/demo-club.ts → 동호회 폴더 경로를 출력한다.
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import { makeClub } from '../tests/helpers/fixtures';
+import { makeVideo } from '../tests/helpers/video';
 
 type DemoPhoto = { n: number; w: number; h: number; color: string; at: string; rotated?: boolean };
 
@@ -60,9 +62,18 @@ async function main(): Promise<void> {
   await fs.mkdir(second, { recursive: true });
   for (const p of FIRST) await writeNumbered(first, p);
   for (const p of SECOND) await writeNumbered(second, p);
-  // 가짜 영상: 내용이 달라야 중복으로 지워지지 않는다. 시간은 파일 이름에서 읽는다.
-  await fs.writeFile(path.join(first, 'VID_20260524_084500.mp4'), Buffer.from('demo video one'));
-  await fs.writeFile(path.join(first, 'VID_20260524_084800.mp4'), Buffer.from('demo video number two'));
+  // 시험용 영상(시간은 파일 이름에서 읽는다). 체크무늬 위에서 흰 상자가 휘두르듯 지나간다.
+  // 세로 영상: 960×540으로 저장하고 회전 정보(시계 방향 90도)를 붙인다 → 540×960으로 보인다. 6초, 70~100프레임에 한 번.
+  const sweep = (i: number, at: number, len: number, w: number) => Math.min(Math.max(i - at, 0), len) * ((w - 160) / len);
+  await makeVideo(first, {
+    name: 'VID_20260524_084500.mp4', width: 960, height: 540, frames: 180, rotate: 90,
+    draw: (i) => ({ box: { x: 40 + sweep(i, 70, 30, 960), y: 200, w: 120, h: 140 } }),
+  });
+  // 가로 영상: 960×540, 8초, 50~75프레임과 150~175프레임에 두 번.
+  await makeVideo(first, {
+    name: 'VID_20260524_084800.mp4', width: 960, height: 540, frames: 240,
+    draw: (i) => ({ box: { x: 40 + (i < 120 ? sweep(i, 50, 25, 960) : 800 - sweep(i, 150, 25, 960)), y: 190, w: 120, h: 160 } }),
+  });
   console.log(roots.clubRoot);
 }
 

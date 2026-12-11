@@ -30,6 +30,8 @@ const SHAPES = {
   close: [p('M6 6l12 12'), p('M18 6L6 18')],
   chevron: [p('M9 6l6 6-6 6')],
   rotate: [p('M20 11a8 8 0 1 0-2.3 6.3'), p('M20 4v7h-7')],
+  play: [p('M8 5.5v13l10.5-6.5z')],
+  pause: [p('M9 5v14'), p('M15 5v14')],
   layers: [p('M12 3l9 5-9 5-9-5z'), p('M3 13l9 5 9-5')],
   'layout-auto': [r(3, 4, 18, 16, 1.5), p('M9 15l3-6 3 6'), p('M10 13h4')],
   'layout-row': [r(3, 6, 8, 12), r(13, 6, 8, 12)],
