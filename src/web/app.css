@@ -594,3 +594,325 @@ ol {
   line-height: 1.3;
   color: var(--ink-soft);
 }
+
+/* ---------- 이야기 (가운데 칸) ---------- */
+
+.story-pane {
+  min-height: 100%;
+}
+.story-error {
+  position: sticky;
+  top: -20px;
+  z-index: 6;
+  margin: -20px -20px 12px;
+  padding: 10px 20px;
+  background: var(--fog);
+  border-bottom: 1px solid var(--line);
+}
+.story-stage {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  column-gap: 14px;
+  padding: 10px 0 56px;
+}
+.paper-col {
+  min-width: 0;
+}
+.paper-box {
+  position: relative;
+}
+/* 이야기는 story.width로 그린 뒤 통째로 줄인다. 줄이기 전 크기가 칸을 넘치지 않게 자른다. */
+.paper-clip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.paper {
+  position: relative;
+  transform-origin: 0 0;
+  /* 내보내기 문서의 body와 같은 기본값: 로고 줄 높이 등이 같아야 한다 */
+  font-size: 16px;
+  line-height: normal;
+  cursor: default;
+}
+.paper .text-block {
+  cursor: text;
+}
+.paper figure {
+  cursor: pointer;
+}
+
+/* 고른 것, 끌어 놓을 자리: 모두 겹쳐 그린다(자리를 바꾸지 않는다) */
+.mark,
+.mark-line {
+  position: absolute;
+  pointer-events: none;
+  z-index: 2;
+}
+.mark-selected {
+  outline: 3px solid var(--blue-tee);
+  outline-offset: -3px;
+  box-shadow: inset 0 0 0 4px #ffffff; /* 어두운 사진 위에서도 보이게 안쪽에 흰 줄 */
+}
+.mark-drop {
+  border: 3px solid var(--blue-tee);
+  background: var(--blue-tee-wash);
+}
+.mark-line {
+  left: -6px;
+  right: -6px;
+  height: 3px;
+  margin-top: -1.5px;
+  background: var(--blue-tee);
+}
+.mark-note {
+  position: absolute;
+  left: 12px;
+  top: 8px;
+  padding: 2px 8px;
+  border-radius: var(--radius-control);
+  background: var(--blue-tee);
+  color: #fff;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.mark-line .mark-note {
+  top: 6px;
+}
+
+/* 넣기 자리: 블록 경계 위의 얇은 띠. 가리킬 때만 드러난다 */
+.slot-between {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 28px;
+  margin-top: -14px;
+  z-index: 3;
+}
+.slot-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 0;
+  border-top: 2px dashed var(--blue-tee);
+  opacity: 0;
+}
+.slot-between .slot-actions {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  display: flex;
+  gap: 6px;
+  transform: translateY(-50%);
+  opacity: 0;
+}
+.slot-between:hover .slot-line,
+.slot-between:focus-within .slot-line,
+.slot-between:hover .slot-actions,
+.slot-between:focus-within .slot-actions {
+  opacity: 1;
+}
+.slot-btn {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--blue-tee);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  color: var(--blue-tee);
+  font: inherit;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.slot-btn.slot-place {
+  background: var(--blue-tee);
+  color: #fff;
+}
+
+/* 맨 아래 자리: 종이 아래의 실제 자리 */
+.paper-end {
+  max-width: 100%;
+  margin-top: 14px;
+}
+.slot-end .slot-actions {
+  display: flex;
+  gap: 8px;
+}
+.slot-end .slot-write {
+  flex: 1;
+  height: 52px;
+  padding: 0 16px;
+  border: 1.5px dashed rgba(29, 43, 36, 0.28);
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: var(--fs-15);
+  text-align: left;
+}
+.slot-end .slot-write:hover {
+  border-color: var(--blue-tee);
+  color: var(--blue-tee);
+}
+.slot-end .slot-place {
+  height: 52px;
+  padding: 0 16px;
+  font-size: var(--fs-15);
+}
+.slot-end.is-active .slot-write {
+  border-style: solid;
+  border-color: var(--blue-tee);
+  background: var(--blue-tee-wash);
+  color: var(--blue-tee);
+}
+.slot-end.is-empty .slot-write {
+  height: 180px;
+  font-size: var(--fs-18);
+  font-weight: 600;
+}
+
+/* 그 자리에서 쓰는 글: 저장될 글 블록과 같은 글꼴을 축소 비율로 */
+.entry {
+  position: absolute;
+  left: 0;
+  z-index: 4;
+  display: block;
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  outline: 3px solid var(--blue-tee);
+  outline-offset: -1px;
+  background: #ffffff;
+  color: #111111;
+  font-family: 'Malgun Gothic', 'Noto Sans KR', sans-serif;
+  font-weight: bold;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  resize: none;
+  overflow: hidden;
+}
+.entry:focus-visible {
+  outline: 3px solid var(--blue-tee);
+  outline-offset: -1px;
+}
+
+/* ---------- 야드 눈금자: 이 도구에서 하나만 눈에 띄는 장치 ---------- */
+
+.rail-col {
+  position: relative;
+}
+.rail {
+  --rail-x: 82px; /* 눈금자 줄의 가운데 */
+  position: relative;
+  width: 96px;
+}
+.rail-line {
+  position: absolute;
+  left: calc(var(--rail-x) - 1.5px);
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--fairway);
+}
+/* 끝을 막는 가로 막대 */
+.rail-line::after {
+  content: '';
+  position: absolute;
+  left: -6px;
+  bottom: -1.5px;
+  width: 15px;
+  height: 3px;
+  background: var(--fairway);
+}
+.rail-tick {
+  position: absolute;
+  left: calc(var(--rail-x) - 9px);
+  width: 9px;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--fairway);
+}
+.rail-tick.is-major {
+  left: calc(var(--rail-x) - 16px);
+  width: 16px;
+}
+.rail-number {
+  position: absolute;
+  right: 22px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--fairway);
+  font-size: var(--fs-13);
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+.rail-total {
+  position: absolute;
+  right: 0;
+  margin-top: 14px;
+  color: var(--ink);
+  font-size: var(--fs-13);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* 블록 손잡이: 줄 위에 꽂힌 둥근 티 마커 */
+.rail-tee {
+  position: absolute;
+  left: var(--rail-x);
+  z-index: 1;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 3px solid var(--fog);
+  border-radius: 50%;
+  background: var(--fairway);
+  transform: translate(-50%, -50%);
+  cursor: grab;
+  touch-action: none;
+}
+.rail-tee:hover {
+  background: var(--fairway-deep);
+  box-shadow: 0 0 0 2px var(--fairway);
+}
+.rail-tee[aria-pressed='true'] {
+  background: var(--blue-tee);
+}
+.rail-tee[aria-pressed='true']:hover {
+  box-shadow: 0 0 0 2px var(--blue-tee);
+}
+.rail-tee.is-dragging {
+  z-index: 2;
+  background: var(--blue-tee);
+  box-shadow: 0 0 0 2px var(--blue-tee);
+  cursor: grabbing;
+}
+
+/* 로고가 붙는 자리: 깃대 */
+.rail-flag {
+  position: absolute;
+  left: var(--rail-x);
+  width: 0;
+  height: 0;
+}
+.rail-flag-pole {
+  position: absolute;
+  left: -1px;
+  top: -2px;
+  width: 2px;
+  height: 30px;
+  background: var(--ink);
+}
+.rail-flag-cloth {
+  position: absolute;
+  left: 1px;
+  top: -2px;
+  width: 0;
+  height: 0;
+  border-top: 8px solid transparent;
+  border-bottom: 8px solid transparent;
+  border-left: 18px solid var(--ink);
+}

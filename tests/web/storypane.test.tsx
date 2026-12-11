@@ -1,0 +1,266 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import type { Command } from '../../src/core/commands';
+import type { AssetInfo } from '../../src/core/library';
+import type { AssetRef, Story } from '../../src/core/types';
+import { assetKey, type RenderCtx } from '../../src/render/StoryView';
+import { Editor } from '../../src/web/App';
+import { api, ApiError } from '../../src/web/api';
+import { DRAG_TYPE } from '../../src/web/AssetPane';
+import { StoryPane, type Selection } from '../../src/web/StoryPane';
+
+const ACTIVITY = '20260524 베르힐 영종 CC';
+const ref = (p: string): AssetRef => ({ root: 'activity', path: p });
+const photo = (name: string, w: number, h: number, takenAt: number | null): AssetInfo => ({
+  ref: ref(name), kind: 'photo', name, bytes: 10, width: w, height: h, takenAt, topLuma: 0.5,
+});
+const assets = [photo('사진 1.jpg', 1600, 1200, 1000), photo('사진 2.jpg', 900, 1600, 2000), photo('사진 3.jpg', 1200, 1200, null)];
+
+const story = (rev: number, firstText = '첫 문단'): Story => ({
+  version: 1, rev, title: ACTIVITY, width: 1200, exports: [],
+  blocks: [
+    { id: 't1', type: 'text', paragraphs: [firstText] },
+    {
+      id: 'p1', type: 'photos', layout: 'auto',
+      items: [
+        { id: 'i1', src: ref('사진 1.jpg'), focus: { x: 0.5, y: 0.5 }, labels: [] },
+        { id: 'i2', src: ref('사진 2.jpg'), focus: { x: 0.5, y: 0.5 }, labels: [] },
+      ],
+    },
+  ],
+});
+
+const ctx: RenderCtx = {
+  assets: new Map(assets.map((a) => [assetKey(a.ref), a])),
+  urlFor: (r) => `/img/${encodeURIComponent(r.path)}`,
+  logoUrl: null,
+};
+
+function carrying(refs: AssetRef[]) {
+  const data = JSON.stringify(refs);
+  return { getData: (t: string) => (t === DRAG_TYPE ? data : ''), types: [DRAG_TYPE], dropEffect: 'none', effectAllowed: 'copy' };
+}
+
+function renderPane(selected: Selection = null) {
+  const run = vi.fn(async (_cmd: Command) => {});
+  const onSelect = vi.fn();
+  const view = render(<StoryPane story={story(3)} ctx={ctx} selected={selected} onSelect={onSelect} run={run} />);
+  return { run, onSelect, ...view };
+}
+
+const slot = (i: number) => document.querySelector(`[data-slot-index="${i}"]`) as HTMLElement;
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('StoryPane', () => {
+  test('dropping assets on a slot runs insertPhotos at that index with takenAt and aspect from assets', () => {
+    const { run } = renderPane();
+    // 자료 목록에 없는 사진은 뺀다.
+    fireEvent.drop(slot(1), { dataTransfer: carrying([ref('사진 2.jpg'), ref('없는 사진.jpg'), ref('사진 3.jpg')]) });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith({
+      type: 'insertPhotos',
+      at: 1,
+      photos: [
+        { src: ref('사진 2.jpg'), takenAt: 2000, aspect: 900 / 1600 },
+        { src: ref('사진 3.jpg'), takenAt: null, aspect: 1 },
+      ],
+    });
+    // 맨 아래 자리는 마지막 블록 다음이다.
+    fireEvent.drop(slot(2), { dataTransfer: carrying([ref('사진 1.jpg')]) });
+    expect(run).toHaveBeenLastCalledWith({
+      type: 'insertPhotos', at: 2, photos: [{ src: ref('사진 1.jpg'), takenAt: 1000, aspect: 1600 / 1200 }],
+    });
+  });
+
+  test('dropping on a photos block runs addPhotosToBlock', () => {
+    const { run } = renderPane();
+    const figure = document.querySelector('figure[data-item-id="i2"]') as HTMLElement;
+    fireEvent.drop(figure, { dataTransfer: carrying([ref('사진 3.jpg')]) });
+    expect(run).toHaveBeenCalledWith({
+      type: 'addPhotosToBlock', blockId: 'p1', photos: [{ src: ref('사진 3.jpg'), takenAt: null, aspect: 1 }],
+    });
+  });
+
+  test('typing in a slot and pressing Ctrl+Enter runs insertText', async () => {
+    const user = userEvent.setup();
+    const { run } = renderPane();
+    await user.click(screen.getAllByRole('button', { name: /여기에 넣기/ })[1]!);
+    const field = screen.getByRole('textbox');
+    expect(document.activeElement).toBe(field);
+    await user.type(field, '첫 줄{Enter}이어지는 줄{Enter}{Enter}둘째 문단');
+    expect(run).not.toHaveBeenCalled(); // Enter는 줄을 바꿀 뿐이다
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    expect(run).toHaveBeenCalledWith({ type: 'insertText', at: 1, text: '첫 줄\n이어지는 줄\n\n둘째 문단' });
+    expect(screen.queryByRole('textbox')).toBeNull();
+
+    // 빈 글은 아무것도 넣지 않고, Escape는 취소한다.
+    await user.click(screen.getAllByRole('button', { name: /여기에 넣기/ })[0]!);
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    await user.click(screen.getAllByRole('button', { name: /여기에 넣기/ })[0]!);
+    await user.type(screen.getByRole('textbox'), '버릴 글');
+    await user.keyboard('{Escape}');
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  test('double-clicking a text block edits it in place and runs updateText; emptied runs removeBlock', async () => {
+    const user = userEvent.setup();
+    const { run } = renderPane();
+    const section = document.querySelector('section[data-block-id="t1"]') as HTMLElement;
+    await user.dblClick(section);
+    const field = screen.getByRole('textbox') as HTMLTextAreaElement;
+    expect(field.value).toBe('첫 문단');
+    await user.type(field, '{Enter}{Enter}새 문단');
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    expect(run).toHaveBeenCalledWith({ type: 'updateText', blockId: 't1', paragraphs: ['첫 문단', '새 문단'] });
+
+    await user.dblClick(section);
+    await user.clear(screen.getByRole('textbox'));
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    expect(run).toHaveBeenLastCalledWith({ type: 'removeBlock', blockId: 't1' });
+  });
+
+  test('Delete on selected block runs removeBlock; on selected photo runs removePhoto', async () => {
+    const user = userEvent.setup();
+    const { run, rerender } = renderPane({ blockId: 't1' });
+    await user.keyboard('{Delete}');
+    expect(run).toHaveBeenLastCalledWith({ type: 'removeBlock', blockId: 't1' });
+
+    rerender(<StoryPane story={story(3)} ctx={ctx} selected={{ blockId: 'p1', itemId: 'i2' }} onSelect={vi.fn()} run={run} />);
+    await user.keyboard('{Delete}');
+    expect(run).toHaveBeenLastCalledWith({ type: 'removePhoto', blockId: 'p1', itemId: 'i2' });
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  test('clicking selects a photo or a text block; Escape clears; Alt+ArrowDown moves the block', async () => {
+    const user = userEvent.setup();
+    const { run, onSelect, rerender } = renderPane();
+    await user.click(document.querySelector('figure[data-item-id="i1"]') as HTMLElement);
+    expect(onSelect).toHaveBeenLastCalledWith({ blockId: 'p1', itemId: 'i1' });
+    await user.click(document.querySelector('section[data-block-id="t1"]') as HTMLElement);
+    expect(onSelect).toHaveBeenLastCalledWith({ blockId: 't1' });
+
+    rerender(<StoryPane story={story(3)} ctx={ctx} selected={{ blockId: 't1' }} onSelect={onSelect} run={run} />);
+    await user.keyboard('{Alt>}{ArrowDown}{/Alt}');
+    expect(run).toHaveBeenLastCalledWith({ type: 'moveBlock', blockId: 't1', to: 1 });
+    await user.keyboard('{Escape}');
+    expect(onSelect).toHaveBeenLastCalledWith(null);
+  });
+
+  test('selected photos on the left can be placed in a slot from the keyboard', async () => {
+    const user = userEvent.setup();
+    const run = vi.fn(async (_cmd: Command) => {});
+    render(<StoryPane story={story(3)} ctx={ctx} selected={null} onSelect={vi.fn()} run={run} pendingAssets={[ref('사진 1.jpg'), ref('사진 3.jpg')]} />);
+    const place = screen.getAllByRole('button', { name: /고른 사진 2장 넣기/ });
+    expect(place).toHaveLength(3); // 블록 앞 두 자리와 맨 아래
+    place[0]!.focus();
+    await user.keyboard('{Enter}');
+    expect(run).toHaveBeenCalledWith({
+      type: 'insertPhotos', at: 0,
+      photos: [{ src: ref('사진 1.jpg'), takenAt: 1000, aspect: 1600 / 1200 }, { src: ref('사진 3.jpg'), takenAt: null, aspect: 1 }],
+    });
+  });
+
+  test('an empty story invites dropping or writing', async () => {
+    const user = userEvent.setup();
+    const run = vi.fn(async (_cmd: Command) => {});
+    const empty: Story = { ...story(1), blocks: [] };
+    render(<StoryPane story={empty} ctx={ctx} selected={null} onSelect={vi.fn()} run={run} />);
+    await user.click(screen.getByText('왼쪽에서 사진을 끌어다 놓거나, 여기를 눌러 글을 쓰세요.'));
+    await user.type(screen.getByRole('textbox'), '라운드 후기');
+    await user.click(document.body); // 바깥을 누르면 넣는다
+    expect(run).toHaveBeenCalledWith({ type: 'insertText', at: 0, text: '라운드 후기' });
+  });
+});
+
+describe('Editor with useStory', () => {
+  function stubApi(first: Story) {
+    let onRev: (rev: number) => void = () => {};
+    const stop = vi.fn();
+    vi.spyOn(api, 'assets').mockResolvedValue(assets);
+    const storyFn = vi.spyOn(api, 'story').mockResolvedValue(first);
+    vi.spyOn(api, 'onRev').mockImplementation((_a, cb) => {
+      onRev = cb;
+      return stop;
+    });
+    const command = vi.spyOn(api, 'command');
+    const undo = vi.spyOn(api, 'undo').mockResolvedValue(null);
+    const redo = vi.spyOn(api, 'redo').mockResolvedValue(null);
+    return { storyFn, command, undo, redo, fireRev: (r: number) => onRev(r) };
+  }
+
+  const renderEditor = () =>
+    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+
+  test('Ctrl+Z calls undo, but not while a text field has focus', async () => {
+    const user = userEvent.setup();
+    const { undo, redo } = stubApi(story(3));
+    renderEditor();
+    await screen.findByText('첫 문단');
+    await user.keyboard('{Control>}z{/Control}');
+    expect(undo).toHaveBeenCalledTimes(1);
+    expect(undo).toHaveBeenCalledWith(ACTIVITY);
+    await user.keyboard('{Control>}y{/Control}');
+    await user.keyboard('{Control>}{Shift>}z{/Shift}{/Control}');
+    expect(redo).toHaveBeenCalledTimes(2);
+
+    await user.click(screen.getAllByRole('button', { name: /여기에 넣기/ })[0]!);
+    expect(document.activeElement?.tagName).toBe('TEXTAREA');
+    await user.keyboard('{Control>}z{/Control}');
+    expect(undo).toHaveBeenCalledTimes(1);
+  });
+
+  test('rev event from outside reloads the story', async () => {
+    const { storyFn, fireRev } = stubApi(story(3));
+    renderEditor();
+    await screen.findByText('첫 문단');
+    expect(storyFn).toHaveBeenCalledTimes(1);
+    act(() => fireRev(3)); // 지금과 같은 rev: 다시 읽지 않는다
+    expect(storyFn).toHaveBeenCalledTimes(1);
+    storyFn.mockResolvedValue(story(5, 'Claude가 고친 글'));
+    act(() => fireRev(5));
+    await screen.findByText('Claude가 고친 글');
+    expect(storyFn).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('첫 문단')).toBeNull();
+  });
+
+  test('server error is shown and story stays', async () => {
+    const user = userEvent.setup();
+    const { command, storyFn, fireRev } = stubApi(story(3));
+    command.mockRejectedValue(new ApiError(400, '블록을 찾을 수 없습니다'));
+    renderEditor();
+    await screen.findByText('첫 문단');
+    await user.click(document.querySelector('section[data-block-id="t1"]') as HTMLElement);
+    await user.keyboard('{Delete}');
+    expect(command).toHaveBeenCalledWith(ACTIVITY, { type: 'removeBlock', blockId: 't1' });
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('블록을 찾을 수 없습니다');
+    expect(screen.getByText('첫 문단')).toBeTruthy();
+
+    // 처음 읽은 뒤의 다시 읽기가 실패해도 편집 화면은 그대로다.
+    storyFn.mockRejectedValue(new ApiError(0, '서버에 연결할 수 없습니다. 도구가 실행 중인지 확인하세요.'));
+    act(() => fireRev(9));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('서버에 연결할 수 없습니다'));
+    expect(screen.getByText('첫 문단')).toBeTruthy();
+    expect(document.querySelector('section[data-block-id="p1"]')).toBeTruthy();
+  });
+
+  test('a successful command replaces the story with the server answer', async () => {
+    const user = userEvent.setup();
+    const { command } = stubApi(story(3));
+    const next: Story = { ...story(4), blocks: story(4).blocks.slice(1) };
+    command.mockResolvedValue(next);
+    renderEditor();
+    await screen.findByText('첫 문단');
+    await user.click(document.querySelector('section[data-block-id="t1"]') as HTMLElement);
+    await user.keyboard('{Delete}');
+    await waitFor(() => expect(screen.queryByText('첫 문단')).toBeNull());
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});

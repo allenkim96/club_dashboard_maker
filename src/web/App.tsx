@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AssetInfo } from '../core/library';
-import type { Story } from '../core/types';
-import { assetKey } from '../render/StoryView';
+import type { AssetRef } from '../core/types';
+import { assetKey, type RenderCtx } from '../render/StoryView';
 import { ActivityPicker } from './ActivityPicker';
 import { api, explain, type ConfigView } from './api';
 import { AssetPane } from './AssetPane';
 import { Setup } from './Setup';
+import { isTextField, StoryPane, type Selection } from './StoryPane';
+import { useStory } from './useStory';
 
 /** 지금 활동은 주소의 # 뒤에 둔다: 새로 고쳐도 그 자리에 머문다. */
 function readHash(): string | null {
@@ -77,42 +79,69 @@ export function App(): React.JSX.Element {
     return <ActivityPicker clubRoot={config.clubRoot!} onPick={writeHash} onOpenSetup={() => setSetup('again')} />;
   }
 
-  return <Editor key={activity} activity={activity} onBack={() => writeHash(null)} onOpenSetup={() => setSetup('again')} />;
+  return (
+    <Editor
+      key={activity}
+      activity={activity}
+      hasLogo={config.club?.logo != null}
+      onBack={() => writeHash(null)}
+      onOpenSetup={() => setSetup('again')}
+    />
+  );
 }
 
 /** 편집 화면의 틀: 위에 활동 이름과 저장, 아래에 자료 | 이야기 | 설정 세 칸. */
-function Editor(props: { activity: string; onBack(): void; onOpenSetup(): void }): React.JSX.Element {
-  const { activity } = props;
+export function Editor(props: { activity: string; hasLogo: boolean; onBack(): void; onOpenSetup(): void }): React.JSX.Element {
+  const { activity, hasLogo } = props;
   const [assets, setAssets] = useState<AssetInfo[] | null>(null);
-  const [story, setStory] = useState<Story | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const rev = useRef<number | null>(null);
+  const [assetError, setAssetError] = useState<string | null>(null);
+  const { story, run, undo, redo, error } = useStory(activity);
+  const [selected, setSelected] = useState<Selection>(null);
+  const [pending, setPending] = useState<AssetRef[]>([]);
+  const logoVersion = useRef(Date.now());
 
   useEffect(() => {
     let alive = true;
-    const fail = (e: unknown) => alive && setError(explain(e, '활동 목록에서 다시 고르세요'));
-    api.assets(activity).then((a) => alive && setAssets(a), fail);
-    const loadStory = () => api.story(activity).then((s) => {
-      if (!alive) return;
-      rev.current = s.rev;
-      setStory(s);
-    }, fail);
-    void loadStory();
-    // 다른 곳(Claude, 다른 창)에서 이야기를 고치면 다시 읽는다.
-    const stop = api.onRev(activity, (next) => {
-      if (next !== rev.current) void loadStory();
-    });
+    api.assets(activity).then(
+      (a) => alive && setAssets(a),
+      (e: unknown) => alive && setAssetError(explain(e, '활동 목록에서 다시 고르세요')),
+    );
     return () => {
       alive = false;
-      stop();
     };
   }, [activity]);
+
+  // Ctrl+Z 되돌리기, Ctrl+Y / Ctrl+Shift+Z 다시 하기. 글 입력 중에는 브라우저에 맡긴다.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || isTextField(e.target)) return;
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        undo();
+      } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+        e.preventDefault();
+        redo();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [undo, redo]);
 
   const used = useMemo(() => {
     const keys = new Set<string>();
     for (const b of story?.blocks ?? []) if (b.type === 'photos') for (const it of b.items) keys.add(assetKey(it.src));
     return keys;
   }, [story]);
+
+  const ctx = useMemo<RenderCtx>(() => ({
+    assets: new Map((assets ?? []).map((a) => [assetKey(a.ref), a])),
+    urlFor: (ref) => api.imageUrl(activity, ref, 1600),
+    logoUrl: hasLogo ? api.logoUrl(logoVersion.current) : null,
+  }), [assets, activity, hasLogo]);
+
+  // 처음 읽기에 실패했을 때만 편집 화면 대신 오류를 보여 준다. 그 뒤의 실패는 한 줄로 알린다.
+  const fatal = assetError ?? (story === null ? error : null);
 
   return (
     <div className="editor">
@@ -128,9 +157,9 @@ function Editor(props: { activity: string; onBack(): void; onOpenSetup(): void }
         </div>
       </header>
 
-      {error ? (
+      {fatal ? (
         <div className="editor-error">
-          <p className="error-line" role="alert">{error}</p>
+          <p className="error-line" role="alert">{fatal}</p>
           <button type="button" className="btn btn-quiet" onClick={props.onBack}>활동 목록</button>
         </div>
       ) : (
@@ -139,12 +168,16 @@ function Editor(props: { activity: string; onBack(): void; onOpenSetup(): void }
             {assets === null ? (
               <p className="pane-empty">사진을 읽는 중입니다.</p>
             ) : (
-              <AssetPane activity={activity} assets={assets} used={used} />
+              <AssetPane activity={activity} assets={assets} used={used} onSelectionChange={setPending} />
             )}
           </aside>
-          {/* Task 10: 이야기(가운데 흰 종이와 야드 눈금자) */}
           <main className="col col-story" data-slot="story" aria-label="이야기">
-            <p className="placeholder">이야기 편집은 다음 단계에서 이 자리에 들어옵니다.</p>
+            {error && <p className="error-line story-error" role="alert">{error}</p>}
+            {story === null || assets === null ? (
+              <p className="pane-empty" aria-busy="true">이야기를 읽는 중입니다.</p>
+            ) : (
+              <StoryPane story={story} ctx={ctx} selected={selected} onSelect={setSelected} run={run} pendingAssets={pending} />
+            )}
           </main>
           {/* Task 11: 고른 블록의 설정 */}
           <aside className="col col-settings" data-slot="settings" aria-label="블록 설정">

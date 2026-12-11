@@ -1,0 +1,410 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react';
+import type { PhotoInput } from '../core/arrange';
+import type { Command } from '../core/commands';
+import type { AssetInfo } from '../core/library';
+import type { AssetRef, Block, Story } from '../core/types';
+import { assetKey, StoryView, type RenderCtx } from '../render/StoryView';
+import { DRAG_TYPE } from './AssetPane';
+import { DropSlot, TextEntry } from './DropSlot';
+import { YardRail } from './YardRail';
+
+export type Selection = { blockId: string; itemId?: string; labelId?: string } | null;
+
+/** 내보내기처럼 로고 블록이 없으면 끝에 로고를 붙여 보여 준다. 문서에는 들어가지 않는다. */
+const END_LOGO_ID = '__end-logo';
+const EDGE_BAND = 0.18; // 사진 묶음의 위·아래 이만큼은 "묶음 사이에 넣기"로 본다
+const SETTLE_MS = 180;
+
+type Box = { x: number; y: number; w: number; h: number };
+type Geometry = { blocks: Record<string, Box>; items: Record<string, Box>; total: number };
+type DropTarget = { kind: 'slot'; index: number } | { kind: 'block'; blockId: string };
+type Entry = { kind: 'insert'; at: number } | { kind: 'edit'; blockId: string };
+
+const EMPTY_GEO: Geometry = { blocks: {}, items: {}, total: 0 };
+
+/** 글을 빈 줄에서 문단으로 나눈다. 한 줄 바꿈은 문단 안에 남는다. */
+export function splitParagraphs(text: string): string[] {
+  return text.trim().split(/\r?\n[ \t]*\r?\n\s*/).map((p) => p.trim()).filter((p) => p !== '');
+}
+
+export function toPhotoInputs(refs: AssetRef[], assets: Map<string, AssetInfo>): PhotoInput[] {
+  const out: PhotoInput[] = [];
+  for (const ref of refs) {
+    const a = assets.get(assetKey(ref));
+    if (!a || a.kind !== 'photo' || a.width <= 0 || a.height <= 0) continue;
+    out.push({ src: a.ref, takenAt: a.takenAt, aspect: a.width / a.height });
+  }
+  return out;
+}
+
+function readRefs(e: DragEvent): AssetRef[] | null {
+  const raw = e.dataTransfer?.getData(DRAG_TYPE);
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as unknown;
+    return Array.isArray(v) ? (v as AssetRef[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+const carriesAssets = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes(DRAG_TYPE);
+
+export function isTextField(t: EventTarget | null): boolean {
+  if (!(t instanceof HTMLElement)) return false;
+  return t.isContentEditable || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT'
+    || (t.tagName === 'INPUT' && !['button', 'checkbox', 'radio', 'submit', 'reset'].includes((t as HTMLInputElement).type));
+}
+
+function measure(paper: HTMLElement): Geometry {
+  const storyEl = paper.querySelector<HTMLElement>('.story');
+  if (!storyEl) return EMPTY_GEO;
+  const blocks: Record<string, Box> = {};
+  const items: Record<string, Box> = {};
+  // offset 값은 transform의 영향을 받지 않으므로 축소 전 이미지 px 그대로다(.paper가 기준 상자).
+  for (const s of storyEl.querySelectorAll<HTMLElement>(':scope > section[data-block-id]')) {
+    blocks[s.dataset.blockId!] = { x: 0, y: s.offsetTop, w: s.offsetWidth, h: s.offsetHeight };
+    const photos = s.querySelector<HTMLElement>(':scope > .photos');
+    if (!photos) continue;
+    for (const f of photos.querySelectorAll<HTMLElement>(':scope > figure[data-item-id]')) {
+      items[f.dataset.itemId!] = { x: photos.offsetLeft + f.offsetLeft, y: photos.offsetTop + f.offsetTop, w: f.offsetWidth, h: f.offsetHeight };
+    }
+  }
+  return { blocks, items, total: storyEl.offsetHeight };
+}
+
+const sameGeo = (a: Geometry, b: Geometry) => JSON.stringify(a) === JSON.stringify(b);
+
+const reducedMotion = () => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/**
+ * 가운데 칸: 저장될 이미지 그대로의 이야기(story.width로 그려 칸 폭에 맞춰 통째로 줄인다),
+ * 그 위에 겹친 편집 장치(넣기 자리, 고른 것 테두리, 입력 칸), 왼쪽의 야드 눈금자.
+ * 편집 장치는 이야기의 높이나 블록의 자리를 바꾸지 않는다.
+ */
+export function StoryPane(props: {
+  story: Story;
+  ctx: RenderCtx;
+  selected: Selection;
+  onSelect(s: Selection): void;
+  run(cmd: Command): Promise<void>;
+  /** 왼쪽에서 고른 사진. 있으면 넣기 자리마다 "고른 사진 N장 넣기"가 생긴다. */
+  pendingAssets?: AssetRef[];
+}): React.JSX.Element {
+  const { story, ctx, run, onSelect } = props;
+  const frame = useRef<HTMLDivElement>(null);
+  const paper = useRef<HTMLDivElement>(null);
+  const [frameWidth, setFrameWidth] = useState(0);
+  const [geo, setGeo] = useState<Geometry>(EMPTY_GEO);
+  const [drop, setDrop] = useState<DropTarget | null>(null);
+  const [entry, setEntry] = useState<Entry | null>(null);
+  const [railTarget, setRailTarget] = useState<number | null>(null);
+  const settle = useRef<{ before: Set<string>; also: string | null } | null>(null);
+
+  const scale = frameWidth > 0 ? Math.min(1, frameWidth / story.width) : 1;
+
+  // 로고 블록은 있으면 늘 맨 끝이다. 옮기거나 고를 수 있는 블록은 그 앞까지.
+  const editable = useMemo(() => story.blocks.filter((b) => b.type !== 'logo'), [story]);
+  const logoBlock: Block | undefined = story.blocks.find((b) => b.type === 'logo');
+  const shown = useMemo<Story>(() => {
+    if (ctx.logoUrl === null || story.blocks.some((b) => b.type === 'logo')) return story;
+    return { ...story, blocks: [...story.blocks, { id: END_LOGO_ID, type: 'logo' }] };
+  }, [story, ctx.logoUrl]);
+  const logoId = logoBlock?.id ?? (shown !== story ? END_LOGO_ID : null);
+  const logoTop = logoId !== null && ctx.logoUrl !== null ? (geo.blocks[logoId]?.y ?? null) : null;
+  const blockTops = editable.map((b) => geo.blocks[b.id]?.y ?? 0);
+  const endY = logoTop ?? geo.total;
+  const boundaryY = (i: number) => (i < editable.length ? blockTops[i]! : endY);
+
+  const selected = props.selected && editable.some((b) => b.id === props.selected!.blockId) ? props.selected : null;
+  const selectedIndex = selected ? editable.findIndex((b) => b.id === selected.blockId) : -1;
+
+  // ---------- 폭과 높이 재기 ----------
+  useLayoutEffect(() => {
+    const el = frame.current;
+    if (!el) return;
+    const read = () => setFrameWidth(el.clientWidth);
+    read();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const remeasure = useCallback(() => {
+    if (!paper.current) return;
+    const next = measure(paper.current);
+    setGeo((prev) => (sameGeo(prev, next) ? prev : next));
+  }, []);
+
+  useLayoutEffect(remeasure, [shown, ctx, remeasure]);
+
+  useEffect(() => {
+    const storyEl = paper.current?.querySelector('.story');
+    if (!storyEl || typeof ResizeObserver === 'undefined') return;
+    // 로고 그림이나 글꼴이 늦게 읽혀 높이가 바뀌면 다시 잰다.
+    const ro = new ResizeObserver(remeasure);
+    ro.observe(storyEl);
+    return () => ro.disconnect();
+  }, [remeasure]);
+
+  // ---------- 여러 장을 놓았을 때 묶음으로 자리 잡는 한 번의 움직임 ----------
+  useLayoutEffect(() => {
+    const pending = settle.current;
+    if (!pending || !paper.current) return;
+    const fresh = story.blocks.filter((b) => !pending.before.has(b.id) || b.id === pending.also);
+    if (fresh.length === 0) return;
+    settle.current = null;
+    if (reducedMotion()) return;
+    for (const b of fresh) {
+      const el = paper.current.querySelector<HTMLElement>(`section[data-block-id="${CSS.escape(b.id)}"]`);
+      el?.animate?.(
+        [{ opacity: 0, transform: 'translateY(-24px)' }, { opacity: 1, transform: 'none' }],
+        { duration: SETTLE_MS, easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)' },
+      );
+    }
+  }, [story]);
+
+  // ---------- 명령 ----------
+  const placePhotos = useCallback((target: DropTarget, refs: AssetRef[]) => {
+    const photos = toPhotoInputs(refs, ctx.assets);
+    if (photos.length === 0) return;
+    if (photos.length > 1 || target.kind === 'block') {
+      settle.current = { before: new Set(story.blocks.map((b) => b.id)), also: target.kind === 'block' ? target.blockId : null };
+    }
+    void run(target.kind === 'slot'
+      ? { type: 'insertPhotos', at: target.index, photos }
+      : { type: 'addPhotosToBlock', blockId: target.blockId, photos });
+  }, [ctx.assets, run, story.blocks]);
+
+  const commitEntry = useCallback((e: Entry, text: string) => {
+    setEntry(null);
+    if (e.kind === 'insert') {
+      if (text.trim() !== '') void run({ type: 'insertText', at: e.at, text });
+      return;
+    }
+    const block = story.blocks.find((b) => b.id === e.blockId);
+    if (!block || block.type !== 'text') return;
+    const paragraphs = splitParagraphs(text);
+    if (paragraphs.length === 0) void run({ type: 'removeBlock', blockId: e.blockId });
+    else if (paragraphs.join('\n\n') !== block.paragraphs.join('\n\n')) void run({ type: 'updateText', blockId: e.blockId, paragraphs });
+  }, [run, story.blocks]);
+
+  // ---------- 키보드: 지우기, 옮기기, 고른 것 풀기 ----------
+  const keyState = useRef({ selected, selectedIndex, editable, run, onSelect });
+  keyState.current = { selected, selectedIndex, editable, run, onSelect };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isTextField(e.target)) return;
+      const { selected: sel, selectedIndex: idx, editable: list, run: send, onSelect: select } = keyState.current;
+      if (e.key === 'Escape') {
+        if (sel) select(null);
+        return;
+      }
+      if (!sel) return;
+      if (e.key === 'Delete') {
+        e.preventDefault();
+        void send(sel.itemId
+          ? { type: 'removePhoto', blockId: sel.blockId, itemId: sel.itemId }
+          : { type: 'removeBlock', blockId: sel.blockId });
+        return;
+      }
+      if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        e.preventDefault();
+        const to = idx + (e.key === 'ArrowUp' ? -1 : 1);
+        if (to >= 0 && to < list.length) void send({ type: 'moveBlock', blockId: sel.blockId, to });
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+
+  // ---------- 끌어 놓기 ----------
+  /** 종이 위의 어디에 놓이는지: 사진 묶음 가운데면 그 묶음, 가장자리나 글 블록이면 가까운 경계. */
+  function targetAt(e: DragEvent): DropTarget {
+    const section = (e.target as Element).closest?.('section[data-block-id]') as HTMLElement | null;
+    const index = section ? editable.findIndex((b) => b.id === section.dataset.blockId) : -1;
+    if (!section || index < 0) return { kind: 'slot', index: editable.length };
+    const rect = section.getBoundingClientRect();
+    const rel = rect.height > 0 ? (e.clientY - rect.top) / rect.height : null;
+    if (editable[index]!.type === 'photos') {
+      if (rel !== null && rel < EDGE_BAND) return { kind: 'slot', index };
+      if (rel !== null && rel > 1 - EDGE_BAND) return { kind: 'slot', index: index + 1 };
+      return { kind: 'block', blockId: section.dataset.blockId! };
+    }
+    return { kind: 'slot', index: rel !== null && rel > 0.5 ? index + 1 : index };
+  }
+
+  const sameTarget = (a: DropTarget | null, b: DropTarget) =>
+    a !== null && a.kind === b.kind && (a.kind === 'slot' ? a.index === (b as { index: number }).index : a.blockId === (b as { blockId: string }).blockId);
+
+  function over(e: DragEvent, target: DropTarget) {
+    if (!carriesAssets(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'copy';
+    if (!sameTarget(drop, target)) setDrop(target);
+  }
+
+  function leave(e: DragEvent) {
+    const next = e.relatedTarget as Node | null;
+    if (next && (e.currentTarget as Node).contains(next)) return;
+    setDrop(null);
+  }
+
+  function dropOn(e: DragEvent, target: DropTarget) {
+    e.preventDefault();
+    e.stopPropagation();
+    setDrop(null);
+    const refs = readRefs(e);
+    if (refs) placePhotos(target, refs);
+  }
+
+  const slotHandlers = (index: number) => ({
+    onDragOver: (e: DragEvent) => over(e, { kind: 'slot', index }),
+    onDragLeave: leave,
+    onDrop: (e: DragEvent) => dropOn(e, { kind: 'slot', index }),
+    onWrite: () => setEntry({ kind: 'insert', at: index }),
+    onPlace: () => {
+      if (props.pendingAssets) placePhotos({ kind: 'slot', index }, props.pendingAssets);
+    },
+  });
+
+  // ---------- 누르기 ----------
+  function onPaperClick(e: MouseEvent) {
+    e.stopPropagation();
+    const t = e.target as Element;
+    const section = t.closest('section[data-block-id]') as HTMLElement | null;
+    const blockId = section?.dataset.blockId;
+    if (!blockId || !editable.some((b) => b.id === blockId)) {
+      onSelect(null);
+      return;
+    }
+    const figure = t.closest('figure[data-item-id]') as HTMLElement | null;
+    onSelect(figure ? { blockId, itemId: figure.dataset.itemId! } : { blockId });
+  }
+
+  function onPaperDoubleClick(e: MouseEvent) {
+    const section = (e.target as Element).closest('section[data-block-type="text"]') as HTMLElement | null;
+    const blockId = section?.dataset.blockId;
+    if (blockId && editable.some((b) => b.id === blockId)) setEntry({ kind: 'edit', blockId });
+  }
+
+  // ---------- 그리기 ----------
+  const s = scale;
+  const paperW = story.width * s;
+  const pendingCount = props.pendingAssets ? toPhotoInputs(props.pendingAssets, ctx.assets).length : 0;
+  const outline = (b: Box | undefined) => b && { left: b.x * s, top: b.y * s, width: b.w * s, height: b.h * s };
+  const selBox = selected ? outline(selected.itemId ? geo.items[selected.itemId] : geo.blocks[selected.blockId]) : undefined;
+  const dropBox = drop?.kind === 'block' ? outline(geo.blocks[drop.blockId]) : undefined;
+  const lineAt = drop?.kind === 'slot' && drop.index < editable.length ? drop.index : railTarget;
+  const editBlock = entry?.kind === 'edit' ? story.blocks.find((b) => b.id === entry.blockId) : undefined;
+  const isEmpty = editable.length === 0;
+
+  return (
+    <div className="story-pane" onClick={() => onSelect(null)}>
+      <div className="story-stage">
+        <div className="rail-col">
+          <YardRail
+            blockTops={blockTops}
+            totalHeight={geo.total}
+            scale={s}
+            selectedIndex={selectedIndex >= 0 ? selectedIndex : null}
+            logoTop={logoTop}
+            onSelect={(i) => onSelect({ blockId: editable[i]!.id })}
+            onMove={(from, to) => void run({ type: 'moveBlock', blockId: editable[from]!.id, to })}
+            onDragTarget={setRailTarget}
+          />
+        </div>
+        <div className="paper-col" ref={frame}>
+          <div
+            className="paper-box"
+            style={{ width: `${paperW}px`, height: `${geo.total * s}px` }}
+            onDragOver={(e) => over(e, targetAt(e))}
+            onDragLeave={leave}
+            onDrop={(e) => dropOn(e, targetAt(e))}
+          >
+            <div className="paper-clip" onClick={onPaperClick} onDoubleClick={onPaperDoubleClick}>
+              <div className="paper" ref={paper} style={{ width: `${story.width}px`, transform: `scale(${s})` }}>
+                <StoryView story={shown} ctx={ctx} />
+              </div>
+            </div>
+
+            {selBox && <div className="mark mark-selected" style={selBox} aria-hidden="true" />}
+            {dropBox && (
+              <div className="mark mark-drop" style={dropBox} aria-hidden="true">
+                <span className="mark-note">이 묶음에 더하기</span>
+              </div>
+            )}
+            {lineAt !== null && (
+              <div className="mark-line" style={{ top: `${boundaryY(lineAt) * s}px` }} aria-hidden="true">
+                <span className="mark-note">여기에 넣기</span>
+              </div>
+            )}
+
+            {editable.map((b, i) => (
+              <DropSlot
+                key={b.id}
+                index={i}
+                variant="between"
+                top={blockTops[i]! * s}
+                active={drop?.kind === 'slot' && drop.index === i}
+                pendingCount={pendingCount}
+                {...slotHandlers(i)}
+              />
+            ))}
+
+            {entry?.kind === 'insert' && entry.at < editable.length && (
+              <TextEntry
+                key={`insert-${entry.at}`}
+                initial=""
+                scale={s}
+                label="넣을 글"
+                style={{ top: `${blockTops[entry.at]! * s}px` }}
+                onCommit={(text) => commitEntry(entry, text)}
+                onCancel={() => setEntry(null)}
+              />
+            )}
+            {editBlock?.type === 'text' && entry?.kind === 'edit' && (
+              <TextEntry
+                key={`edit-${editBlock.id}`}
+                initial={editBlock.paragraphs.join('\n\n')}
+                scale={s}
+                label="글 고치기"
+                style={{
+                  top: `${(geo.blocks[editBlock.id]?.y ?? 0) * s}px`,
+                  minHeight: `${(geo.blocks[editBlock.id]?.h ?? 0) * s}px`,
+                }}
+                onCommit={(text) => commitEntry(entry, text)}
+                onCancel={() => setEntry(null)}
+              />
+            )}
+          </div>
+
+          <div className="paper-end" style={{ width: `${paperW}px` }}>
+            {entry?.kind === 'insert' && entry.at >= editable.length ? (
+              <TextEntry
+                key="insert-end"
+                initial=""
+                scale={s}
+                label="넣을 글"
+                style={{ position: 'relative' }}
+                onCommit={(text) => commitEntry(entry, text)}
+                onCancel={() => setEntry(null)}
+              />
+            ) : (
+              <DropSlot
+                index={editable.length}
+                variant="end"
+                empty={isEmpty}
+                active={drop?.kind === 'slot' && drop.index === editable.length}
+                pendingCount={pendingCount}
+                {...slotHandlers(editable.length)}
+              />
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

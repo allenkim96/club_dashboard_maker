@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import type { AssetInfo } from '../core/library';
+import type { AssetRef } from '../core/types';
 import { assetKey } from '../render/StoryView';
 import { api } from './api';
 
@@ -10,8 +11,14 @@ const COLUMNS = 3;
 
 type Mods = { toggle: boolean; range: boolean };
 
-export function AssetPane(props: { activity: string; assets: AssetInfo[]; used: Set<string> }): React.JSX.Element {
-  const { activity, assets, used } = props;
+export function AssetPane(props: {
+  activity: string;
+  assets: AssetInfo[];
+  used: Set<string>;
+  /** 고른 사진이 바뀔 때마다 목록 순서대로 알려 준다(마우스 없이 넣기에 쓴다). */
+  onSelectionChange?(refs: AssetRef[]): void;
+}): React.JSX.Element {
+  const { activity, assets, used, onSelectionChange } = props;
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const anchor = useRef<number | null>(null);
   const tiles = useRef<(HTMLElement | null)[]>([]);
@@ -21,6 +28,12 @@ export function AssetPane(props: { activity: string; assets: AssetInfo[]; used: 
     setSelected(new Set());
     anchor.current = null;
   }, [activity]);
+
+  const report = useRef(onSelectionChange);
+  report.current = onSelectionChange;
+  useEffect(() => {
+    report.current?.(assets.filter((a) => a.kind === 'photo' && selected.has(assetKey(a.ref))).map((a) => a.ref));
+  }, [selected, assets]);
 
   const photoCount = assets.filter((a) => a.kind === 'photo').length;
   const videoCount = assets.length - photoCount;
