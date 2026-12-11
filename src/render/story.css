@@ -1,0 +1,13 @@
+.story { background: #FFFFFF; font-family: 'Malgun Gothic', 'Noto Sans KR', sans-serif; font-weight: bold; color: #111111; box-sizing: border-box; }
+.story *, .story *::before, .story *::after { box-sizing: border-box; }
+.story section { margin: 0; padding: 12px 0; }
+.story .photos { position: relative; overflow: hidden; }
+.story figure { position: absolute; margin: 0; padding: 0; overflow: hidden; background: #E6E6E6; }
+.story figure img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.story figure.missing { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; background: #EEEEEE; color: #666666; font-size: 28px; text-align: center; }
+.story figure.missing .missing-name { max-width: 100%; font-size: 24px; overflow-wrap: anywhere; }
+.story .title, .story .item-title { position: absolute; left: 16px; top: 16px; margin: 0; line-height: 1.25; white-space: normal; overflow-wrap: break-word; word-break: keep-all; }
+.story .label { position: absolute; white-space: nowrap; line-height: 1.2; }
+.story .text-block p { margin: 0; padding: 0 40px; white-space: pre-wrap; overflow-wrap: break-word; font-size: 30px; line-height: 1.7; font-weight: bold; color: #111111; }
+.story .logo-block { text-align: center; padding: 48px 0; }
+.story .logo-block img { display: inline-block; max-width: 360px; height: auto; }

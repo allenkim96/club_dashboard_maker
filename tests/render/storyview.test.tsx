@@ -1,0 +1,172 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { JSDOM } from 'jsdom';
+import { describe, expect, test } from 'vitest';
+import type { AssetInfo } from '../../src/core/library';
+import type { AssetRef, Block, PhotoItem, Story } from '../../src/core/types';
+import { StoryView, assetKey, resolveTitleColor, type RenderCtx } from '../../src/render/StoryView';
+import { renderStoryHtml } from '../../src/render/html';
+
+const ref = (p: string): AssetRef => ({ root: 'activity', path: p });
+const info = (p: string, width: number, height: number, topLuma: number | null = 0.5): AssetInfo => ({
+  ref: ref(p), kind: 'photo', name: p, bytes: 1, width, height, takenAt: null, topLuma,
+});
+const item = (id: string, p: string, extra: Partial<PhotoItem> = {}): PhotoItem => ({
+  id, src: ref(p), focus: { x: 0.5, y: 0.5 }, labels: [], ...extra,
+});
+const ctxOf = (infos: AssetInfo[], logoUrl: string | null = null): RenderCtx => ({
+  assets: new Map(infos.map(i => [assetKey(i.ref), i])),
+  urlFor: r => `/img/${r.root}/${r.path}`,
+  logoUrl,
+});
+const storyOf = (blocks: Block[], width = 1200): Story => ({ version: 1, rev: 0, title: 't', width, blocks, exports: [] });
+const dom = (html: string) => new JSDOM(html).window.document;
+const view = (story: Story, ctx: RenderCtx) => dom(renderToStaticMarkup(<StoryView story={story} ctx={ctx} />));
+
+describe('StoryView', () => {
+  test('photos block uses layout rects', () => {
+    const infos = [info('a.jpg', 500, 1000), info('b.jpg', 500, 1000), info('c.jpg', 500, 1000)];
+    const story = storyOf([{ id: 'b1', type: 'photos', layout: 'row', items: [item('i1', 'a.jpg'), item('i2', 'b.jpg'), item('i3', 'c.jpg')] }]);
+    const d = view(story, ctxOf(infos));
+    const section = d.querySelector('section[data-block-id="b1"]') as HTMLElement;
+    expect(section.getAttribute('data-block-type')).toBe('photos');
+    expect(section.style.paddingTop || '').toBe('');
+    const photos = section.querySelector('.photos') as HTMLElement;
+    expect(photos.style.width).toBe('1200px');
+    expect(photos.style.height).toBe('800px');
+    const figs = [...section.querySelectorAll('figure')] as HTMLElement[];
+    expect(figs.map(f => f.getAttribute('data-item-id'))).toEqual(['i1', 'i2', 'i3']);
+    expect(figs.map(f => f.style.width)).toEqual(['400px', '400px', '400px']);
+    expect(figs.map(f => f.style.left)).toEqual(['0px', '400px', '800px']);
+    expect(figs.every(f => f.style.height === '800px' && f.style.top === '0px')).toBe(true);
+    const img = figs[0].querySelector('img') as HTMLImageElement;
+    expect(img.getAttribute('src')).toBe('/img/activity/a.jpg');
+    expect(img.getAttribute('alt')).toBe('');
+    expect(img.getAttribute('draggable')).toBe('false');
+    expect(img.hasAttribute('loading')).toBe(false);
+  });
+
+  test('auto title is white on dark top, dark on bright top', () => {
+    expect(resolveTitleColor('auto', [0.2, 0.3])).toBe('#FFFFFF');
+    expect(resolveTitleColor('auto', [0.9])).toBe('#111111');
+    expect(resolveTitleColor('auto', [])).toBe('#111111');
+    expect(resolveTitleColor('#F2792B', [0.9])).toBe('#F2792B');
+
+    const infos = [info('d.jpg', 400, 300, 0.1), info('l.jpg', 400, 300, 0.95)];
+    const story = storyOf([{
+      id: 'b1', type: 'photos', layout: 'column',
+      title: { text: '제목', color: 'auto', size: 34 },
+      items: [item('i1', 'd.jpg', { title: { text: '밝은 사진', color: 'auto', size: 30 } }), item('i2', 'l.jpg')],
+    }]);
+    const d = view(story, ctxOf(infos));
+    // block title uses only photos at y === 0 (the dark one)
+    expect((d.querySelector('.title') as HTMLElement).style.color).toBe('rgb(255, 255, 255)');
+    // item title uses its own photo's luma
+    expect((d.querySelector('.item-title') as HTMLElement).style.color).toBe('rgb(255, 255, 255)');
+    expect((d.querySelector('.title') as HTMLElement).style.textShadow).not.toBe('');
+  });
+
+  test('title wraps instead of clipping', () => {
+    const infos = [info('a.jpg', 400, 300)];
+    const story = storyOf([{ id: 'b1', type: 'photos', layout: 'row', title: { text: '아주 긴 제목 '.repeat(20), color: 'auto', size: 40 }, items: [item('i1', 'a.jpg')] }]);
+    const d = view(story, ctxOf(infos));
+    const title = d.querySelector('.title') as HTMLElement;
+    expect(title.style.maxWidth).toBe('1168px'); // photo area minus 16px margin on both sides
+    expect(title.style.fontSize).toBe('40px');
+    expect(title.style.whiteSpace).not.toBe('nowrap');
+    expect(title.style.overflow).not.toBe('hidden');
+    expect(title.textContent).toBe('아주 긴 제목 '.repeat(20));
+  });
+
+  test('label is positioned in percent and rotated', () => {
+    const infos = [info('a.jpg', 400, 300)];
+    const label = { id: 'l1', text: '추억', x: 0.25, y: 0.5, rotate: -12, color: '#F2792B', size: 34 };
+    const story = storyOf([{ id: 'b1', type: 'photos', layout: 'row', items: [item('i1', 'a.jpg', { labels: [label] })] }]);
+    const el = view(story, ctxOf(infos)).querySelector('span.label[data-label-id="l1"]') as HTMLElement;
+    expect(el.textContent).toBe('추억');
+    expect(el.style.left).toBe('25%');
+    expect(el.style.top).toBe('50%');
+    expect(el.style.transform).toBe('translate(-50%, -50%) rotate(-12deg)');
+    expect(el.style.fontSize).toBe('34px');
+    expect(el.style.color).toBe('rgb(242, 121, 43)');
+    expect(el.closest('figure')?.getAttribute('data-item-id')).toBe('i1');
+  });
+
+  test('text block renders paragraphs with line breaks kept', () => {
+    const story = storyOf([{ id: 't1', type: 'text', paragraphs: ['첫째 줄\n둘째 줄', '두 번째 문단'] }]);
+    const d = view(story, ctxOf([]));
+    const section = d.querySelector('section[data-block-id="t1"]') as HTMLElement;
+    expect(section.getAttribute('data-block-type')).toBe('text');
+    const ps = [...section.querySelectorAll('p')];
+    expect(ps.map(p => p.textContent)).toEqual(['첫째 줄\n둘째 줄', '두 번째 문단']);
+    expect(renderToStaticMarkup(<StoryView story={story} ctx={ctxOf([])} />)).toContain('첫째 줄\n둘째 줄');
+  });
+
+  test('focus maps to object-position', () => {
+    const infos = [info('a.jpg', 400, 300)];
+    const story = storyOf([{ id: 'b1', type: 'photos', layout: 'row', items: [item('i1', 'a.jpg', { focus: { x: 0.2, y: 0.8 } })] }]);
+    const img = view(story, ctxOf(infos)).querySelector('figure img') as HTMLImageElement;
+    expect(img.style.objectPosition).toBe('20% 80%');
+  });
+
+  test('missing asset placeholder', () => {
+    const story = storyOf([{ id: 'b1', type: 'photos', layout: 'row', items: [item('i1', '없는 폴더/잃어버린 사진.jpg')] }]);
+    const d = view(story, ctxOf([]));
+    const fig = d.querySelector('figure.missing') as HTMLElement;
+    expect(fig).not.toBeNull();
+    expect(fig.textContent).toContain('잃어버린 사진.jpg');
+    expect(fig.textContent).toContain('사진을 찾을 수 없습니다');
+    expect(fig.querySelector('img')).toBeNull();
+    // 4:3 slot at full width 1200
+    expect(fig.style.width).toBe('1200px');
+    expect(fig.style.height).toBe('900px');
+  });
+
+  test('logo block renders logo image, or nothing when club has no logo', () => {
+    const story = storyOf([{ id: 'g1', type: 'logo' }]);
+    const withLogo = view(story, ctxOf([], '/logo.png'));
+    const section = withLogo.querySelector('section[data-block-id="g1"]') as HTMLElement;
+    expect(section.getAttribute('data-block-type')).toBe('logo');
+    expect(section.querySelector('img')?.getAttribute('src')).toBe('/logo.png');
+    const without = view(story, ctxOf([], null));
+    expect(without.querySelector('section')).toBeNull();
+  });
+
+  test('text is escaped', () => {
+    const story = storyOf([
+      { id: 't1', type: 'text', paragraphs: ['<b>x</b>'] },
+      { id: 'b1', type: 'photos', layout: 'row', title: { text: '<i>t</i>', color: 'auto', size: 30 }, items: [item('i1', 'a.jpg')] },
+    ]);
+    const html = renderToStaticMarkup(<StoryView story={story} ctx={ctxOf([info('a.jpg', 400, 300)])} />);
+    const d = dom(html);
+    expect(d.querySelector('section[data-block-id="t1"] p')?.textContent).toBe('<b>x</b>');
+    expect(d.querySelector('section[data-block-id="t1"] b')).toBeNull();
+    expect(d.querySelector('.title i')).toBeNull();
+    expect(html).not.toContain('<b>x</b>');
+  });
+
+  test('root has fixed width and story title is not drawn', () => {
+    const story = { ...storyOf([{ id: 't1', type: 'text', paragraphs: ['a'] }], 1000), title: '출력파일이름' };
+    const d = view(story, ctxOf([]));
+    expect((d.querySelector('div.story') as HTMLElement).style.width).toBe('1000px');
+    expect(d.body.textContent).not.toContain('출력파일이름');
+  });
+});
+
+describe('renderStoryHtml', () => {
+  test('renderStoryHtml is a full document with inlined css and fixed body width', () => {
+    const story = storyOf([{ id: 't1', type: 'text', paragraphs: ['안녕'] }], 1080);
+    const html = renderStoryHtml(story, ctxOf([]));
+    expect(html.startsWith('<!doctype html>')).toBe(true);
+    const d = dom(html);
+    expect(d.documentElement.getAttribute('lang')).toBe('ko');
+    expect(d.querySelector('meta[charset="utf-8"]')).not.toBeNull();
+    const styles = d.querySelectorAll('style');
+    expect(styles.length).toBe(1);
+    expect(styles[0].textContent).toContain('.story');
+    expect(styles[0].textContent).toContain('width: 1080px');
+    expect(styles[0].textContent).toContain('background: #FFFFFF');
+    expect(d.querySelector('script')).toBeNull();
+    expect(d.querySelector('link')).toBeNull();
+    expect(d.querySelector('div.story section[data-block-id="t1"]')?.textContent).toBe('안녕');
+  });
+});
