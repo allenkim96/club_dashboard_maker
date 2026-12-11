@@ -233,7 +233,8 @@ describe('StoryView', () => {
       id: 'g1', type: 'gif', video: ref('영상/스윙 1.mp4'), from: 20, to: 49, speed: 1,
       src: ref('등록/_도구/움짤/스윙 1-abc123-f00020-00049-x1.gif'), width: 360, height: 640, bytes: 1234, ...over,
     });
-    const gifCtx = (): RenderCtx => ({ ...ctxOf([]), gifUrl: (r) => `/gif/${r.path}` });
+    const listed: AssetInfo = { ...info('등록/_도구/움짤/스윙 1-abc123-f00020-00049-x1.gif', 360, 640, null), kind: 'gif' };
+    const gifCtx = (): RenderCtx => ({ ...ctxOf([listed]), gifUrl: (r) => `/gif/${r.path}` });
 
     test('a gif block is one centred image at its own width', () => {
       const d = view(storyOf([{ id: 't1', type: 'text', paragraphs: ['위'] }, gif()], 1200), gifCtx());
@@ -259,7 +260,7 @@ describe('StoryView', () => {
       expect(rule).toContain('display: block');
       expect(rule).toContain('margin: 0 auto');
       // gifUrl이 없으면 urlFor로 받는다
-      expect(view(storyOf([gif()]), ctxOf([])).querySelector('section[data-block-id="g1"] img')!.getAttribute('src'))
+      expect(view(storyOf([gif()]), ctxOf([listed])).querySelector('section[data-block-id="g1"] img')!.getAttribute('src'))
         .toBe('/img/activity/등록/_도구/움짤/스윙 1-abc123-f00020-00049-x1.gif');
     });
 
@@ -270,6 +271,32 @@ describe('StoryView', () => {
       expect(img.style.height).toBe(`${Math.round((360 * 500) / 640)}px`);
       const exact = view(storyOf([wide], 640), gifCtx()).querySelector('section[data-block-id="g1"] img') as HTMLElement;
       expect([exact.style.width, exact.style.height]).toEqual(['640px', '360px']);
+    });
+
+    test('a gif whose file is not in the asset list draws the missing placeholder at its size, with no image', () => {
+      const section = view(storyOf([gif()]), { ...ctxOf([]), gifUrl: (r) => `/gif/${r.path}` }).querySelector('section[data-block-id="g1"]') as HTMLElement;
+      expect(section.querySelector('img')).toBeNull();
+      const figure = section.querySelector('figure.missing') as HTMLElement;
+      expect([figure.style.width, figure.style.height]).toEqual(['360px', '640px']);
+      expect(figure.textContent).toBe('스윙 1-abc123-f00020-00049-x1.gif움짤을 찾을 수 없습니다');
+    });
+
+    test('gifUrl returning null draws a still box of the same size instead of loading the file', () => {
+      const section = view(storyOf([gif()]), { ...ctxOf([listed]), gifUrl: () => null }).querySelector('section[data-block-id="g1"]') as HTMLElement;
+      expect(section.querySelector('img')).toBeNull();
+      const still = section.querySelector('.gif-still') as HTMLElement;
+      expect([still.style.width, still.style.height]).toEqual(['360px', '640px']);
+    });
+
+    test('a hand-edited gif with no usable size draws a placeholder, never NaN', () => {
+      for (const bad of [{ width: 0 }, { height: 0 }, { width: -5 }, { width: Number.NaN }, { height: Number.POSITIVE_INFINITY }]) {
+        const html = renderToStaticMarkup(<StoryView story={storyOf([gif(bad)])} ctx={gifCtx()} />);
+        expect(html, JSON.stringify(bad)).not.toMatch(/NaN|Infinity/);
+        const figure = dom(html).querySelector('section[data-block-id="g1"] figure.missing') as HTMLElement;
+        expect(figure, JSON.stringify(bad)).not.toBeNull();
+        expect([figure.style.width, figure.style.height]).toEqual(['360px', '480px']);
+        expect(dom(html).querySelector('section[data-block-id="g1"] img')).toBeNull();
+      }
     });
   });
 

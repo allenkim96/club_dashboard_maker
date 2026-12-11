@@ -16,6 +16,34 @@ export function nearestBoundary(y: number, blockTops: number[], end: number): nu
 type Drag = { from: number; startY: number; moved: boolean; boundary: number; y: number };
 
 /**
+ * 파일 딱지: 조각(저장되는 파일 하나)의 맨 위에, 손잡이 줄의 왼쪽 바깥에 늘 보인다. number가 없으면 저장되지 않는 움짤.
+ * top은 이미지 px. size는 움짤 파일의 실제 크기 문자열(3.2MB).
+ */
+export type PieceTag = { key: string; top: number; kind: 'image' | 'gif'; number: number | null; size?: string };
+
+function Tag({ tag, scale }: { tag: PieceTag; scale: number }): React.JSX.Element {
+  const what = tag.kind === 'image' ? '이미지' : '움짤';
+  return (
+    <span className={`piece-tag is-${tag.kind}${tag.number === null ? ' is-unsaved' : ''}`} style={{ top: `${tag.top * scale}px` }}>
+      {tag.number === null ? (
+        `${what} 파일 없음`
+      ) : (
+        <>
+          <span className="piece-no num">{tag.number}</span>
+          {` ${what}`}
+          {tag.size !== undefined && (
+            <>
+              {' '}
+              <span className="piece-size num">{tag.size}</span>
+            </>
+          )}
+        </>
+      )}
+    </span>
+  );
+}
+
+/**
  * 종이 왼쪽 바깥의 블록 손잡이(⋮⋮). 가리킨 블록과 고른 블록에만 보인다. 누르면 그 블록을 고르고, 끌면 순서를 바꾼다.
  * 자리는 모두 이미지 px × scale.
  */
@@ -31,6 +59,8 @@ export function BlockHandles(props: {
   onMove?(from: number, to: number): void;
   /** 끄는 동안 놓일 경계(0..n), 끝나면 null */
   onDragTarget?(boundary: number | null): void;
+  /** 움짤이 있어 종이가 나뉘었을 때 조각마다의 파일 딱지 */
+  tags?: PieceTag[];
 }): React.JSX.Element {
   const { blockTops, end, scale, selectedIndex, hoverIndex } = props;
   const root = useRef<HTMLDivElement>(null);
@@ -106,6 +136,7 @@ export function BlockHandles(props: {
 
   return (
     <div className="block-handles" ref={root}>
+      {props.tags?.map((t) => <Tag key={t.key} tag={t} scale={scale} />)}
       {blockTops.map((top, i) => {
         const dragging = drag?.moved === true && drag.from === i;
         const shown = dragging || hoverIndex === i || selectedIndex === i;

@@ -70,4 +70,43 @@ describe('Minimap', () => {
     expect(parseFloat(frame().style.height)).toBeCloseTo(960 * k, 3);
     stage.remove();
   });
+  test('the minimap shows the pieces and counts 이미지 2장, 움짤 1개', () => {
+    const gif = {
+      id: 'g1', type: 'gif' as const, video: { root: 'activity' as const, path: 'v.mp4' }, from: 0, to: 29, speed: 1 as const,
+      src: { root: 'activity' as const, path: '등록/_도구/움짤/v.gif' }, width: 360, height: 640, bytes: 1000,
+    };
+    const split: Story = { ...story, blocks: [{ id: 't1', type: 'text', paragraphs: ['위'] }, gif, { id: 't2', type: 'text', paragraphs: ['아래'] }] };
+    const gifCtx: RenderCtx = {
+      ...ctx,
+      assets: new Map([['activity:등록/_도구/움짤/v.gif', { ref: gif.src, aliases: [], kind: 'gif', name: 'v.gif', bytes: 1000, width: 360, height: 640, takenAt: null, topLuma: null }]]),
+      gifUrl: () => '/full-size.gif',
+    };
+    const pieces = [
+      { kind: 'image' as const, number: 1, blockIds: ['t1'], top: 0, height: 100 },
+      { kind: 'gif' as const, number: 2, blockIds: ['g1'], top: 162, height: 664 },
+      { kind: 'image' as const, number: 3, blockIds: ['t2'], top: 888, height: 100 },
+    ];
+    render(<Minimap story={split} ctx={gifCtx} total={988} view={{ top: 0, height: 600 }} onJump={vi.fn()} pieces={pieces} gap={62} />);
+    const k = 56 / 1200;
+    const marks = [...document.querySelectorAll<HTMLElement>('.minimap-piece')];
+    expect(marks.map((m) => m.textContent)).toEqual(['1', '2', '3']);
+    expect(marks.map((m) => m.classList.contains('is-gif'))).toEqual([false, true, false]);
+    expect(parseFloat(marks[1]!.style.top)).toBeCloseTo(162 * k, 3);
+    // 조각 사이에 틈: 미니맵 그림도 편집 화면과 같은 틈으로 그린다
+    const picture = document.querySelector('.minimap-picture') as HTMLElement;
+    expect(picture.classList.contains('pieces')).toBe(true);
+    expect(picture.style.getPropertyValue('--split-gap')).toBe('62px');
+    // 움짤은 진짜 파일을 받지 않고 띠로만 그린다
+    expect(document.querySelector('.minimap img')).toBeNull();
+    expect(document.querySelector('.minimap section[data-block-id="g1"] .gif-still')).not.toBeNull();
+    expect(screen.getByText('이미지 2장, 움짤 1개')).toBeTruthy();
+    expect(screen.queryByText('988px')).toBeNull();
+  });
+
+  test('without gifs the minimap keeps the total height and draws no pieces', () => {
+    render(<Minimap story={story} ctx={ctx} total={4870} view={{ top: 0, height: 900 }} onJump={vi.fn()} pieces={[{ kind: 'image', number: 1, blockIds: ['t1'], top: 0, height: 4870 }]} gap={62} />);
+    expect(screen.getByText('4,870px')).toBeTruthy();
+    expect(document.querySelectorAll('.minimap-piece')).toHaveLength(0);
+    expect((document.querySelector('.minimap-picture') as HTMLElement).classList.contains('pieces')).toBe(false);
+  });
 });

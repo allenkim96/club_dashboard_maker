@@ -163,13 +163,15 @@ describe('Editor and gif blocks', () => {
   };
   const text = (id: string) => ({ id, type: 'text' as const, paragraphs: [`${id} 글`] });
 
+  const gifAsset: AssetInfo = { ref: gif.src, aliases: [], kind: 'gif', name: '스윙 1-abc123-f00020-00049-x1.gif', bytes: 3_200_000, width: 360, height: 640, takenAt: null, topLuma: null };
+
   test('a story with a gif block opens, and the block can be selected, moved and deleted', async () => {
-    vi.spyOn(api, 'assets').mockResolvedValue([photo('a.jpg')]);
+    vi.spyOn(api, 'assets').mockResolvedValue([photo('a.jpg'), gifAsset]);
     vi.spyOn(api, 'story').mockResolvedValue(gifStory([text('t1'), gif, text('t2')]));
     vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
     const command = vi.spyOn(api, 'command').mockResolvedValue(gifStory([text('t1'), gif, text('t2')], 2));
     render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
-    await waitFor(() => expect(document.querySelector('.paper section[data-block-id="g1"]')).not.toBeNull());
+    await waitFor(() => expect(document.querySelector('.paper section[data-block-id="g1"] img')).not.toBeNull());
 
     // 움직이는 원본 파일을 그대로 받는다(사진처럼 줄인 정지 사본이 아니다)
     const img = document.querySelector('.paper section[data-block-id="g1"] img') as HTMLImageElement;
@@ -178,10 +180,8 @@ describe('Editor and gif blocks', () => {
     expect(url.searchParams.get('path')).toBe(gif.src.path);
     expect(img.src).toBe(new URL(api.gifUrl(ACTIVITY, gif.src), window.location.href).href);
 
-    // 고르면 도구 띠에는 지우기만 있다
     fireEvent.click(img);
-    const bar = await screen.findByRole('toolbar', { name: '움짤 도구' });
-    expect(within(bar).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['움짤 지우기']);
+    await screen.findByRole('toolbar', { name: '움짤 도구' });
 
     // 옮기기(Alt+↑)와 지우기(Delete)
     fireEvent.keyDown(document, { key: 'ArrowUp', altKey: true });
@@ -193,19 +193,97 @@ describe('Editor and gif blocks', () => {
     expect(command).toHaveBeenLastCalledWith(ACTIVITY, { type: 'removeBlock', blockId: 'g1' });
   });
 
-  test('a gif whose file cannot be read shows the missing placeholder', async () => {
+  test('a gif whose file is not in the asset list shows the missing placeholder and loads nothing', async () => {
     vi.spyOn(api, 'assets').mockResolvedValue([]);
     vi.spyOn(api, 'story').mockResolvedValue(gifStory([gif]));
     vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
     render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
-    await waitFor(() => expect(document.querySelector('.paper section[data-block-id="g1"] img')).not.toBeNull());
-    fireEvent.error(document.querySelector('.paper section[data-block-id="g1"] img')!);
+    await waitFor(() => expect(document.querySelector('.paper section[data-block-id="g1"] figure.missing')).not.toBeNull());
     const placeholder = document.querySelector('.paper section[data-block-id="g1"] figure.missing') as HTMLElement;
-    expect(placeholder).not.toBeNull();
     expect(placeholder.textContent).toContain('스윙 1-abc123-f00020-00049-x1.gif');
-    expect(placeholder.textContent).toContain('찾을 수 없습니다');
+    expect(placeholder.textContent).toContain('움짤을 찾을 수 없습니다');
     expect([placeholder.style.width, placeholder.style.height]).toEqual(['360px', '640px']);
     expect(document.querySelector('.paper section[data-block-id="g1"] img')).toBeNull();
+  });
+});
+
+describe('Editor: the paper splits around gifs', () => {
+  const base = (blocks: Story['blocks'], rev = 1): Story => ({ version: 1, rev, title: ACTIVITY, width: 1200, exports: [], blocks });
+  const text = (id: string) => ({ id, type: 'text' as const, paragraphs: [`${id} 글`] });
+  const gif = {
+    id: 'g1', type: 'gif' as const, video: ref('스윙 1.mp4'), from: 20, to: 49, speed: 1 as const,
+    src: ref('등록/_도구/움짤/스윙 1-abc123-f00020-00049-x1.gif'), width: 360, height: 640, bytes: Math.round(3.2 * 1024 * 1024),
+  };
+  const gifAsset: AssetInfo = { ref: gif.src, aliases: [], kind: 'gif', name: 'g.gif', bytes: gif.bytes, width: 360, height: 640, takenAt: null, topLuma: null };
+  const tags = () => [...document.querySelectorAll('.piece-tag')].map((t) => t.textContent);
+  const saveButton = () => document.querySelector('.bar-actions .btn-go') as HTMLButtonElement;
+
+  async function show(story: Story, assets: AssetInfo[] = [gifAsset], hasLogo = false) {
+    vi.spyOn(api, 'assets').mockResolvedValue(assets);
+    vi.spyOn(api, 'story').mockResolvedValue(story);
+    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    render(<Editor activity={ACTIVITY} hasLogo={hasLogo} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    await waitFor(() => expect(document.querySelector('.paper section[data-block-id]')).not.toBeNull());
+  }
+
+  test('the paper is split around a gif block and each piece has its label', async () => {
+    await show(base([text('t1'), gif, text('t2')]));
+    expect(document.querySelector('.paper')!.classList.contains('pieces')).toBe(true);
+    await waitFor(() => expect(tags()).toEqual(['1 이미지', '2 움짤 3.2MB', '3 이미지']));
+    // 종이 조각: 이미지 둘(흰 종이)과 움짤 하나(어두운 틀), 조각마다 자기 블록
+    const sheets = [...document.querySelectorAll<HTMLElement>('.paper-sheet')];
+    expect(sheets.map((s) => [s.dataset.kind, s.dataset.blocks])).toEqual([['image', 't1'], ['gif', 'g1'], ['image', 't2']]);
+    // 움짤 조각은 실제로 움직이는 파일을 그린다
+    expect(document.querySelector('.paper section[data-block-id="g1"] img')).not.toBeNull();
+  });
+
+  test('the gap says 여기서 파일이 나뉩니다 and is not inside any paper piece', async () => {
+    await show(base([text('t1'), gif, text('t2')]));
+    const gaps = [...document.querySelectorAll<HTMLElement>('.paper-gap')];
+    expect(gaps).toHaveLength(2);
+    for (const g of gaps) {
+      expect(g.textContent).toBe('여기서 파일이 나뉩니다');
+      expect(g.getAttribute('aria-hidden')).toBe('true');
+      // 틈은 저장되는 그림(.paper)에도, 어떤 종이 조각에도 들어 있지 않다
+      expect(g.closest('.paper, .paper-sheet, section')).toBeNull();
+      expect(g.querySelector('.icon')).not.toBeNull(); // 가위
+    }
+  });
+
+  test('a story without gifs is still one paper with no labels', async () => {
+    await show(base([text('t1'), text('t2')]), []);
+    expect(document.querySelector('.paper')!.classList.contains('pieces')).toBe(false);
+    expect(document.querySelector('.paper-box')!.classList.contains('is-split')).toBe(false);
+    expect(document.querySelectorAll('.piece-tag, .paper-gap, .paper-sheet')).toHaveLength(0);
+    expect(saveButton().textContent).toBe('긴 이미지로 저장');
+  });
+
+  test('the save button reads 파일 3개로 저장 when there is one gif in the middle', async () => {
+    await show(base([text('t1'), gif, text('t2')]));
+    await waitFor(() => expect(saveButton().textContent).toBe('파일 3개로 저장'));
+    expect(saveButton().disabled).toBe(false);
+  });
+
+  test('a gif missing from the asset list still cuts the paper, but is not counted as a file', async () => {
+    await show(base([text('t1'), gif, text('t2')]), []);
+    await waitFor(() => expect(tags()).toEqual(['1 이미지', '움짤 파일 없음', '2 이미지']));
+    expect(document.querySelectorAll('.paper-gap')).toHaveLength(2);
+    expect(saveButton().textContent).toBe('파일 2개로 저장');
+  });
+
+  test('moving the gif to the end re-forms the pieces, and the club logo makes the last image', async () => {
+    await show(base([text('t1'), gif, text('t2')]), [gifAsset], true);
+    await waitFor(() => expect(tags()).toEqual(['1 이미지', '2 움짤 3.2MB', '3 이미지']));
+    const command = vi.spyOn(api, 'command').mockResolvedValue(base([text('t1'), text('t2'), gif], 2));
+    fireEvent.click(screen.getByRole('button', { name: '2번째 블록, 끌어서 순서 바꾸기' }));
+    await screen.findByRole('toolbar', { name: '움짤 도구' });
+    fireEvent.keyDown(document, { key: 'ArrowDown', altKey: true });
+    await waitFor(() => expect(command).toHaveBeenCalledWith(ACTIVITY, { type: 'moveBlock', blockId: 'g1', to: 2 }));
+    // 로고는 늘 맨 끝: 움짤 뒤의 로고만 든 이미지가 하나 더 생긴다(내보내기와 같다)
+    await waitFor(() => expect(tags()).toEqual(['1 이미지', '2 움짤 3.2MB', '3 이미지']));
+    const sheets = [...document.querySelectorAll<HTMLElement>('.paper-sheet')];
+    expect(sheets.map((s) => s.dataset.blocks)).toEqual(['t1 t2', 'g1', '__end-logo']);
+    expect(saveButton().textContent).toBe('파일 3개로 저장');
   });
 });
 
@@ -498,5 +576,135 @@ describe('Editor and sequence cuts in the story', () => {
     expect(undo).toHaveBeenCalledWith(ACTIVITY);
     await waitFor(() => expect(document.querySelector('.paper section[data-block-id="s1"]')).not.toBeNull());
     expect(document.querySelectorAll('.paper section[data-block-id="s1"] figure[data-cut-id]')).toHaveLength(4);
+  });
+  const made = (from: number, to: number, speed: 1 | 0.5) => ({
+    src: ref(`등록/_도구/움짤/스윙 1-abcdef-f${String(from).padStart(5, '0')}-${String(to).padStart(5, '0')}-${speed === 1 ? 'x1' : 'x05'}.gif`),
+    from, to, speed, width: 360, height: 640, bytes: 2_000_000 + from,
+  });
+  const gifBlock = (over: Partial<{ id: string; video: AssetRef; speed: 1 | 0.5 }> = {}) => ({
+    id: over.id ?? 'g1', type: 'gif' as const, video: over.video ?? VIDEO.ref, ...made(20, 49, over.speed ?? 1),
+  });
+  const gifAssetOf = (g: { src: AssetRef; bytes: number }): AssetInfo => ({
+    ref: g.src, aliases: [], kind: 'gif', name: g.src.path.split('/').pop()!, bytes: g.bytes, width: 360, height: 640, takenAt: null, topLuma: null,
+  });
+
+  test('구간 바꾸기 opens the strip locked to 움짤 with the block\'s range and sends setGifRange', async () => {
+    const user = userEvent.setup();
+    const g = gifBlock({ speed: 0.5 });
+    setup(base([text('t1'), g]), [photo('a.jpg'), VIDEO, gifAssetOf(g)]);
+    const next = made(21, 49, 0.5);
+    const makeGif = vi.spyOn(api, 'makeGif').mockResolvedValue(next);
+    const command = vi.spyOn(api, 'command').mockResolvedValue(base([text('t1'), { ...g, ...next }], 2));
+    await waitFor(() => expect(document.querySelector('.paper section[data-block-id="g1"]')).not.toBeNull());
+    fireEvent.click(document.querySelector('.paper section[data-block-id="g1"]')!);
+    const bar = await screen.findByRole('toolbar', { name: '움짤 도구' });
+    await user.click(within(bar).getByRole('button', { name: '구간 바꾸기' }));
+
+    const dialog = await screen.findByRole('dialog', { name: /스윙 1\.mp4/ });
+    const start = await within(dialog).findByRole('slider', { name: /^시작/ });
+    expect(Number(start.getAttribute('aria-valuenow'))).toBe(20);
+    expect(Number(within(dialog).getByRole('slider', { name: /^끝/ }).getAttribute('aria-valuenow'))).toBe(49);
+    expect(within(dialog).queryByRole('group', { name: '만들 것' })).toBeNull(); // 연속 컷으로 바꿀 수 없다
+    expect(within(dialog).getByRole('button', { name: '느리게' }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(dialog).queryByRole('button', { name: '움짤로 넣기' })).toBeNull();
+
+    start.focus();
+    await user.keyboard('{ArrowRight}');
+    await user.click(within(dialog).getByRole('button', { name: '구간 바꾸기' }));
+    expect(makeGif).toHaveBeenCalledWith(ACTIVITY, VIDEO.ref, { from: 21, to: 49, speed: 0.5 });
+    await waitFor(() => expect(command).toHaveBeenCalledWith(ACTIVITY, { type: 'setGifRange', blockId: 'g1', gif: { video: VIDEO.ref, ...next } }));
+    expect(command).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('dialog.film')).toBeNull();
+  });
+
+  test('the speed button remakes the gif for the same range and sends setGifRange', async () => {
+    const user = userEvent.setup();
+    const g = gifBlock();
+    setup(base([text('t1'), g]), [photo('a.jpg'), VIDEO, gifAssetOf(g)]);
+    // 속도 1의 파일은 구간의 한 장 건너 한 장이다(S15): 새 값은 서버가 돌려준 파일에서 온다
+    const slow = { ...made(20, 49, 0.5), bytes: 4_100_000 };
+    let finish!: (v: typeof slow) => void;
+    const makeGif = vi.spyOn(api, 'makeGif').mockImplementation(() => new Promise((r) => { finish = r; }));
+    const assets = vi.mocked(api.assets);
+    const command = vi.spyOn(api, 'command').mockResolvedValue(base([text('t1'), { ...g, ...slow }], 2));
+    await waitFor(() => expect(document.querySelector('.paper section[data-block-id="g1"]')).not.toBeNull());
+    fireEvent.click(document.querySelector('.paper section[data-block-id="g1"]')!);
+    const bar = await screen.findByRole('toolbar', { name: '움짤 도구' });
+    expect(within(bar).getByRole('button', { name: '보통 속도' }).getAttribute('aria-pressed')).toBe('true');
+    await user.click(within(bar).getByRole('button', { name: '느리게' }));
+
+    expect(makeGif).toHaveBeenCalledWith(ACTIVITY, VIDEO.ref, { from: 20, to: 49, speed: 0.5 });
+    expect(await screen.findByText('움짤을 만드는 중입니다')).toBeTruthy();
+    const calls = assets.mock.calls.length;
+    await act(async () => finish(slow));
+    await waitFor(() => expect(command).toHaveBeenCalledWith(ACTIVITY, { type: 'setGifRange', blockId: 'g1', gif: { video: VIDEO.ref, ...slow } }));
+    expect(assets.mock.calls.length).toBeGreaterThan(calls); // 새 파일을 그리려고 목록을 다시 읽었다
+    expect(screen.queryByText('움짤을 만드는 중입니다')).toBeNull();
+    // 같은 속도를 다시 누르면 아무것도 하지 않는다
+    await user.click(within(screen.getByRole('toolbar', { name: '움짤 도구' })).getByRole('button', { name: '느리게' }));
+    expect(makeGif).toHaveBeenCalledTimes(1);
+  });
+
+  test('dropping a video on a slot and choosing 움짤 inserts the gif there', async () => {
+    const user = userEvent.setup();
+    setup(base([text('t1'), text('t2')]));
+    const file = made(51, 189, 1);
+    const makeGif = vi.spyOn(api, 'makeGif').mockResolvedValue(file);
+    const added = { id: 'g9', type: 'gif' as const, video: VIDEO.ref, ...file };
+    const command = vi.spyOn(api, 'command').mockResolvedValue(base([text('t1'), added, text('t2')], 2));
+    await waitFor(() => expect(slot(1)).not.toBeNull());
+    await screen.findByRole('button', { name: '스윙 1.mp4, 영상' });
+    dropVideo(slot(1), VIDEO);
+    const dialog = await screen.findByRole('dialog', { name: /스윙 1\.mp4/ });
+    await within(dialog).findAllByRole('slider');
+    await user.click(within(dialog).getByRole('button', { name: '움짤' }));
+    await user.click(within(dialog).getByRole('button', { name: '움짤로 넣기' }));
+    expect(makeGif).toHaveBeenCalledWith(ACTIVITY, VIDEO.ref, { from: 51, to: 189, speed: 1 });
+    await waitFor(() => expect(command).toHaveBeenCalledWith(ACTIVITY, { type: 'insertGif', at: 1, gif: { video: VIDEO.ref, ...file } }));
+    expect(command).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole('toolbar', { name: '움짤 도구' })).toBeTruthy();
+  });
+
+  test('the slot of a dropped video follows its block when the story changes while the strip is open', async () => {
+    const user = userEvent.setup();
+    let onRev!: (rev: number) => void;
+    setup(base([text('t1'), text('t2')]), [photo('a.jpg'), VIDEO], (cb) => { onRev = cb; });
+    const cuts = SHEET.candidates.map(cutFile);
+    vi.spyOn(api, 'extractCuts').mockResolvedValue(cuts);
+    const command = vi.spyOn(api, 'command').mockResolvedValue(base([text('t0'), text('t1'), text('t2')], 6));
+    await waitFor(() => expect(slot(1)).not.toBeNull());
+    await screen.findByRole('button', { name: '스윙 1.mp4, 영상' });
+    dropVideo(slot(1), VIDEO); // t2 앞
+    const dialog = await screen.findByRole('dialog', { name: /스윙 1\.mp4/ });
+    await within(dialog).findAllByRole('slider');
+    // 띠가 열린 동안 다른 창에서 맨 앞에 글이 들어왔다: t2는 이제 세 번째다
+    vi.mocked(api.story).mockResolvedValue(base([text('t0'), text('t1'), text('t2')], 5));
+    await act(async () => onRev(5));
+    await waitFor(() => expect(document.querySelector('.paper section[data-block-id="t0"]')).not.toBeNull());
+    await user.click(within(dialog).getByRole('button', { name: '연속 컷으로 넣기' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith(ACTIVITY, expect.objectContaining({ type: 'insertSequence', at: 2 })));
+  });
+
+  test.each(['sequence', 'photo', 'gif'] as const)('when the block after the slot is gone, the %s goes to the end', async (kind) => {
+    const user = userEvent.setup();
+    let onRev!: (rev: number) => void;
+    setup(base([text('t1'), text('t2'), { id: 'logo', type: 'logo' }]), [photo('a.jpg'), VIDEO], (cb) => { onRev = cb; });
+    vi.spyOn(api, 'extractCuts').mockResolvedValue(kind === 'photo' ? [cutFile(60)] : SHEET.candidates.map(cutFile));
+    vi.spyOn(api, 'makeGif').mockResolvedValue(made(51, 189, 1));
+    const command = vi.spyOn(api, 'command').mockResolvedValue(base([text('t1'), { id: 'logo', type: 'logo' }], 6));
+    await waitFor(() => expect(slot(1)).not.toBeNull());
+    await screen.findByRole('button', { name: '스윙 1.mp4, 영상' });
+    dropVideo(slot(1), VIDEO); // t2 앞
+    const dialog = await screen.findByRole('dialog', { name: /스윙 1\.mp4/ });
+    await within(dialog).findAllByRole('slider');
+    vi.mocked(api.story).mockResolvedValue(base([text('t1'), { id: 'logo', type: 'logo' }], 5)); // t2를 지웠다
+    await act(async () => onRev(5));
+    await waitFor(() => expect(document.querySelector('.paper section[data-block-id="t2"]')).toBeNull());
+    if (kind === 'gif') await user.click(within(dialog).getByRole('button', { name: '움짤' }));
+    const submit = { sequence: '연속 컷으로 넣기', photo: '이 컷만 사진으로 넣기', gif: '움짤로 넣기' }[kind];
+    await user.click(within(dialog).getByRole('button', { name: submit }));
+    const type = { sequence: 'insertSequence', photo: 'insertPhotos', gif: 'insertGif' }[kind];
+    // 맨 끝(로고 앞): 서버가 로고 앞으로 놓는 자리 = 문서의 블록 수
+    await waitFor(() => expect(command).toHaveBeenCalledWith(ACTIVITY, expect.objectContaining({ type, at: 2 })));
   });
 });

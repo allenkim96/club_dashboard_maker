@@ -194,8 +194,8 @@ test('whole flow on a Korean-path club folder', async () => {
   } finally {
     await browser?.close().catch(() => undefined);
     await app?.close().catch(() => undefined);
-    await fs.rm(webRoot, { recursive: true, force: true });
-    await club.cleanup();
+    await fs.rm(webRoot, { recursive: true, force: true }).catch(() => undefined);
+    await club.cleanup().catch(() => undefined);
   }
 }, 120_000);
 
@@ -305,8 +305,129 @@ test('sequence cuts from a video: strip, story, title, saved image and untouched
   } finally {
     await browser?.close().catch(() => undefined);
     await app?.close().catch(() => undefined); // 서버를 닫으면 도는 ffmpeg도 끝난다
-    await stopAllFfmpeg();
-    await fs.rm(webRoot, { recursive: true, force: true });
-    await club.cleanup();
+    await stopAllFfmpeg().catch(() => undefined);
+    await fs.rm(webRoot, { recursive: true, force: true }).catch(() => undefined);
+    await club.cleanup().catch(() => undefined);
   }
 }, 180_000);
+
+test('an animated gif between two photo bundles: split paper, three files in order, untouched originals', async () => {
+  const webRoot = await fs.mkdtemp(path.join(os.tmpdir(), '화면 빌드 '));
+  // 두 사진은 한 시간 떨어져 찍었다: 자료 칸의 시간대가 둘이다(묶음 둘)
+  const club = await makeClub({ photos: [PHOTOS[0]!, { ...PHOTOS[1]!, takenAt: at(60) }] });
+  let app: FastifyInstance | undefined;
+  let browser: Browser | undefined;
+  try {
+    const { activityDir, clubRoot } = club.roots;
+    await makeVideo(activityDir, { name: VIDEO_NAME, width: 180, height: 320, frames: 90, mark: true, draw: () => ({}) });
+    const before = await snapshot(activityDir);
+    const namesBefore = (await fs.readdir(activityDir)).sort();
+    expect([...before.keys()].sort()).toEqual(['IMG_0001.jpg', 'IMG_0002.jpg', VIDEO_NAME]);
+
+    await build({ root: REPO, configFile: path.join(REPO, 'vite.config.ts'), logLevel: 'silent', build: { outDir: webRoot, emptyOutDir: true } });
+    app = await buildApp({ webRoot, pollMs: 100 });
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const base = `http://127.0.0.1:${(app.server.address() as net.AddressInfo).port}`;
+    const put = await fetch(`${base}/api/config`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clubRoot }) });
+    expect(put.ok).toBe(true);
+
+    browser = await launchBrowser();
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.goto(base);
+    await page.getByRole('button', { name: new RegExp('베르힐 영종 CC') }).click();
+    await page.getByText('왼쪽에서 사진을 끌어다 놓거나, 여기를 눌러 글을 쓰세요.').waitFor();
+    const sections = page.locator('.paper .story > section[data-block-id]');
+
+    // 첫 사진 묶음
+    const bundles = page.getByRole('button', { name: /묶음으로 넣기$/ });
+    await bundles.nth(0).click();
+    await expect.poll(() => sections.count(), { timeout: 10_000 }).toBe(1);
+
+    // 영상 칸 → 움짤 → 끝 손잡이를 ← 키로 세 프레임 → 움짤로 넣기
+    await page.getByRole('button', { name: new RegExp(`^${VIDEO_NAME.replace('.', '\\.')}, 영상`) }).click();
+    const strip = page.getByRole('dialog', { name: new RegExp(VIDEO_NAME.replace('.', '\\.')) });
+    await strip.getByRole('button', { name: '움짤', exact: true }).click();
+    const end = strip.getByRole('slider', { name: /^끝/ });
+    await end.waitFor({ timeout: 60_000 });
+    const to0 = Number(await end.getAttribute('aria-valuenow'));
+    await end.focus();
+    for (let k = 0; k < 3; k++) await page.keyboard.press('ArrowLeft');
+    await expect.poll(async () => Number(await end.getAttribute('aria-valuenow'))).toBe(to0 - 3);
+    const from = Number(await strip.getByRole('slider', { name: /^시작/ }).getAttribute('aria-valuenow'));
+    const to = to0 - 3;
+    await strip.getByRole('button', { name: '움짤로 넣기' }).click();
+    await strip.waitFor({ state: 'detached', timeout: 60_000 });
+    const gifImg = page.locator('.paper section[data-block-type="gif"] img');
+    await expect.poll(() => gifImg.evaluateAll((imgs) => imgs.length === 1 && (imgs[0] as HTMLImageElement).complete && (imgs[0] as HTMLImageElement).naturalWidth > 0), { timeout: 30_000 }).toBe(true);
+
+    // 두 번째 사진 묶음(맨 끝, 움짤 아래)
+    await bundles.nth(1).click();
+    await expect.poll(() => sections.count(), { timeout: 10_000 }).toBe(3);
+    await expect.poll(() => page.locator('.paper figure[data-item-id] img').evaluateAll((imgs) => imgs.every((i) => (i as HTMLImageElement).complete && (i as HTMLImageElement).naturalWidth > 0)), { timeout: 30_000 }).toBe(true);
+    await page.getByText('모두 저장됨').waitFor();
+
+    // 화면: 종이 조각 셋과 딱지
+    await expect.poll(() => page.locator('.piece-tag').allTextContents()).toEqual([
+      '1 이미지', expect.stringMatching(/^2 움짤 \d+(\.\d)?(MB|KB)$/), '3 이미지',
+    ]);
+    expect(await page.locator('.paper-gap').count()).toBe(2);
+    // 조각마다 이야기 픽셀 높이(블록 높이의 합)와 화면의 종이 높이
+    const measure = () => page.evaluate(() => {
+      const storyEl = document.querySelector('.paper .story') as HTMLElement;
+      const scale = storyEl.getBoundingClientRect().width / storyEl.offsetWidth;
+      return [...document.querySelectorAll<HTMLElement>('.paper-sheet')].map((sheet) => ({
+        kind: sheet.dataset.kind ?? '',
+        blocks: (sheet.dataset.blocks ?? '').split(' ').map((id) => document.querySelector<HTMLElement>(`.paper section[data-block-id="${id}"]`)!.dataset.blockType),
+        height: (sheet.dataset.blocks ?? '').split(' ').reduce((n, id) => n + document.querySelector<HTMLElement>(`.paper section[data-block-id="${id}"]`)!.offsetHeight, 0),
+        sheet: sheet.getBoundingClientRect().height / scale,
+      }));
+    });
+    // 종이 조각이 자리를 잡을 때까지(갈라지는 움직임이 끝날 때까지) 기다린다
+    await expect.poll(async () => (await measure()).every((p) => Math.abs(p.sheet - p.height) < 1.5), { timeout: 10_000 }).toBe(true);
+    const pieces = await measure();
+    expect(pieces.map((p) => [p.kind, p.blocks])).toEqual([['image', ['photos']], ['gif', ['gif']], ['image', ['photos']]]);
+
+    // 저장
+    const saveButton = page.getByRole('button', { name: '파일 3개로 저장' });
+    await saveButton.click();
+    const dialog = page.getByRole('dialog', { name: '파일 3개로 저장' });
+    await dialog.getByRole('list', { name: '저장할 파일' }).waitFor({ timeout: 60_000 });
+    await dialog.getByRole('button', { name: '저장', exact: true }).click();
+    await dialog.getByText('저장했습니다').waitFor({ timeout: 60_000 });
+    await dialog.getByText('이 순서대로 올리세요').waitFor();
+    const out = path.join(activityDir, '등록');
+    const names = [`${ACTIVITY}-1.png`, `${ACTIVITY}-2.gif`, `${ACTIVITY}-3.png`];
+    expect(await dialog.locator('.export-folder').textContent()).toBe(out);
+    expect(await dialog.getByRole('list', { name: '저장한 파일' }).locator('.file-path').allTextContents()).toEqual(names);
+    expect((await fs.readdir(out)).filter((n) => n !== '_도구').sort()).toEqual([...names].sort());
+
+    // GIF: 첫 장면과 마지막 장면이 화면에서 고른 구간이다(속도 1은 한 장 건너 한 장)
+    const gif = await fs.readFile(path.join(out, names[1]!));
+    const meta = await sharp(gif, { animated: true }).metadata();
+    const pages = meta.pages ?? 1;
+    const first = await frameIndexOf(await sharp(gif, { page: 0 }).png().toBuffer());
+    const last = await frameIndexOf(await sharp(gif, { page: pages - 1 }).png().toBuffer());
+    expect(first).toBe(from);
+    expect(last).toBe(from + 2 * Math.floor((to - from) / 2));
+    expect(pages).toBe(Math.floor((to - from) / 2) + 1);
+
+    // 두 PNG: 높이가 화면의 각 종이 조각과 같다
+    for (const [k, file] of [[0, names[0]!], [2, names[2]!]] as const) {
+      const png = await sharp(await fs.readFile(path.join(out, file))).metadata();
+      expect(png.format).toBe('png');
+      expect(png.width).toBe(1200);
+      expect(png.height).toBe(pieces[k]!.height);
+    }
+
+    // 원본(영상 포함)은 이름도 내용도 그대로이고, 새로 생긴 것은 등록 아래뿐이다
+    expect(await snapshot(activityDir)).toEqual(before);
+    expect((await fs.readdir(activityDir)).sort()).toEqual([...namesBefore, '등록'].sort());
+    expect((await fs.readdir(path.join(out, '_도구', '움짤'))).filter((n) => n.endsWith('.gif'))).toHaveLength(1);
+  } finally {
+    await browser?.close().catch(() => undefined);
+    await app?.close().catch(() => undefined); // 서버를 닫으면 도는 ffmpeg도 끝난다
+    await stopAllFfmpeg().catch(() => undefined);
+    await fs.rm(webRoot, { recursive: true, force: true }).catch(() => undefined);
+    await club.cleanup().catch(() => undefined);
+  }
+}, 240_000);

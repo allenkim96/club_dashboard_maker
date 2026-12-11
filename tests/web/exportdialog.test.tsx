@@ -14,7 +14,8 @@ const OUT = 'D:\\동호회\\20260524 베르힐 영종 CC\\등록';
 const EXPIRED = '미리 준비한 내용이 없거나 시간이 지났습니다. 다시 시도해 주세요';
 
 const plan = (over: Partial<ExportPlan> = {}): ExportPlan => ({
-  token: 't1', width: 1200, height: 8400, bytes: { png: Math.round(12.3 * MB), jpg: Math.round(2.1 * MB) }, missing: [], ...over,
+  token: 't1', width: 1200, height: 8400, bytes: { png: Math.round(12.3 * MB), jpg: Math.round(2.1 * MB) }, missing: [], missingGifs: [],
+  parts: [{ kind: 'image', height: 8400, blockIds: ['t1'] }], ...over,
 });
 
 // jsdom에는 showModal이 없다: 브라우저처럼 open을 켜고 끄고, 닫을 때 close 이벤트를 보낸다.
@@ -297,5 +298,79 @@ describe('Editor save button', () => {
     expect(writeText).toHaveBeenCalledWith(OUT);
     expect(await screen.findByRole('button', { name: '복사했습니다' })).toBeTruthy();
     expect(folderOf('/home/club/_도구/out/a.png')).toBe('/home/club/_도구/out');
+  });
+});
+
+describe('ExportDialog with gifs', () => {
+  const gif = {
+    id: 'g1', type: 'gif' as const, video: { root: 'activity' as const, path: '스윙.mp4' }, from: 20, to: 49, speed: 1 as const,
+    src: { root: 'activity' as const, path: '등록/_도구/움짤/스윙-abc123-f00020-00049-x1.gif' }, width: 360, height: 640, bytes: Math.round(3.2 * MB),
+  };
+  const GIF_STORY: Story = { ...STORY, blocks: [{ id: 't1', type: 'text', paragraphs: ['위 글'] }, gif, { id: 't2', type: 'text', paragraphs: ['아래 글'] }] };
+  const listed: RenderCtx = {
+    ...CTX,
+    assets: new Map([[`activity:${gif.src.path}`, { ref: gif.src, aliases: [], kind: 'gif' as const, name: 'g.gif', bytes: gif.bytes, width: 360, height: 640, takenAt: null, topLuma: null }]]),
+    gifUrl: () => '/g.gif',
+  };
+  const threeParts = plan({
+    height: 1700,
+    parts: [
+      { kind: 'image', height: 1000, blockIds: ['t1'] },
+      { kind: 'gif', blockId: 'g1', width: 360, height: 640, bytes: Math.round(3.2 * MB) },
+      { kind: 'image', height: 700, blockIds: ['t2'] },
+    ],
+  });
+  const openGif = (ctx: RenderCtx = listed) => render(<ExportDialog activity={ACTIVITY} story={GIF_STORY} ctx={ctx} onClose={vi.fn()} />);
+  const rows = (name: string) => [...screen.getByRole('list', { name }).querySelectorAll('li')].map((li) =>
+    [...li.querySelectorAll('span')].map((x) => x.textContent));
+
+  test('the save dialog lists the files in upload order under 이 순서대로 올리세요', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'exportPrepare').mockResolvedValue(threeParts);
+    const files = [`${OUT}\\${ACTIVITY}-1.png`, `${OUT}\\${ACTIVITY}-2.gif`, `${OUT}\\${ACTIVITY}-3.png`];
+    vi.spyOn(api, 'exportCommit').mockResolvedValue({ files });
+    openGif();
+    expect(screen.getByRole('dialog', { name: '파일 3개로 저장' })).toBeTruthy();
+    // 미리 보기는 화면과 같은 조각 모양이다
+    expect(document.querySelector('.export-preview-paper')!.classList.contains('pieces')).toBe(true);
+    // 저장하기 전: 서버가 알려 준 조각마다 크기
+    await screen.findByRole('list', { name: '저장할 파일' });
+    expect(rows('저장할 파일')).toEqual([['1', '이미지', '1200 × 1,000'], ['2', '움짤', '360 × 640, 3.2MB'], ['3', '이미지', '1200 × 700']]);
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    await screen.findByText('저장했습니다');
+    const order = screen.getByText('이 순서대로 올리세요');
+    const list = screen.getByRole('list', { name: '저장한 파일' });
+    expect(order.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // 폴더는 한 번, 줄마다 파일 이름
+    expect(document.querySelector('.export-folder')!.textContent).toBe(OUT);
+    expect(rows('저장한 파일')).toEqual([['1', '이미지', `${ACTIVITY}-1.png`], ['2', '움짤', `${ACTIVITY}-2.gif`], ['3', '이미지', `${ACTIVITY}-3.png`]]);
+    expect(screen.queryByText(/화면의 조각은/)).toBeNull(); // 화면과 같은 수
+  });
+
+  test('a gif the export could not read is called 움짤, and the dialog says why there are fewer files', async () => {
+    vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan({
+      missingGifs: ['스윙-abc123-f00020-00049-x1.gif'],
+      parts: [{ kind: 'image', height: 1000, blockIds: ['t1'] }, { kind: 'image', height: 700, blockIds: ['t2'] }],
+    }));
+    openGif(); // 화면은 아직 파일이 있다고 알고 있다(조각 셋)
+    expect(await screen.findByText('움짤 1개를 읽지 못했습니다')).toBeTruthy();
+    expect([...screen.getByRole('list', { name: '읽지 못한 움짤' }).querySelectorAll('li')].map((li) => li.textContent)).toEqual(['스윙-abc123-f00020-00049-x1.gif']);
+    expect(screen.queryByText(/사진 \d+장을 읽지 못했습니다/)).toBeNull();
+    expect(screen.getByText('화면의 조각은 3개이지만 파일은 2개입니다. 읽지 못한 움짤은 저장하지 않습니다.')).toBeTruthy();
+    expect(rows('저장할 파일')).toEqual([['1', '이미지', '1200 × 1,000'], ['2', '이미지', '1200 × 700']]);
+  });
+
+  test('a height limit that makes more files than pieces is explained after saving', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'exportPrepare').mockResolvedValue(threeParts);
+    const files = [1, 2, 3, 4].map((n) => `${OUT}\\${ACTIVITY}-${n}.${n === 3 ? 'gif' : 'png'}`);
+    vi.spyOn(api, 'exportCommit').mockResolvedValue({ files });
+    openGif();
+    await user.click(await screen.findByRole('checkbox', { name: '여러 장으로 나누기' }));
+    expect(screen.getByText('최대 세로 길이를 넘는 이미지는 여러 파일로 나뉘고, 번호는 올릴 순서대로 이어집니다.')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    await screen.findByText('저장했습니다');
+    expect(screen.getByText('화면의 조각은 3개이지만 파일 4개를 저장했습니다. 최대 세로 길이를 넘는 이미지를 나누었습니다.')).toBeTruthy();
+    expect(rows('저장한 파일').map((r) => r.slice(0, 2))).toEqual([['1', '이미지'], ['2', '이미지'], ['3', '움짤'], ['4', '이미지']]);
   });
 });

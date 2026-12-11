@@ -8,8 +8,18 @@ import type { CutFile, VideoSheet } from '../core/video';
 export type ConfigView = UserConfig & { club: ClubData | null };
 /** parent: null이면 지금 드라이브 목록을 보는 중, ''이면 한 단계 위가 드라이브 목록이다. */
 export type DirListing = { path: string; parent: string | null; dirs: string[] };
-/** missing: 저장할 이미지에 넣지 못한(회색 칸으로 남는) 사진의 파일 이름. */
-export type ExportPlan = { token: string; width: number; height: number; bytes: { png: number; jpg: number }; missing: string[] };
+/** 높이 제한 없이 저장할 때의 파일 하나(올릴 순서). 이미지는 이어 붙인 블록과 높이, 움짤은 파일 그대로의 크기와 바이트 수. */
+export type PlanPart =
+  | { kind: 'image'; height: number; blockIds: string[] }
+  | { kind: 'gif'; blockId: string; width: number; height: number; bytes: number };
+/**
+ * height: 이미지 블록 높이의 합. missing: 회색 칸으로 남는 사진·컷의 파일 이름. missingGifs: 읽지 못해 저장하지 않는 움짤의 파일 이름.
+ * parts: 서버가 실제로 만들 파일 조각(빠진 움짤은 없다).
+ */
+export type ExportPlan = {
+  token: string; width: number; height: number; bytes: { png: number; jpg: number };
+  missing: string[]; missingGifs: string[]; parts: PlanPart[];
+};
 export type ExportOptions = { format: 'png' | 'jpg'; maxHeight: number | null };
 
 export const NETWORK_MESSAGE = '서버에 연결할 수 없습니다. 도구가 실행 중인지 확인하세요.';

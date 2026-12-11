@@ -1,13 +1,16 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { contentHash, imageInfo, takenAtFromName } from './images';
-import { cutsDir, outputDir, toolDir } from './paths';
+import { cutsDir, gifsDir, outputDir, toolDir } from './paths';
 import type { AssetRef } from './types';
 
 export type Activity = { name: string; dir: string; hasStory: boolean };
-/** aliases: 내용이 같아 목록에서 뺀 다른 파일들(없으면 빈 배열). 이야기가 그 경로를 가리켜도 이 사진으로 찾는다. */
+/**
+ * aliases: 내용이 같아 목록에서 뺀 다른 파일들(없으면 빈 배열). 이야기가 그 경로를 가리켜도 이 사진으로 찾는다.
+ * cut과 gif는 도구가 영상에서 만든 것(등록\_도구\컷, 등록\_도구\움짤)이다. 고를 자료가 아니라 이야기가 쓰는 그림이다.
+ */
 export type AssetInfo = {
-  ref: AssetRef; aliases: AssetRef[]; kind: 'photo' | 'video' | 'cut'; name: string; bytes: number;
+  ref: AssetRef; aliases: AssetRef[]; kind: 'photo' | 'video' | 'cut' | 'gif'; name: string; bytes: number;
   width: number; height: number; takenAt: number | null; topLuma: number | null;
 };
 
@@ -179,6 +182,52 @@ async function listCuts(activityDir: string): Promise<AssetInfo[]> {
   return described.filter((a): a is AssetInfo => a !== null);
 }
 
+/** GIF 머리(6바이트 서명 + 화면 폭·높이)를 읽는다. GIF가 아니면 null. */
+async function gifHeader(abs: string): Promise<{ width: number; height: number } | null> {
+  const fh = await fs.open(abs, 'r');
+  try {
+    const head = Buffer.alloc(10);
+    const { bytesRead } = await fh.read(head, 0, 10, 0);
+    if (bytesRead < 10 || head.subarray(0, 4).toString('latin1') !== 'GIF8') return null;
+    return { width: head.readUInt16LE(6), height: head.readUInt16LE(8) };
+  } finally {
+    await fh.close();
+  }
+}
+
+/**
+ * 영상으로 만든 움짤(gifsDir 바로 아래의 .gif). 내보내기가 복사하는 파일과 같은 것만 싣는다: '.'로 시작하는 임시 파일이나
+ * GIF 서명이 없는 파일은 뺀다. 크기는 GIF 머리에서 읽는다(그림을 풀지 않는다).
+ */
+async function listGifs(activityDir: string): Promise<AssetInfo[]> {
+  const dir = gifsDir(activityDir);
+  let entries;
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const names = entries
+    .filter((e) => e.isFile() && !e.name.startsWith('.') && !/[\\:]/.test(e.name) && path.extname(e.name).toLowerCase() === '.gif')
+    .map((e) => e.name)
+    .sort(order);
+  const relDir = path.relative(path.resolve(activityDir), dir).split(path.sep).join('/');
+  const described = await mapLimited(names, CONCURRENCY, async (name): Promise<AssetInfo | null> => {
+    const abs = path.join(dir, name);
+    try {
+      const [st, head] = await Promise.all([fs.stat(abs), gifHeader(abs)]);
+      if (!head || !head.width || !head.height) return null;
+      return {
+        ref: { root: 'activity', path: `${relDir}/${name}` }, aliases: [], kind: 'gif', name, bytes: st.size,
+        width: head.width, height: head.height, takenAt: null, topLuma: null,
+      };
+    } catch {
+      return null;
+    }
+  });
+  return described.filter((a): a is AssetInfo => a !== null);
+}
+
 /**
  * rel(활동 폴더 기준, '/'로 나눈 경로)이 listAssets가 영상으로 싣는 파일(별칭 포함)이면 그 절대 경로, 아니면 null.
  * walk와 같은 규칙으로 본다: 영상 확장자, 활동 폴더 아래 MAX_DEPTH 단계 안, _도구 폴더 밖이고, 단계마다 폴더 목록에
@@ -220,5 +269,5 @@ export async function listAssets(activityDir: string): Promise<AssetInfo[]> {
     }
     return a.takenAt - b.takenAt || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   });
-  return [...list, ...(await listCuts(activityDir))];
+  return [...list, ...(await listCuts(activityDir)), ...(await listGifs(activityDir))];
 }

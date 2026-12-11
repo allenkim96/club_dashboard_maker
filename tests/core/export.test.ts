@@ -547,7 +547,7 @@ describe('export with gif blocks', () => {
     // 다음 저장은 기록에 있는 자기 파일만 덮어쓴다
     expect(await saveExport(files, c.roots, store)).toEqual(first);
     expect((await fs.readdir(out)).filter((n) => n !== '_도구').sort()).toEqual([...first, '베르힐-2.gif'].sort());
-    // 기록된 GIF는 자료 목록에 사진으로 다시 나오지 않는다
-    expect((await listAssets(c.roots.activityDir)).map((a) => a.name)).toEqual([]);
+    // 기록된 GIF는 자료 목록에 사진으로 다시 나오지 않는다(목록의 움짤은 움짤 폴더의 그 파일 하나뿐이다)
+    expect((await listAssets(c.roots.activityDir)).map((a) => [a.kind, a.name])).toEqual([['gif', 'a.gif']]);
   }, 60_000);
 });

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
-import type { Label, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
+import type { GifBlock, Label, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
 import { assetKey } from '../render/StoryView';
 import { LABEL_COLORS, LABEL_SIZE, LAYOUTS, NEW_LABEL, useDraft } from './fields';
 import { effectiveLayout } from './FocusDrag';
@@ -10,6 +10,8 @@ import { findSelection, type Selection } from './StoryPane';
 import { SizePicker, Swatches, TitlePanel } from './TitlePanel';
 
 const NO_VIDEO = '이 컷을 뽑은 영상을 찾을 수 없습니다.';
+const NO_GIF_VIDEO = '이 움짤을 만든 영상을 찾을 수 없습니다.';
+const SPEEDS = [{ speed: 1, name: '보통 속도' }, { speed: 0.5, name: '느리게' }] as const;
 
 const Sep = () =><span className="bar-sep" aria-hidden="true" />;
 
@@ -81,6 +83,10 @@ export function Toolbar(props: {
   onEditText?(blockId: string): void;
   /** 연속 컷 블록의 `컷 바꾸기`: 그 블록과, 자료 목록에서 찾은 그 영상 */
   onChangeCuts?(block: SequenceBlock, video: AssetInfo): void;
+  /** 움짤 블록의 `구간 바꾸기`: 그 블록과, 자료 목록에서 찾은 그 영상 */
+  onChangeGif?(block: GifBlock, video: AssetInfo): void;
+  /** 움짤 블록의 속도 단추: 같은 구간을 그 속도로 다시 만든다(끝나면 풀리는 약속) */
+  onGifSpeed?(block: GifBlock, speed: 1 | 0.5): Promise<unknown>;
   /** 이 블록(id)을 고른 채로 띠가 열리면 `제목` 판도 연다(연속 컷을 막 넣었을 때) */
   openTitleFor?: string | null;
 }): React.JSX.Element | null {
@@ -88,6 +94,9 @@ export function Toolbar(props: {
   const run = (cmd: Command) => void props.run(cmd);
   const [panel, setPanel] = useState<'text' | 'members' | null>(null);
   const [focusLabel, setFocusLabel] = useState<string | null>(null);
+  /** 움짤을 다시 만드는 중(블록 id)과, 실패했을 때의 블록 id */
+  const [remaking, setRemaking] = useState<string | null>(null);
+  const [remakeFailed, setRemakeFailed] = useState<string | null>(null);
   const pendingAdd = useRef<{ blockId: string; itemId: string; before: Set<string> } | null>(null);
   const titleButton = useRef<HTMLButtonElement>(null);
   const key = selected ? `${selected.blockId}/${selected.itemId ?? ''}/${selected.labelId ?? ''}` : '';
@@ -280,9 +289,67 @@ export function Toolbar(props: {
     );
     if (panel) panelBody = blockTitlePanel(block, panel);
   } else if (block.type === 'gif') {
-    // 움짤에는 제목·글자가 없다. 구간 바꾸기(필름 띠)는 다음 작업이다.
+    // 움짤에는 제목·글자가 없다. 구간과 속도는 이 움짤을 만든 영상이 자료 목록에 있어야 바꾼다.
+    const gif = block;
+    const video = props.assets?.get(assetKey(gif.video));
+    const source = video?.kind === 'video' ? video : null;
+    const busy = remaking === gif.id;
+    const off = source === null || busy;
+    const offProps = (what: string) => ({
+      'aria-disabled': off ? true : undefined,
+      'aria-describedby': source === null ? `${gif.id}-no-video` : undefined,
+      title: source === null ? NO_GIF_VIDEO : what,
+    });
+    const remake = (speed: 1 | 0.5) => {
+      if (off || speed === gif.speed || !props.onGifSpeed) return;
+      setRemaking(gif.id);
+      setRemakeFailed(null);
+      props.onGifSpeed(gif, speed).then(
+        () => setRemaking(null),
+        () => {
+          setRemaking(null);
+          setRemakeFailed(gif.id);
+        },
+      );
+    };
     name = '움짤 도구';
-    body = <Trash name="움짤 지우기" onClick={() => run({ type: 'removeBlock', blockId: block.id })} />;
+    body = (
+      <>
+        {props.onChangeGif && (
+          <>
+            <button type="button" className="bar-btn" {...offProps('필름 띠에서 구간을 다시 고릅니다')} onClick={() => !off && props.onChangeGif!(gif, source!)}>
+              <Icon name="video" size={16} />
+              구간 바꾸기
+            </button>
+            <Sep />
+          </>
+        )}
+        {props.onGifSpeed && (
+          <>
+            <div className="seg" role="group" aria-label="속도">
+              {SPEEDS.map((x) => (
+                <button key={x.speed} type="button" className="seg-btn" aria-pressed={gif.speed === x.speed} {...offProps(`같은 구간을 ${x.name}로 다시 만듭니다`)} onClick={() => remake(x.speed)}>
+                  {x.name}
+                </button>
+              ))}
+            </div>
+            <Sep />
+          </>
+        )}
+        {source === null && <span id={`${gif.id}-no-video`} className="sr-only">{NO_GIF_VIDEO}</span>}
+        <Trash name="움짤 지우기" onClick={() => run({ type: 'removeBlock', blockId: gif.id })} />
+        {busy && (
+          <span className="bar-status" role="status">
+            움짤을 만드는 중입니다
+          </span>
+        )}
+        {remakeFailed === gif.id && !busy && (
+          <span className="bar-status is-error" role="alert">
+            움짤을 만들지 못했습니다. 다시 시도하세요.
+          </span>
+        )}
+      </>
+    );
   } else {
     const photos = block as PhotosBlock;
     const resolved = photos.layout === 'auto' && props.assets ? effectiveLayout(photos, props.assets) : null;

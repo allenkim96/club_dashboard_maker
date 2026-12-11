@@ -409,6 +409,74 @@ describe('Toolbar for a sequence block', () => {
   });
 });
 
+describe('gif toolbar', () => {
+  const VIDEO: AssetInfo = { ...photo('스윙.mp4', 0, 0), kind: 'video', topLuma: null };
+  const gifStory: Story = {
+    version: 1, rev: 3, title: '활동', width: 1200, exports: [],
+    blocks: [
+      { id: 't1', type: 'text', paragraphs: ['위 글'] },
+      {
+        id: 'g1', type: 'gif', video: ref('스윙.mp4'), from: 20, to: 49, speed: 1,
+        src: ref('등록/_도구/움짤/스윙-abc123-f00020-00049-x1.gif'), width: 360, height: 640, bytes: 3_000_000,
+      },
+    ],
+  };
+  const NO_GIF_VIDEO = '이 움짤을 만든 영상을 찾을 수 없습니다.';
+  const withVideo = new Map(ctx.assets).set(assetKey(VIDEO.ref), VIDEO);
+
+  test('the gif toolbar offers 구간 바꾸기, speed and delete, and no title buttons', async () => {
+    const user = userEvent.setup();
+    const run = vi.fn();
+    const onChangeGif = vi.fn();
+    const onGifSpeed = vi.fn(async () => {});
+    render(<Toolbar story={gifStory} selected={{ blockId: 'g1' }} members={MEMBERS} run={run} assets={withVideo} onChangeGif={onChangeGif} onGifSpeed={onGifSpeed} />);
+    const bar = within(screen.getByRole('toolbar', { name: '움짤 도구' }));
+    expect(bar.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['구간 바꾸기', '보통 속도', '느리게', '움짤 지우기']);
+    expect(screen.queryByRole('button', { name: '제목' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '회원' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '글자 추가' })).toBeNull();
+    expect(bar.getByRole('group', { name: '속도' })).toBeTruthy();
+    expect(bar.getByRole('button', { name: '보통 속도' }).getAttribute('aria-pressed')).toBe('true');
+    expect(bar.getByRole('button', { name: '느리게' }).getAttribute('aria-pressed')).toBe('false');
+
+    await user.click(bar.getByRole('button', { name: '구간 바꾸기' }));
+    expect(onChangeGif).toHaveBeenCalledWith(gifStory.blocks[1], VIDEO);
+    await user.click(bar.getByRole('button', { name: '보통 속도' })); // 이미 그 속도
+    expect(onGifSpeed).not.toHaveBeenCalled();
+    await user.click(bar.getByRole('button', { name: '느리게' }));
+    expect(onGifSpeed).toHaveBeenCalledWith(gifStory.blocks[1], 0.5);
+    await user.click(bar.getByRole('button', { name: '움짤 지우기' }));
+    expect(run).toHaveBeenCalledWith({ type: 'removeBlock', blockId: 'g1' });
+  });
+
+  test('the gif buttons are off when the video is gone', async () => {
+    const user = userEvent.setup();
+    const onChangeGif = vi.fn();
+    const onGifSpeed = vi.fn(async () => {});
+    render(<Toolbar story={gifStory} selected={{ blockId: 'g1' }} members={MEMBERS} run={vi.fn()} assets={ctx.assets} onChangeGif={onChangeGif} onGifSpeed={onGifSpeed} />);
+    for (const name of ['구간 바꾸기', '보통 속도', '느리게']) {
+      const off = screen.getByRole('button', { name });
+      expect(off.getAttribute('aria-disabled')).toBe('true');
+      expect(off.getAttribute('title')).toBe(NO_GIF_VIDEO);
+      expect(screen.getByText(NO_GIF_VIDEO).id).toBe(off.getAttribute('aria-describedby'));
+      await user.click(off);
+    }
+    expect(onChangeGif).not.toHaveBeenCalled();
+    expect(onGifSpeed).not.toHaveBeenCalled();
+    // 지우기는 그대로 된다
+    expect(screen.getByRole('button', { name: '움짤 지우기' }).getAttribute('aria-disabled')).toBeNull();
+  });
+
+  test('a failed remake says so in one sentence and the buttons work again', async () => {
+    const user = userEvent.setup();
+    const onGifSpeed = vi.fn(async () => { throw new Error('끊김'); });
+    render(<Toolbar story={gifStory} selected={{ blockId: 'g1' }} members={MEMBERS} run={vi.fn()} assets={withVideo} onChangeGif={vi.fn()} onGifSpeed={onGifSpeed} />);
+    await user.click(screen.getByRole('button', { name: '느리게' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('움짤을 만들지 못했습니다. 다시 시도하세요.');
+    expect(screen.getByRole('button', { name: '느리게' }).getAttribute('aria-disabled')).toBeNull();
+  });
+});
+
 describe('barPosition', () => {
   const stage = { width: 900, scrollTop: 0, height: 700 };
   const bar = { width: 380, height: 44 };

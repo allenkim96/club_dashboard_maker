@@ -1,17 +1,18 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
 import type { PhotoInput } from '../core/arrange';
 import { applyCommand, type Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
-import type { AssetRef, Block, Label, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
+import type { AssetRef, Block, GifBlock, Label, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
 import { assetKey, StoryView, type RenderCtx } from '../render/StoryView';
 import { DRAG_TYPE, VIDEO_DRAG_TYPE } from './AssetPane';
-import { BlockHandles } from './BlockHandles';
+import { BlockHandles, type PieceTag } from './BlockHandles';
 import { DropSlot, TextEntry } from './DropSlot';
 import { effectiveLayout, FocusDrag, itemAspect } from './FocusDrag';
 import { Icon } from './Icon';
 import { clampLabelCenter, LabelLayer } from './LabelLayer';
 import { barPosition, TILT } from './fields';
 import { EASE_OUT, flyPhoto, reducedMotion, slideFrom } from './motion';
+import { formatBytes, piecesOf, unsavedIn, type Piece } from './pieces';
 import { Toolbar } from './Toolbar';
 
 export type Selection = { blockId: string; itemId?: string; labelId?: string } | null;
@@ -50,9 +51,18 @@ const NEAR_PX = 14; // 화면 px: 블록 경계에서 이만큼 안을 가리키
 const NUDGE = 0.01;
 const NUDGE_BIG = 0.05;
 const NUDGE_SETTLE_MS = 400; // 화살표를 이만큼 쉬면 한 번의 명령으로 보낸다
+/** 움짤 위·아래에서 종이가 갈라진 틈(화면 px, 배율과 상관없이). */
+export const SPLIT_GAP = 28;
+const SPLIT_MS = 280;
+/** 띄운 배율 띠 위로 이만큼은 비워 둔다(⊕ 단추가 블록 아래로 13px 나온다). */
+const FREE_MARGIN = 16;
 
 type Box = { x: number; y: number; w: number; h: number };
 type Geometry = { blocks: Record<string, Box>; items: Record<string, Box>; labels: Record<string, { w: number; h: number }>; total: number };
+/** 화면의 종이 조각 하나(이미지 px): 저장되는 파일(number) 또는 저장되지 않는 움짤(number null). */
+type Sheet = { key: string; kind: Piece['kind']; number: number | null; blockIds: string[]; box: Box };
+/** 미니맵에 알리는 조각의 자리(이미지 px). */
+export type PieceBox = Piece & { top: number; height: number };
 type DropTarget = { kind: 'slot'; index: number } | { kind: 'block'; blockId: string };
 type Entry = { kind: 'insert'; at: number } | { kind: 'edit'; blockId: string };
 type LabelMove = Extract<Command, { type: 'updateLabel' }>;
@@ -103,7 +113,7 @@ function measure(paper: HTMLElement): Geometry {
   const labels: Record<string, { w: number; h: number }> = {};
   // offset 값은 transform의 영향을 받지 않으므로 축소 전 이미지 px 그대로다(.paper가 기준 상자).
   for (const s of storyEl.querySelectorAll<HTMLElement>(':scope > section[data-block-id]')) {
-    blocks[s.dataset.blockId!] = { x: 0, y: s.offsetTop, w: s.offsetWidth, h: s.offsetHeight };
+    blocks[s.dataset.blockId!] = { x: s.offsetLeft, y: s.offsetTop, w: s.offsetWidth, h: s.offsetHeight };
     const photos = s.querySelector<HTMLElement>(':scope > .photos');
     if (!photos) continue;
     for (const f of photos.querySelectorAll<HTMLElement>(':scope > figure[data-item-id]')) {
@@ -117,6 +127,15 @@ function measure(paper: HTMLElement): Geometry {
 }
 
 const sameGeo = (a: Geometry, b: Geometry) => JSON.stringify(a) === JSON.stringify(b);
+
+/** 블록들을 모두 덮는 상자(잰 것만). 하나도 없으면 null. */
+function unionOf(geo: Geometry, ids: string[]): Box | null {
+  const boxes = ids.map((id) => geo.blocks[id]).filter((b): b is Box => b !== undefined);
+  if (boxes.length === 0) return null;
+  const x = Math.min(...boxes.map((b) => b.x));
+  const y = Math.min(...boxes.map((b) => b.y));
+  return { x, y, w: Math.max(...boxes.map((b) => b.x + b.w)) - x, h: Math.max(...boxes.map((b) => b.y + b.h)) - y };
+}
 
 /** 내보내기처럼 로고 블록이 없으면 끝에 로고를 붙여 보여 준다. 문서에는 들어가지 않는다. */
 export function withEndLogo(story: Story, ctx: RenderCtx): Story {
@@ -149,12 +168,16 @@ export function StoryPane(props: {
   scale?: number;
   /** key가 바뀔 때마다 이 사진들을 이야기 끝에 넣는다(자료 칸의 "이야기 끝에 넣기"). */
   insertRequest?: { key: number; refs: AssetRef[] } | null;
-  /** 잰 높이와 블록의 자리(이미지 px)가 바뀔 때마다 알린다(미니맵). */
-  onGeometry?(g: { total: number; blockTops: number[] }): void;
+  /** 잰 높이와 블록의 자리, 파일 조각의 자리(이미지 px)가 바뀔 때마다 알린다(미니맵). */
+  onGeometry?(g: { total: number; blockTops: number[]; pieces: PieceBox[] }): void;
   /** 영상 칸을 넣기 자리(at번째 블록 앞)에 놓았을 때: 그 자리에 넣을 필름 띠를 연다. */
   onOpenVideo?(video: AssetInfo, at: number): void;
   /** 연속 컷 블록의 `컷 바꾸기` */
   onChangeCuts?(block: SequenceBlock, video: AssetInfo): void;
+  /** 움짤 블록의 `구간 바꾸기` */
+  onChangeGif?(block: GifBlock, video: AssetInfo): void;
+  /** 움짤 블록의 속도 단추: 같은 구간으로 다시 만들어 바꾼다 */
+  onGifSpeed?(block: GifBlock, speed: 1 | 0.5): Promise<unknown>;
   /** 이 블록을 고른 채 도구 띠가 열리면 `제목` 판도 연다 */
   openTitleFor?: string | null;
   /** 바뀔 때마다 이 블록이 화면 밖이면 그리로 굴린다(필름 띠에서 넣은 블록) */
@@ -187,21 +210,65 @@ export function StoryPane(props: {
   const logoTop = logoId !== null && ctx.logoUrl !== null ? (geo.blocks[logoId]?.y ?? null) : null;
   const blockTops = editable.map((b) => geo.blocks[b.id]?.y ?? 0);
   const endY = logoTop ?? geo.total;
-  const boundaryY = (i: number) => (i < editable.length ? blockTops[i]! : endY);
+  /** 경계 i(i번째 블록 앞)의 이미지 y: 사이에 틈(움짤 위·아래)이 있으면 틈의 가운데. */
+  const boundaryY = (i: number) => {
+    const next = i < editable.length ? blockTops[i]! : endY;
+    const prev = i > 0 ? geo.blocks[editable[i - 1]!.id] : undefined;
+    return prev ? (prev.y + prev.h + next) / 2 : next;
+  };
+
+  // ---------- 움짤이 있으면 종이가 조각(저장되는 파일 하나)으로 갈라진다 ----------
+  const split = shown.blocks.some((b) => b.type === 'gif');
+  const unsaved = useMemo(() => unsavedIn(ctx), [ctx]);
+  const pieces = useMemo(() => piecesOf(shown.blocks, unsaved), [shown, unsaved]);
+  const sheets: Sheet[] = [];
+  const gaps: { key: string; y: number }[] = [];
+  if (split) {
+    const firstOf = new Map(pieces.map((p) => [p.blockIds[0]!, p]));
+    const placed = shown.blocks.filter((b) => geo.blocks[b.id] !== undefined);
+    for (const b of placed) {
+      const p = firstOf.get(b.id);
+      const ids = p?.blockIds ?? (b.type === 'gif' ? [b.id] : null);
+      const box = ids && unionOf(geo, ids);
+      if (!ids || !box) continue;
+      // 이미지 조각은 종이 폭 전체, 움짤은 제 틀의 폭
+      const kind = p?.kind ?? 'gif';
+      sheets.push({ key: b.id, kind, number: p?.number ?? null, blockIds: ids, box: kind === 'image' ? { ...box, x: 0, w: story.width } : box });
+    }
+    placed.forEach((b, i) => {
+      const next = placed[i + 1];
+      if (!next || (b.type !== 'gif' && next.type !== 'gif')) return;
+      const above = geo.blocks[b.id]!;
+      gaps.push({ key: `${b.id}/${next.id}`, y: (above.y + above.h + geo.blocks[next.id]!.y) / 2 });
+    });
+  }
+  const tags: PieceTag[] = sheets.map((sh) => {
+    const block = sh.kind === 'gif' ? shown.blocks.find((b): b is GifBlock => b.id === sh.blockIds[0] && b.type === 'gif') : undefined;
+    return { key: sh.key, top: sh.box.y, kind: sh.kind, number: sh.number, size: block && sh.number !== null ? formatBytes(block.bytes) : undefined };
+  });
+  const pieceBoxes: PieceBox[] = sheets.flatMap((sh) => (sh.number === null ? [] : [{ kind: sh.kind, number: sh.number, blockIds: sh.blockIds, top: sh.box.y, height: sh.box.h }]));
 
   const found = findSelection(story, props.selected);
   const selected = found ? props.selected : null;
   const selectedIndex = selected ? editable.findIndex((b) => b.id === selected.blockId) : -1;
 
-  /** 블록이 작업 면에서 보이지 않으면(조금이라도 잘리면) 그리로 굴린다: 들어가면 가운데, 길면 위에 맞춘다. */
+  /**
+   * 블록이 작업 면의 빈 곳에서 보이지 않으면(조금이라도 잘리거나, 아래에 띄운 배율 띠에 블록이나 그 ⊕가 가리면) 그리로 굴린다:
+   * 들어가면 빈 곳의 가운데, 길면 위에 맞춘다.
+   */
   function bringIntoStage(blockId: string) {
     const section = paper.current?.querySelector<HTMLElement>(`section[data-block-id="${CSS.escape(blockId)}"]`);
     const stageEl = root.current?.closest<HTMLElement>('.stage');
     const stageBox = stageEl?.getBoundingClientRect();
     const box = section?.getBoundingClientRect();
-    if (!stageEl || !stageBox || !box || box.height <= 0 || (box.bottom <= stageBox.bottom && box.top >= stageBox.top)) return;
+    if (!stageEl || !stageBox || !box || box.height <= 0) return;
+    const zoomBox = stageEl.parentElement?.querySelector<HTMLElement>(':scope > .zoom-bar')?.getBoundingClientRect();
+    const covered = zoomBox && zoomBox.height > 0 && zoomBox.top < stageBox.bottom;
+    const free = { top: stageBox.top, bottom: covered ? Math.min(stageBox.bottom, zoomBox.top - 8) : stageBox.bottom };
+    if (box.top >= free.top && box.bottom + (covered ? FREE_MARGIN : 0) <= free.bottom) return;
     // 작업 면만 굴린다(scrollIntoView는 잘라 그리는 종이 틀까지 굴려 종이와 장치가 어긋난다).
-    const to = box.height > stageBox.height ? box.top - stageBox.top - 16 : box.top + box.height / 2 - (stageBox.top + stageBox.height / 2);
+    const height = free.bottom - free.top;
+    const to = box.height > height ? box.top - free.top - 16 : box.top + box.height / 2 - (free.top + height / 2);
     stageEl.scrollTop += to;
   }
 
@@ -212,7 +279,8 @@ export function StoryPane(props: {
     setGeo((prev) => (sameGeo(prev, next) ? prev : next));
   }, []);
 
-  useLayoutEffect(remeasure, [shown, ctx, remeasure]);
+  // 틈의 크기는 배율에 따라 이미지 px로 바뀐다: 배율이 바뀌어도 다시 잰다.
+  useLayoutEffect(remeasure, [shown, ctx, remeasure, scale]);
 
   useEffect(() => {
     const storyEl = paper.current?.querySelector('.story');
@@ -227,17 +295,45 @@ export function StoryPane(props: {
   const tellGeometry = useRef(props.onGeometry);
   tellGeometry.current = props.onGeometry;
   const topsKey = blockTops.join(',');
+  const piecesKey = JSON.stringify(pieceBoxes);
   useEffect(() => {
-    tellGeometry.current?.({ total: geo.total, blockTops });
+    tellGeometry.current?.({ total: geo.total, blockTops, pieces: pieceBoxes });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [geo.total, topsKey]);
+  }, [geo.total, topsKey, piecesKey]);
 
   // ---------- 자리가 바뀐 블록과 사진은 옛 자리에서 새 자리로 미끄러진다(배치 바꾸기, 옮기기, 지우기) ----------
   const lastGeo = useRef<Geometry>(EMPTY_GEO);
+  const lastScale = useRef(scale);
   useLayoutEffect(() => {
     const before = lastGeo.current;
     lastGeo.current = geo;
+    const zoomed = lastScale.current !== scale;
+    lastScale.current = scale;
     if (before === EMPTY_GEO || !paper.current || reducedMotion()) return;
+    // 종이 조각: 옛 블록 자리를 덮던 모양에서 지금 모양으로(움짤을 넣으면 갈라져 벌어지고, 지우면 다시 붙는다).
+    // 배율을 바꾼 것은 움직이지 않는다(틈의 크기만 바뀌었다).
+    if (!zoomed) {
+      for (const el of root.current?.querySelectorAll<HTMLElement>('.paper-sheet') ?? []) {
+        const ids = (el.dataset.blocks ?? '').split(' ');
+        const was = unionOf(before, ids);
+        const now = unionOf(geo, ids);
+        if (!now) continue;
+        if (!was) {
+          el.animate?.([{ opacity: 0, transform: 'scale(0.96)' }, { opacity: 1, transform: 'none' }], { duration: SPLIT_MS, easing: EASE_OUT });
+          continue;
+        }
+        if (Math.abs(was.y - now.y) < 0.5 && Math.abs(was.h - now.h) < 0.5) continue;
+        el.animate?.(
+          [{ top: `${was.y * scale}px`, height: `${was.h * scale}px` }, { top: `${now.y * scale}px`, height: `${now.h * scale}px` }],
+          { duration: SPLIT_MS, easing: EASE_OUT },
+        );
+      }
+      // 새 움짤은 벌어진 틈 사이에서 0.96배부터 커지며 나타난다
+      for (const section of paper.current.querySelectorAll<HTMLElement>('.story > section[data-block-type="gif"]')) {
+        if (before.blocks[section.dataset.blockId!]) continue;
+        section.animate?.([{ opacity: 0, transform: 'scale(0.96)' }, { opacity: 1, transform: 'none' }], { duration: SPLIT_MS, easing: EASE_OUT });
+      }
+    }
     for (const section of paper.current.querySelectorAll<HTMLElement>('.story > section[data-block-id]')) {
       const id = section.dataset.blockId!;
       const was = before.blocks[id];
@@ -468,7 +564,7 @@ export function StoryPane(props: {
       if (overlay) section = paper.current?.querySelector<HTMLElement>(`section[data-block-id="${CSS.escape(overlay)}"]`) ?? null;
     }
     const index = section ? editable.findIndex((b) => b.id === section.dataset.blockId) : -1;
-    if (!section || index < 0) return { kind: 'slot', index: editable.length };
+    if (!section || index < 0) return { kind: 'slot', index: slotAtY(e.clientY) };
     const rect = section.getBoundingClientRect();
     const rel = rect.height > 0 ? (e.clientY - rect.top) / rect.height : null;
     // 영상은 묶음에 더할 수 없다: 사진 묶음 위에서도 가까운 경계(넣기 자리)로 본다.
@@ -478,6 +574,22 @@ export function StoryPane(props: {
       return { kind: 'block', blockId: section.dataset.blockId! };
     }
     return { kind: 'slot', index: rel !== null && rel > 0.5 ? index + 1 : index };
+  }
+
+  /**
+   * 블록 위가 아닌 곳(움짤 위·아래의 틈, 종이 밖)의 넣기 자리: 가운데가 그 위에 있는 블록 수.
+   * 틈에서는 그 틈의 경계, 곧 가까운 이미지 조각의 끝이나 처음이다. 잴 수 없으면 맨 끝.
+   */
+  function slotAtY(clientY: number): number {
+    let at = 0;
+    let measured = false;
+    editable.forEach((b, i) => {
+      const r = paper.current?.querySelector(`section[data-block-id="${CSS.escape(b.id)}"]`)?.getBoundingClientRect();
+      if (!r || r.height <= 0) return;
+      measured = true;
+      if ((r.top + r.bottom) / 2 < clientY) at = i + 1;
+    });
+    return measured ? at : editable.length;
   }
 
   const sameTarget = (a: DropTarget | null, b: DropTarget) =>
@@ -532,7 +644,7 @@ export function StoryPane(props: {
       for (let i = 0; i < editable.length; i++) if (blockTops[i]! * scale <= y) over = i;
       if (over !== hover) setHover(over);
       for (let i = 0; i < editable.length; i++) {
-        if (Math.abs(blockTops[i]! * scale - y) <= NEAR_PX) {
+        if (Math.abs(boundaryY(i) * scale - y) <= NEAR_PX) {
           hit = i;
           break;
         }
@@ -569,6 +681,15 @@ export function StoryPane(props: {
   const pendingCount = props.pendingAssets ? toPhotoInputs(props.pendingAssets, ctx.assets).length : 0;
   const outline = (b: Box | undefined) => b && { left: b.x * s, top: b.y * s, width: b.w * s, height: b.h * s };
   const selBox = selected ? outline(selected.itemId ? geo.items[selected.itemId] : geo.blocks[selected.blockId]) : undefined;
+  // 도구 띠는 종이가 갈라진 틈을 덮지 않는다: 고른 것 바로 위·아래에 틈이 있으면 그 틈까지 고른 것으로 보고 자리를 잡는다.
+  const barBox = (() => {
+    const b = selected ? (selected.itemId ? geo.items[selected.itemId] : geo.blocks[selected.blockId]) : undefined;
+    if (!b || gaps.length === 0) return selBox;
+    const g = SPLIT_GAP / s;
+    const above = gaps.some((x) => x.y < b.y && x.y > b.y - 1.5 * g);
+    const below = gaps.some((x) => x.y > b.y + b.h && x.y < b.y + b.h + 1.5 * g);
+    return outline({ ...b, y: b.y - (above ? g : 0), h: b.h + (above ? g : 0) + (below ? g : 0) });
+  })();
   const dropBox = drop?.kind === 'block' ? outline(geo.blocks[drop.blockId]) : undefined;
   const lineAt = drop?.kind === 'slot' && drop.index < editable.length ? drop.index : railTarget;
   const editBlock = entry?.kind === 'edit' ? story.blocks.find((b) => b.id === entry.blockId) : undefined;
@@ -578,7 +699,7 @@ export function StoryPane(props: {
   const holder = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const [barAt, setBarAt] = useState<{ left: number; top: number; below: boolean } | null>(null);
-  const anchor = selBox ? `${selBox.left},${selBox.top},${selBox.width},${selBox.height}` : '';
+  const anchor = barBox ? `${barBox.left},${barBox.top},${barBox.width},${barBox.height}` : '';
   const placeBar = useCallback(() => {
     const h = holder.current;
     const el = bar.current?.querySelector<HTMLElement>('.toolbar');
@@ -650,9 +771,10 @@ export function StoryPane(props: {
           onSelect={(i) => onSelect({ blockId: editable[i]!.id })}
           onMove={(from, to) => void run({ type: 'moveBlock', blockId: editable[from]!.id, to })}
           onDragTarget={setRailTarget}
+          tags={split ? tags : undefined}
         />
         <div
-          className={`paper-box${drop !== null ? ' is-dragging' : ''}${live ? ' is-live' : ''}`}
+          className={`paper-box${drop !== null ? ' is-dragging' : ''}${live ? ' is-live' : ''}${split ? ' is-split' : ''}`}
           style={{ width: `${paperW}px`, height: `${geo.total * s}px` }}
           onDragOver={(e) => over(e, targetAt(e))}
           onDragLeave={leave}
@@ -660,11 +782,31 @@ export function StoryPane(props: {
           onPointerMove={onBoxPointerMove}
           onPointerLeave={() => setNear(null)}
         >
+          {sheets.map((sh) => (
+            <div
+              key={sh.key}
+              className={`paper-sheet is-${sh.kind}`}
+              data-kind={sh.kind}
+              data-blocks={sh.blockIds.join(' ')}
+              style={{ left: `${sh.box.x * s}px`, top: `${sh.box.y * s}px`, width: `${sh.box.w * s}px`, height: `${sh.box.h * s}px` }}
+              aria-hidden="true"
+            />
+          ))}
           <div className="paper-clip" onClick={onPaperClick} onDoubleClick={onPaperDoubleClick}>
-            <div className="paper" ref={paper} style={{ width: `${story.width}px`, transform: `scale(${s})` }}>
+            <div
+              className={`paper${split ? ' pieces' : ''}`}
+              ref={paper}
+              style={{ width: `${story.width}px`, transform: `scale(${s})`, ...(split ? { '--split-gap': `${SPLIT_GAP / s}px` } as CSSProperties : {}) }}
+            >
               <StoryView story={shown} ctx={ctx} />
             </div>
           </div>
+          {gaps.map((g) => (
+            <div key={g.key} className="paper-gap" style={{ top: `${g.y * s}px` }} aria-hidden="true">
+              <Icon name="scissors" size={14} />
+              <span className="paper-gap-note">여기서 파일이 나뉩니다</span>
+            </div>
+          ))}
 
           {selBox && <div key={`${selected!.blockId}/${selected!.itemId ?? ''}`} className="mark mark-selected" style={selBox} aria-hidden="true" />}
           {dropBox && (
@@ -722,7 +864,7 @@ export function StoryPane(props: {
               key={b.id}
               index={i}
               variant="between"
-              top={blockTops[i]! * s}
+              top={boundaryY(i) * s}
               active={drop?.kind === 'slot' && drop.index === i}
               near={near === i}
               pendingCount={pendingCount}
@@ -736,7 +878,7 @@ export function StoryPane(props: {
               initial=""
               scale={s}
               label="넣을 글"
-              style={{ top: `${blockTops[entry.at]! * s}px` }}
+              style={{ top: `${boundaryY(entry.at) * s}px` }}
               onCommit={(text) => commitEntry(entry, text)}
               onCancel={() => setEntry(null)}
             />
@@ -809,6 +951,8 @@ export function StoryPane(props: {
               assets={ctx.assets}
               onEditText={(blockId) => setEntry({ kind: 'edit', blockId })}
               onChangeCuts={props.onChangeCuts}
+              onChangeGif={props.onChangeGif}
+              onGifSpeed={props.onGifSpeed}
               openTitleFor={props.openTitleFor}
             />
           </div>

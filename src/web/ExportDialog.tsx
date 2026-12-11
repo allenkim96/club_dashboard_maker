@@ -1,36 +1,48 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { Story } from '../core/types';
 import { StoryView, type RenderCtx } from '../render/StoryView';
 import { api, ApiError, type ExportPlan } from './api';
 import { Icon } from './Icon';
+import { formatBytes, piecesOf, saveLabel, unsavedIn } from './pieces';
 import { withEndLogo } from './StoryPane';
 
 /** JPG 한 장의 최대 높이(서버의 JPG_MAX_HEIGHT와 같다). 넘으면 서버가 알아서 나눈다. */
 const JPG_MAX_HEIGHT = 65535;
 const DEFAULT_MAX_HEIGHT = '10000';
-const MB = 1024 * 1024;
 /** 서버가 준비한 내용을 잃었을 때(시간이 지났거나 서버를 다시 켰을 때) 보내는 문장의 앞부분. */
 const TOKEN_GONE = '미리 준비한 내용이 없거나';
 
 type Format = 'png' | 'jpg';
 type Phase = 'preparing' | 'ready' | 'saving' | 'saved';
 
-/** 1 MB 이상은 소수 한 자리 MB, 그 아래는 KB 정수. */
-export function formatBytes(bytes: number): string {
-  return bytes >= MB ? `${(bytes / MB).toFixed(1)}MB` : `${Math.max(1, Math.round(bytes / 1024))}KB`;
-}
-
 /** 세로 길이에는 천 단위 쉼표를 넣는다. 폭(1200)은 그대로 둔다. */
 const formatPx = (n: number) => n.toLocaleString('en-US');
 const PREVIEW_WIDTH = 300;
+/** 미리 보기에서 조각 사이 틈(화면 px). */
+const PREVIEW_GAP = 14;
 /** 저장한 파일이 들어간 폴더 */
 export const folderOf = (file: string) => file.replace(/[\\/][^\\/]*$/, '');
 
 const sentence = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 
 const isTokenGone = (e: unknown) => e instanceof ApiError && e.status === 400 && e.message.startsWith(TOKEN_GONE);
+const kindOfFile = (f: string) => (/\.gif$/i.test(f) ? '움짤' : '이미지');
 
-/** "긴 이미지로 저장" 대화 상자. 열리면 바로 준비하고, 크기와 용량을 보여 준 뒤 고른 형식으로 저장한다. */
+/** 저장되는 파일 하나의 줄: 번호(올릴 순서), 종류, 내용(크기나 경로). */
+function FileRow(props: { no: number; kind: string; children: string }): React.JSX.Element {
+  return (
+    <li className="file-row">
+      <span className="file-no num">{props.no}</span>
+      <span className="file-kind">{props.kind}</span>
+      <span className="file-path num">{props.children}</span>
+    </li>
+  );
+}
+
+/**
+ * "긴 이미지로 저장"(움짤이 있으면 "파일 N개로 저장") 대화 상자. 열리면 바로 준비하고, 크기와 용량을 보여 준 뒤 고른 형식으로 저장한다.
+ * 움짤이 있으면 서버가 알려 준 파일 조각을 올릴 순서대로 보여 주고, 화면의 조각 수와 다르면 까닭을 말한다.
+ */
 export function ExportDialog(props: { activity: string; story: Story; ctx: RenderCtx; onClose(): void }): React.JSX.Element {
   const { activity, onClose } = props;
   const [copied, setCopied] = useState(false);
@@ -44,6 +56,11 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
   const [split, setSplit] = useState(false);
   const [maxHeight, setMaxHeight] = useState(DEFAULT_MAX_HEIGHT);
   const [files, setFiles] = useState<string[]>([]);
+  const shown = useMemo(() => withEndLogo(props.story, props.ctx), [props.story, props.ctx]);
+  const hasGif = shown.blocks.some((b) => b.type === 'gif');
+  const onScreen = useMemo(() => piecesOf(shown.blocks, unsavedIn(props.ctx)), [shown, props.ctx]);
+  const title = saveLabel(shown.blocks, onScreen);
+  const previewZoom = PREVIEW_WIDTH / props.story.width;
 
   const prepare = useCallback(async (): Promise<ExportPlan> => {
     const next = await api.exportPrepare(activity);
@@ -108,6 +125,18 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
   const close = () => dialog.current?.close();
   const jpgSplits = plan !== null && format === 'jpg' && !split && plan.height > JPG_MAX_HEIGHT;
   const showOptions = plan !== null && phase !== 'preparing' && phase !== 'saved';
+  // 화면의 조각 수와 저장할(저장한) 파일 수가 다르면 까닭을 말한다.
+  const fileCount = phase === 'saved' ? files.length : plan?.parts.length ?? 0;
+  const countNote = (() => {
+    if (!hasGif || plan === null || phase === 'preparing' || fileCount === onScreen.length) return null;
+    const why: string[] = [];
+    if (plan.missingGifs.length > 0) why.push('읽지 못한 움짤은 저장하지 않습니다.');
+    if (fileCount > plan.parts.length) why.push('최대 세로 길이를 넘는 이미지를 나누었습니다.');
+    const head = phase === 'saved'
+      ? `화면의 조각은 ${onScreen.length}개이지만 파일 ${fileCount}개를 저장했습니다.`
+      : `화면의 조각은 ${onScreen.length}개이지만 파일은 ${fileCount}개입니다.`;
+    return [head, ...why].join(' ');
+  })();
 
   return (
     <dialog
@@ -122,12 +151,16 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
       onClose={onClose}
     >
       <div className="export-preview" aria-label="저장될 모습">
-        <div className="export-preview-paper" style={{ zoom: PREVIEW_WIDTH / props.story.width }} inert>
-          <StoryView story={withEndLogo(props.story, props.ctx)} ctx={props.ctx} />
+        <div
+          className={`export-preview-paper${hasGif ? ' pieces' : ''}`}
+          style={{ zoom: previewZoom, ...(hasGif ? { '--split-gap': `${PREVIEW_GAP / previewZoom}px` } as CSSProperties : {}) }}
+          inert
+        >
+          <StoryView story={shown} ctx={props.ctx} />
         </div>
       </div>
       <div className="export-side">
-      <h2 id="export-title" className="export-title">긴 이미지로 저장</h2>
+      <h2 id="export-title" className="export-title">{title}</h2>
 
       {phase === 'preparing' && <p className="export-progress" role="status">이미지를 만드는 중입니다</p>}
 
@@ -140,10 +173,22 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
             void save();
           }}
         >
-          <p className="export-size">
-            <span className="num">{`${plan.width} × ${formatPx(plan.height)}`}</span>
-            <span className="export-unit">픽셀</span>
-          </p>
+          {hasGif ? (
+            <ol className="export-files export-parts" aria-label="저장할 파일">
+              {plan.parts.map((part, i) => (
+                <FileRow key={i} no={i + 1} kind={part.kind === 'gif' ? '움짤' : '이미지'}>
+                  {part.kind === 'gif'
+                    ? `${part.width} × ${formatPx(part.height)}, ${formatBytes(part.bytes)}`
+                    : `${plan.width} × ${formatPx(part.height)}`}
+                </FileRow>
+              ))}
+            </ol>
+          ) : (
+            <p className="export-size">
+              <span className="num">{`${plan.width} × ${formatPx(plan.height)}`}</span>
+              <span className="export-unit">픽셀</span>
+            </p>
+          )}
 
           <fieldset className="export-group" disabled={saving}>
             <legend className="export-label">형식</legend>
@@ -181,6 +226,9 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
                 <p id="export-max-note" className={validHeight ? 'export-note' : 'export-note is-invalid'}>
                   {validHeight ? '블록 경계에서 나누고, 파일 이름에 순번을 붙입니다.' : '최대 세로 길이는 1 이상의 정수로 적어 주세요'}
                 </p>
+                {hasGif && validHeight && (
+                  <p className="export-note">최대 세로 길이를 넘는 이미지는 여러 파일로 나뉘고, 번호는 올릴 순서대로 이어집니다.</p>
+                )}
               </div>
             )}
           </div>
@@ -195,6 +243,16 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
               </ul>
             </div>
           )}
+          {plan.missingGifs.length > 0 && (
+            <div className="export-missing">
+              <p className="export-missing-title">{`움짤 ${plan.missingGifs.length}개를 읽지 못했습니다`}</p>
+              <p className="export-note">이 움짤은 저장하지 않습니다. 그대로 저장하거나, 닫고 구간을 다시 고르세요.</p>
+              <ul className="export-files" aria-label="읽지 못한 움짤">
+                {plan.missingGifs.map((name, i) => <li key={`${i}-${name}`}>{name}</li>)}
+              </ul>
+            </div>
+          )}
+          {countNote && <p className="export-notice">{countNote}</p>}
           {saving && <p className="export-progress" role="status">저장하는 중입니다</p>}
         </form>
       )}
@@ -202,9 +260,23 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
       {phase === 'saved' && (
         <div className="export-done">
           <p className="export-done-title" role="status">저장했습니다</p>
-          <ul className="export-files" aria-label="저장한 파일">
-            {files.map((f) => <li key={f}>{f}</li>)}
-          </ul>
+          {hasGif && files.length > 1 ? (
+            <>
+              <p className="export-where">
+                <span className="export-label">저장한 폴더</span>
+                <span className="export-folder num">{folderOf(files[0]!)}</span>
+              </p>
+              <p className="export-order">이 순서대로 올리세요</p>
+              <ol className="export-files export-saved" aria-label="저장한 파일">
+                {files.map((f, i) => <FileRow key={f} no={i + 1} kind={kindOfFile(f)}>{f.slice(folderOf(f).length + 1)}</FileRow>)}
+              </ol>
+              {countNote && <p className="export-notice">{countNote}</p>}
+            </>
+          ) : (
+            <ul className="export-files" aria-label="저장한 파일">
+              {files.map((f) => <li key={f}>{f}</li>)}
+            </ul>
+          )}
           {files.length > 0 && (
             <button
               type="button"

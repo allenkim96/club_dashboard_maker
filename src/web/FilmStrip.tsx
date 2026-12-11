@@ -3,7 +3,7 @@ import { GIF_FPS, estimateGifBytes, gifFrames, gifSize, type GifFile, type GifSp
 import type { AssetInfo } from '../core/library';
 import type { CutFile, VideoSheet } from '../core/video';
 import { api, ApiError } from './api';
-import { formatBytes } from './ExportDialog';
+import { formatBytes } from './pieces';
 import {
   MAX_MARKERS, addMarker, clockLabel, frameAtX, initialRange as startRange, moveMarker, moveRange, removeMarker, secondsLabel, spreadBadges, xOfFrame,
   type Range,

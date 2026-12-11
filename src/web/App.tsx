@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { indexAssets } from '../core/assetIndex';
 import type { AssetInfo } from '../core/library';
 import type { Command } from '../core/commands';
-import type { AssetRef, Block, SequenceBlock } from '../core/types';
+import type { GifFile } from '../core/gifRules';
+import type { AssetRef, Block, GifBlock, SequenceBlock } from '../core/types';
 import type { CutFile } from '../core/video';
 import { assetKey, type RenderCtx } from '../render/StoryView';
 import { ActivityPicker, splitActivityName } from './ActivityPicker';
@@ -13,8 +14,9 @@ import { FilmStrip } from './FilmStrip';
 import { frameOfCut } from './filmstripRules';
 import { Icon } from './Icon';
 import { StageMinimap } from './Minimap';
+import { piecesOf, saveLabel, unsavedIn } from './pieces';
 import { Setup } from './Setup';
-import { findSelection, isTextField, StoryPane, withEndLogo, type Selection } from './StoryPane';
+import { findSelection, isTextField, SPLIT_GAP, StoryPane, withEndLogo, type PieceBox, type Selection } from './StoryPane';
 import { useStory } from './useStory';
 import { useZoom } from './useZoom';
 import { ZoomBar } from './ZoomBar';
@@ -125,8 +127,11 @@ export function App(): React.JSX.Element {
 }
 
 const NO_MEMBERS: string[] = [];
-/** 필름 띠로 연 영상. at: 넣을 자리(null이면 맨 끝, 로고 앞). replace: 컷을 바꿀 연속 컷 블록(넣지 않고 바꾼다). */
-type Film = { video: AssetInfo; at: number | null; replace?: SequenceBlock };
+/**
+ * 필름 띠로 연 영상. before: 넣을 자리 바로 뒤 블록의 id(null이면 맨 끝, 로고 앞). 띠가 열린 동안 이야기가 바뀌어도
+ * 그 블록을 따라가고, 그 블록이 없어졌으면 맨 끝에 넣는다. replace: 컷이나 구간을 바꿀 블록(넣지 않고 바꾼다).
+ */
+type Film = { video: AssetInfo; before: string | null; replace?: SequenceBlock | GifBlock };
 const STAGE_PAD = 32; // app.css의 .stage 위 여백과 같다
 
 /** 편집 화면의 틀: 위에 머리줄(활동 이름, 저장 상태, 되돌리기, 저장), 아래에 아이콘 띠 | 자료 칸 | 작업 면. */
@@ -151,7 +156,11 @@ export function Editor(props: {
   const zoom = useZoom(activity, stageWidth, story?.width ?? 1200);
   const ready = story !== null && assets !== null;
   const [total, setTotal] = useState(0);
-  const onGeometry = useCallback((g: { total: number }) => setTotal(g.total), []);
+  const [pieceBoxes, setPieceBoxes] = useState<PieceBox[]>([]);
+  const onGeometry = useCallback((g: { total: number; pieces: PieceBox[] }) => {
+    setTotal(g.total);
+    setPieceBoxes(g.pieces);
+  }, []);
 
   // 작업 면의 폭: 처음 배율(폭에 맞추기)을 정하는 데 쓴다.
   useLayoutEffect(() => {
@@ -225,9 +234,24 @@ export function Editor(props: {
   }, [story, runWithFreshAssets]);
 
   // 영상 칸을 누르면 맨 끝에, 넣기 자리에 놓으면 그 자리에 넣을 띠를 연다. 컷 바꾸기는 그 블록의 영상과 컷으로 연다.
-  const openVideoAtEnd = useCallback((video: AssetInfo) => setFilm({ video, at: null }), []);
-  const openVideoAt = useCallback((video: AssetInfo, at: number) => setFilm({ video, at }), []);
-  const changeCuts = useCallback((block: SequenceBlock, video: AssetInfo) => setFilm({ video, at: null, replace: block }), []);
+  const openVideoAtEnd = useCallback((video: AssetInfo) => setFilm({ video, before: null }), []);
+  const openVideoAt = useCallback(
+    (video: AssetInfo, at: number) => setFilm({ video, before: story?.blocks[at]?.id ?? null }),
+    [story],
+  );
+  const changeCuts = useCallback((block: SequenceBlock, video: AssetInfo) => setFilm({ video, before: null, replace: block }), []);
+  const changeGif = useCallback((block: GifBlock, video: AssetInfo) => setFilm({ video, before: null, replace: block }), []);
+
+  // 움짤 구간 바꾸기, 속도 바꾸기: 같은 블록(id, 자리 그대로)의 파일만 바꾼다. 값은 서버가 만든 파일의 것을 그대로 쓴다.
+  const replaceGif = useCallback((block: GifBlock, gif: GifFile) => {
+    setFilm(null);
+    void runWithFreshAssets({ type: 'setGifRange', blockId: block.id, gif: { video: block.video, ...gif } });
+  }, [runWithFreshAssets]);
+  const gifSpeed = useCallback(
+    (block: GifBlock, speed: 1 | 0.5) => api.makeGif(activity, block.video, { from: block.from, to: block.to, speed })
+      .then((gif) => runWithFreshAssets({ type: 'setGifRange', blockId: block.id, gif: { video: block.video, ...gif } })),
+    [activity, runWithFreshAssets],
+  );
 
   // 컷 바꾸기: 같은 블록(제목, id, 자리 그대로)의 컷만 바꾼다.
   const replaceCuts = useCallback((blockId: string, cuts: CutFile[]) => {
@@ -279,7 +303,7 @@ export function Editor(props: {
   // 내용이 같은 복사본의 경로로도 사진을 찾는다(내보내기와 같은 표).
   const assetIndex = useMemo(() => indexAssets(assets ?? []), [assets]);
   // 영상에서 뽑은 컷은 문서가 쓰는 그림이지 고를 자료가 아니다: 왼쪽 자료 칸에는 넘기지 않는다.
-  const paneAssets = useMemo(() => assets?.filter((a) => a.kind !== 'cut') ?? null, [assets]);
+  const paneAssets = useMemo(() => assets?.filter((a) => a.kind === 'photo' || a.kind === 'video') ?? null, [assets]);
 
   // 이야기가 복사본을 가리켜도 목록에 남은 사진에 "사용됨"을 붙인다. 연속 컷과 움짤은 뽑은 영상에 붙인다.
   const used = useMemo(() => {
@@ -311,6 +335,8 @@ export function Editor(props: {
   // 미니맵은 작은 사본으로 그린다(자료 칸이 쓰는 것과 같은 사본).
   const miniCtx = useMemo<RenderCtx>(() => ({ ...ctx, urlFor: (ref) => api.imageUrl(activity, ref, 320) }), [ctx, activity]);
   const miniStory = useMemo(() => (story === null ? null : withEndLogo(story, ctx)), [story, ctx]);
+  // 저장될 파일 수: 움짤이 있으면 머리줄 단추가 `파일 3개로 저장`이 된다.
+  const label = useMemo(() => (miniStory === null ? '긴 이미지로 저장' : saveLabel(miniStory.blocks, piecesOf(miniStory.blocks, unsavedIn(ctx)))), [miniStory, ctx]);
   const jumpTo = useCallback((imageY: number) => {
     const el = stage.current;
     if (el) el.scrollTop = imageY * zoom.zoom + STAGE_PAD - el.clientHeight / 2;
@@ -348,29 +374,39 @@ export function Editor(props: {
             disabled={story === null || story.blocks.length === 0}
             onClick={() => setExporting(true)}
           >
-            긴 이미지로 저장
+            {label}
           </button>
         </div>
       </header>
       {film !== null && story !== null && (() => {
         const { video, replace } = film;
-        const at = film.at ?? story.blocks.length;
+        // 넣는 순간의 자리: 띠를 연 뒤 이야기가 바뀌었어도 그 블록 앞. 그 블록이 없어졌으면 맨 끝.
+        const at = () => {
+          const i = film.before === null ? -1 : story.blocks.findIndex((b) => b.id === film.before);
+          return i < 0 ? story.blocks.length : i;
+        };
+        const seq = replace?.type === 'sequence' ? replace : undefined;
+        const gifBlock = replace?.type === 'gif' ? replace : undefined;
         return (
           <FilmStrip
             key={`${assetKey(video.ref)}/${replace?.id ?? ''}`}
             activity={activity}
             video={video}
-            initialFrames={replace?.cuts.map((c) => frameOfCut(c.t))}
+            mode={gifBlock ? 'gif' : undefined}
+            initialFrames={seq?.cuts.map((c) => frameOfCut(c.t))}
+            initialRange={gifBlock ? { from: gifBlock.from, to: gifBlock.to, speed: gifBlock.speed } : undefined}
             lockMode={replace !== undefined}
-            submitLabel={replace !== undefined ? '컷 바꾸기' : undefined}
+            submitLabel={seq ? '컷 바꾸기' : gifBlock ? '구간 바꾸기' : undefined}
             onSheet={(sheet) => setVideoSeconds((m) => new Map(m).set(assetKey(video.ref), sheet.duration))}
-            onSequence={(cuts) => (replace !== undefined
-              ? replaceCuts(replace.id, cuts)
-              : insertFromFilm({ type: 'insertSequence', at, video: video.ref, cuts: cuts.map((c) => ({ src: c.src, t: c.t })) }))}
+            onSequence={(cuts) => (seq !== undefined
+              ? replaceCuts(seq.id, cuts)
+              : insertFromFilm({ type: 'insertSequence', at: at(), video: video.ref, cuts: cuts.map((c) => ({ src: c.src, t: c.t })) }))}
             onSinglePhoto={replace !== undefined ? undefined : (cut) => insertFromFilm({
-              type: 'insertPhotos', at, photos: [{ src: cut.src, takenAt: null, aspect: cut.width / cut.height }],
+              type: 'insertPhotos', at: at(), photos: [{ src: cut.src, takenAt: null, aspect: cut.width / cut.height }],
             })}
-            onGif={(gif) => insertFromFilm({ type: 'insertGif', at, gif: { video: video.ref, ...gif } })}
+            onGif={(gif) => (gifBlock !== undefined
+              ? replaceGif(gifBlock, gif)
+              : insertFromFilm({ type: 'insertGif', at: at(), gif: { video: video.ref, ...gif } }))}
             onClose={() => setFilm(null)}
           />
         );
@@ -438,6 +474,8 @@ export function Editor(props: {
                   onGeometry={onGeometry}
                   onOpenVideo={openVideoAt}
                   onChangeCuts={changeCuts}
+                  onChangeGif={changeGif}
+                  onGifSpeed={gifSpeed}
                   openTitleFor={titleFor}
                   reveal={reveal}
                 />
@@ -445,7 +483,10 @@ export function Editor(props: {
             </main>
             {ready && <ZoomBar zoom={zoom.zoom} onIn={zoom.zoomIn} onOut={zoom.zoomOut} onFit={zoom.fit} />}
             {ready && miniStory !== null && total > 0 && (
-              <StageMinimap story={miniStory} ctx={miniCtx} total={total} stage={stage} zoom={zoom.zoom} pad={STAGE_PAD} onJump={jumpTo} />
+              <StageMinimap
+                story={miniStory} ctx={miniCtx} total={total} stage={stage} zoom={zoom.zoom} pad={STAGE_PAD} onJump={jumpTo}
+                pieces={pieceBoxes} gap={SPLIT_GAP / zoom.zoom}
+              />
             )}
           </div>
         </div>

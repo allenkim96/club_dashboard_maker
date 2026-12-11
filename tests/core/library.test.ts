@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { listActivities, listAssets, listedVideoPath } from '../../src/core/library';
-import { cutsDir, outputDir, resolveAsset, toolDir } from '../../src/core/paths';
+import { cutsDir, gifsDir, outputDir, resolveAsset, toolDir } from '../../src/core/paths';
 import { makeClub } from '../helpers/fixtures';
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -278,6 +278,28 @@ test('cuts are not offered as photos', async () => {
   expect(photos.map((a) => a.ref.path)).toEqual(['photo.jpg']);
   expect(photos.every((a) => a.aliases.every((r) => !r.path.startsWith('등록/_도구/')))).toBe(true);
   expect(list.filter((a) => a.kind === 'cut').map((a) => a.ref.path)).toEqual(['등록/_도구/컷/clip-abcdef-f00001.jpg']);
+});
+
+test('listAssets reports the gifs in the 움짤 folder as kind gif, exactly the files the export can copy', async () => {
+  const c = await makeClub({ photos: [{ name: 'photo.jpg', width: 40, height: 30, color: '#111111', takenAt: d(2026, 5, 24) }] });
+  cleanups.push(c.cleanup);
+  const { activityDir, clubRoot } = c.roots;
+  const { default: sharp } = await import('sharp');
+  const dir = gifsDir(activityDir);
+  await fs.mkdir(path.join(dir, '.tmp-1-abcd'), { recursive: true });
+  const gif = await sharp({ create: { width: 36, height: 64, channels: 3, background: '#22aa44' } }).gif().toBuffer();
+  await fs.writeFile(path.join(dir, '스윙 1-abc123-f00020-00049-x1.gif'), gif);
+  await fs.writeFile(path.join(dir, '.tmp-1-abcd.gif'), gif); // 반쯤 만든 임시 파일
+  await fs.writeFile(path.join(dir, 'not really.gif'), 'not a gif'); // 내보내기도 읽지 않는다
+  await fs.writeFile(path.join(dir, 'still.png'), gif);
+
+  const list = await listAssets(activityDir);
+  expect(list.map((a) => [a.kind, a.ref.path])).toEqual([
+    ['photo', 'photo.jpg'],
+    ['gif', '등록/_도구/움짤/스윙 1-abc123-f00020-00049-x1.gif'],
+  ]);
+  expect(list[1]).toMatchObject({ kind: 'gif', width: 36, height: 64, bytes: gif.length, takenAt: null, topLuma: null, aliases: [] });
+  for (const a of list) await fs.access(resolveAsset(a.ref, { activityDir, clubRoot }));
 });
 
 test('no cuts folder means no cuts', async () => {

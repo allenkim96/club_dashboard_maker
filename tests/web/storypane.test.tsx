@@ -410,7 +410,7 @@ describe('StoryPane on the zoomable stage', () => {
   test('reports the measured height and block tops for the minimap', () => {
     const onGeometry = vi.fn();
     render(<StoryPane story={story(3)} ctx={ctx} selected={null} onSelect={vi.fn()} run={vi.fn(async () => {})} onGeometry={onGeometry} />);
-    expect(onGeometry).toHaveBeenCalledWith({ total: 0, blockTops: [0, 0] }); // jsdom은 높이를 재지 못한다
+    expect(onGeometry).toHaveBeenCalledWith({ total: 0, blockTops: [0, 0], pieces: [] }); // jsdom은 높이를 재지 못한다
   });
 });
 
@@ -477,4 +477,87 @@ describe('going to a block inserted off screen', () => {
     }
   });
 });
+});
+
+describe('around the gap of a split paper', () => {
+  const rect = (top: number, height: number) => ({ left: 0, top, width: 400, height, right: 400, bottom: top + height, x: 0, y: top, toJSON: () => ({}) });
+  const gif = {
+    id: 'g1', type: 'gif' as const, video: ref('v.mp4'), from: 0, to: 29, speed: 1 as const,
+    src: ref('등록/_도구/움짤/v.gif'), width: 360, height: 640, bytes: 1000,
+  };
+  const gifCtx: RenderCtx = {
+    ...ctx,
+    assets: new Map([...ctx.assets, [assetKey(gif.src), { ref: gif.src, aliases: [], kind: 'gif', name: 'v.gif', bytes: 1000, width: 360, height: 640, takenAt: null, topLuma: null }]]),
+  };
+  const split: Story = { ...story(3), blocks: [{ id: 't1', type: 'text', paragraphs: ['위'] }, gif, { id: 't2', type: 'text', paragraphs: ['아래'] }] };
+
+  function withRects(rects: (el: Element) => ReturnType<typeof rect> | null, body: () => void | Promise<void>) {
+    const real = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      return (rects(this) ?? rect(0, 0)) as DOMRect;
+    };
+    return Promise.resolve(body()).finally(() => {
+      Element.prototype.getBoundingClientRect = real;
+    });
+  }
+
+  test('photos dropped on the gap join the nearer piece', async () => {
+    const run = vi.fn(async (_cmd: Command) => {});
+    await withRects((el) => {
+      if (el.matches('section[data-block-id="t1"]')) return rect(0, 100);
+      if (el.matches('section[data-block-id="g1"]')) return rect(128, 300);
+      if (el.matches('section[data-block-id="t2"]')) return rect(456, 100);
+      return null;
+    }, () => {
+      render(<StoryPane story={split} ctx={gifCtx} selected={null} onSelect={vi.fn()} run={run} />);
+      const storyEl = document.querySelector('.paper .story') as HTMLElement;
+      // 움짤 위의 틈: 위 조각의 끝(움짤 앞)
+      // jsdom에는 DragEvent가 없어 fireEvent.drop은 clientY를 버린다: 마우스 이벤트에 끄는 자료를 붙여 보낸다
+      const dropAt = (clientY: number) => {
+        const ev = new MouseEvent('drop', { bubbles: true, cancelable: true, clientY });
+        Object.defineProperty(ev, 'dataTransfer', { value: carrying([ref('사진 1.jpg')]) });
+        fireEvent(storyEl, ev);
+      };
+      dropAt(114);
+      expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'insertPhotos', at: 1 }));
+      // 움짤 아래의 틈: 아래 조각의 처음(움짤 뒤)
+      dropAt(442);
+      expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'insertPhotos', at: 2 }));
+      expect(run).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  test('a block under the floating zoom bar is brought into the free part of the stage', async () => {
+    const wrap = document.createElement('div');
+    wrap.className = 'stage-wrap';
+    const stage = document.createElement('main');
+    stage.className = 'stage';
+    const bar = document.createElement('div');
+    bar.className = 'zoom-bar';
+    wrap.append(stage, bar);
+    document.body.append(wrap);
+    let blockRect = rect(300, 130); // 아래 끝 430: 작업 면(500) 안이지만 띄운 배율 띠(440부터) 위에 ⊕가 걸린다
+    try {
+      await withRects((el) => {
+        if (el.classList.contains('stage')) return rect(0, 500);
+        if (el.classList.contains('zoom-bar')) return rect(440, 40);
+        if (el.matches('section[data-block-id="p1"], section[data-block-id="t1"]')) return blockRect;
+        return null;
+      }, async () => {
+        const props = { story: story(3), ctx, selected: null, onSelect: vi.fn(), run: vi.fn(async () => {}) };
+        const { rerender } = render(<StoryPane {...props} reveal={null} />, { container: stage });
+        rerender(<StoryPane {...props} reveal="p1" />);
+        // 빈 곳(0~432)의 가운데(216)로: 블록 가운데 365 → 149만큼 굴린다
+        await waitFor(() => expect(stage.scrollTop).toBe(149));
+        // 배율 띠 위로 넉넉히 보이는 블록은 굴리지 않는다
+        stage.scrollTop = 0;
+        blockRect = rect(100, 100);
+        rerender(<StoryPane {...props} reveal={null} />);
+        rerender(<StoryPane {...props} reveal="t1" />);
+        expect(stage.scrollTop).toBe(0);
+      });
+    } finally {
+      wrap.remove();
+    }
+  });
 });

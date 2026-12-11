@@ -470,12 +470,21 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
       activityDir: roots.activityDir, width: story.width, title: story.title, parts, expires: Date.now() + TOKEN_TTL_MS,
     });
     pruneTokens();
+    const fileName = (r: AssetRef) => r.path.split('/').pop() ?? r.path;
+    const gifKeys = new Set(story.blocks.flatMap((b) => (b.type === 'gif' ? [`${b.src.root}:${b.src.path}`] : [])));
+    const isGif = (r: AssetRef) => gifKeys.has(`${r.root}:${r.path}`);
     return {
       token,
       width: story.width,
-      height: shots.reduce((n, s) => n + s.height, 0),
+      height: shots.reduce((n, s) => n + s.height, 0), // 이미지 블록 높이의 합(움짤은 찍지 않는다)
       bytes: { png: sum(png), jpg: sum(jpg) },
-      missing: missing.map((r) => r.path.split('/').pop() ?? r.path), // 화면과 다르게 저장될 사진·움짤의 파일 이름
+      // 화면과 다르게 저장될 것의 파일 이름: 회색 칸으로 남는 사진·컷, 저장하지 않는 움짤
+      missing: missing.filter((r) => !isGif(r)).map(fileName),
+      missingGifs: missing.filter(isGif).map(fileName),
+      // 높이 제한 없이 저장할 때의 파일 조각(올릴 순서). 화면은 이것으로 조각 모양과 크기를 말한다.
+      parts: parts.map((p) => (p.kind === 'image'
+        ? { kind: 'image' as const, height: p.shots.reduce((n, s) => n + s.height, 0), blockIds: p.shots.map((s) => s.blockId) }
+        : { kind: 'gif' as const, blockId: p.blockId, width: p.width, height: p.height, bytes: p.data.length })),
     };
   });
 

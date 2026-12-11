@@ -1019,6 +1019,131 @@ ol {
   will-change: transform;
 }
 
+/*
+ * 움짤이 있으면 종이가 저장되는 파일마다 갈라진다(.pieces, 틈은 --split-gap, 이야기 px).
+ * 이미지 조각은 흰 종이, 움짤은 어두운 틀에 제 폭으로 가운데. 편집 화면은 조각마다 종이(.paper-sheet)를 뒤에 따로 그린다.
+ */
+.pieces .story {
+  background: transparent;
+}
+.pieces .story > section {
+  background: var(--paper);
+}
+.pieces .story > section.gif-block {
+  width: fit-content;
+  max-width: 100%;
+  margin: var(--split-gap) auto;
+  padding: 12px;
+  border-radius: 6px;
+  background: var(--chrome);
+}
+.pieces .story > section.gif-block:first-child {
+  margin-top: 0;
+}
+.pieces .story > section.gif-block:last-child {
+  margin-bottom: 0;
+}
+.pieces .story > section.gif-block img,
+.pieces .story > section.gif-block figure.missing {
+  border-radius: 2px;
+}
+.story .gif-still {
+  margin: 0 auto;
+  background: var(--film);
+}
+.paper-box.is-split {
+  background: transparent;
+  box-shadow: none;
+}
+.paper.pieces {
+  background: transparent;
+}
+/* 편집 화면은 뒤의 종이 조각이 바탕을 그린다(갈라지고 붙는 움직임이 바탕에서 보인다) */
+.paper.pieces .story > section,
+.paper.pieces .story > section.gif-block {
+  background: transparent;
+}
+.paper-sheet {
+  position: absolute;
+  background: var(--paper);
+  box-shadow: var(--shadow-paper);
+  pointer-events: none;
+}
+.paper-sheet.is-gif {
+  border-radius: 6px;
+  background: var(--chrome);
+}
+/* 틈 가운데: 가위, 점선, 한 줄 */
+.paper-gap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 20px;
+  margin-top: -10px;
+  color: var(--on-canvas-dim);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* 가위와 글은 왼쪽에 둔다: 가운데의 ⊕(넣기 단추)와 겹치지 않는다 */
+.paper-gap::before,
+.paper-gap::after {
+  content: '';
+  flex: 1;
+  min-width: 12px;
+  border-top: 1px dashed currentColor;
+}
+.paper-gap::before {
+  flex: 0 0 24px;
+}
+.paper-gap .icon {
+  flex: none;
+}
+.paper-gap-note {
+  flex: none;
+}
+/* 파일 딱지: 조각의 맨 위, 손잡이 줄의 왼쪽 바깥 */
+.piece-tag {
+  position: absolute;
+  right: calc(100% + 4px);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-top: 2px;
+  color: var(--on-canvas-dim);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.piece-tag .piece-no {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: var(--chrome);
+  color: var(--text);
+  font-weight: 700;
+}
+.piece-tag.is-gif .piece-no {
+  background: var(--go);
+  color: var(--on-go);
+}
+.piece-tag .piece-size {
+  color: var(--on-canvas-dim);
+  font-weight: 500;
+}
+.piece-tag.is-unsaved {
+  color: var(--danger);
+}
+
 /* 블록 손잡이: 가리킨 블록과 고른 블록에만 */
 .block-handles {
   position: absolute;
@@ -1179,6 +1304,33 @@ ol {
 }
 .minimap-picture img {
   animation: none;
+}
+.minimap-map.is-split {
+  background: transparent;
+  box-shadow: none;
+}
+.minimap-picture.pieces .story > section {
+  box-shadow: 0 1px 2px rgba(20, 30, 26, 0.18);
+}
+/* 미니맵의 움짤은 파일을 받지 않고 초록 띠로 */
+.minimap-picture.pieces .story > section.gif-block {
+  background: var(--go);
+}
+.minimap-picture.pieces .gif-still {
+  background: transparent;
+}
+.minimap-piece {
+  position: absolute;
+  right: calc(100% + 2px);
+  min-width: 8px;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 12px;
+  color: var(--on-canvas);
+  text-align: right;
+}
+.minimap-piece.is-gif {
+  color: var(--go-deep);
 }
 .minimap-tick {
   position: absolute;
@@ -1568,6 +1720,21 @@ ol {
 .bar-btn[aria-disabled='true']:active {
   transform: none;
 }
+.seg > button[aria-disabled='true'] {
+  color: var(--text-dim);
+  opacity: 0.6;
+  cursor: default;
+}
+/* 도구 띠 안의 한 줄 알림(움짤을 다시 만드는 중, 실패) */
+.bar-status {
+  padding: 0 8px;
+  color: var(--text-dim);
+  font-size: var(--fs-13);
+  white-space: nowrap;
+}
+.bar-status.is-error {
+  color: var(--danger);
+}
 .layout-picker {
   display: flex;
   gap: 1px;
@@ -1718,6 +1885,13 @@ ol {
   box-shadow: var(--shadow-paper);
   animation: paper-in 420ms var(--ease-out) 80ms both;
 }
+.export-preview-paper.pieces {
+  background: transparent;
+  box-shadow: none;
+}
+.export-preview-paper.pieces .story > section {
+  box-shadow: 0 2px 6px rgba(20, 30, 26, 0.16);
+}
 .export-side {
   display: flex;
   flex-direction: column;
@@ -1853,6 +2027,54 @@ ol {
 .export-error {
   margin-top: 16px;
 }
+/* 움짤이 있을 때: 번호(올릴 순서), 종류, 크기나 경로 */
+ol.export-files {
+  list-style: none;
+}
+.file-row {
+  display: grid;
+  grid-template-columns: 20px 2.6em 1fr;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+}
+.file-row .file-no {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  border-radius: 10px;
+  background: var(--raise);
+  font-weight: 700;
+}
+.file-row .file-kind {
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.export-parts {
+  margin-bottom: 18px;
+}
+.export-order {
+  margin: 14px 0 8px;
+  font-weight: 600;
+}
+.export-saved {
+  max-height: 260px;
+}
+.export-where {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 12px;
+  font-size: var(--fs-13);
+}
+.export-folder {
+  color: var(--text-dim);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .export-actions {
   display: flex;
   justify-content: flex-end;

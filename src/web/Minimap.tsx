@@ -1,6 +1,7 @@
-import { memo, useEffect, useMemo, useRef, useState, type PointerEvent, type RefObject } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type RefObject } from 'react';
 import type { Story } from '../core/types';
 import { StoryView, type RenderCtx } from '../render/StoryView';
+import type { PieceBox } from './StoryPane';
 
 export const MINI_WIDTH = 56;
 const TICK_EVERY = 1000;
@@ -30,6 +31,7 @@ const MiniPicture = memo(StoryView);
 export function StageMinimap(props: {
   story: Story; ctx: RenderCtx; total: number;
   stage: RefObject<HTMLElement | null>; zoom: number; pad: number;
+  pieces?: PieceBox[]; gap?: number;
   onJump(imageY: number): void;
 }): React.JSX.Element {
   const { stage, zoom, pad } = props;
@@ -48,7 +50,7 @@ export function StageMinimap(props: {
     };
   }, [stage, props.total, zoom]);
   const view = { top: (scroll.top - pad) / zoom, height: scroll.height / zoom };
-  return <Minimap story={props.story} ctx={props.ctx} total={props.total} view={view} onJump={props.onJump} />;
+  return <Minimap story={props.story} ctx={props.ctx} total={props.total} view={view} onJump={props.onJump} pieces={props.pieces} gap={props.gap} />;
 }
 
 /**
@@ -64,8 +66,18 @@ export function Minimap(props: {
   /** 지금 작업 면에 보이는 부분(이미지 px) */
   view: { top: number; height: number };
   onJump(imageY: number): void;
+  /** 움짤이 있을 때 파일 조각의 자리(이미지 px). 움짤이 없으면 그리지 않는다. */
+  pieces?: PieceBox[];
+  /** 편집 화면의 조각 사이 틈(이미지 px): 미니맵 그림도 같은 틈으로 그려 자리가 맞는다 */
+  gap?: number;
 }): React.JSX.Element {
   const { story, total, view } = props;
+  const split = story.blocks.some((b) => b.type === 'gif');
+  // 큰 움짤 파일은 받지 않는다: 같은 크기의 띠로 그린다
+  const ctx = useMemo<RenderCtx>(() => ({ ...props.ctx, gifUrl: () => null }), [props.ctx]);
+  const pieces = split ? props.pieces ?? [] : [];
+  const images = pieces.filter((p) => p.kind === 'image').length;
+  const gifs = pieces.length - images;
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
@@ -89,7 +101,7 @@ export function Minimap(props: {
     <aside className="minimap" aria-label="전체 보기">
       <div className="minimap-box" ref={box}>
         <div
-          className="minimap-map"
+          className={`minimap-map${split ? ' is-split' : ''}`}
           ref={map}
           style={{ width: `${MINI_WIDTH}px`, height: `${total * k}px` }}
           onPointerDown={(e) => {
@@ -104,16 +116,29 @@ export function Minimap(props: {
           onPointerUp={() => { dragging.current = false; }}
           onPointerCancel={() => { dragging.current = false; }}
         >
-          <div className="minimap-picture" style={{ width: `${story.width}px`, transform: `scale(${k})` }} aria-hidden="true">
-            <MiniPicture story={story} ctx={props.ctx} />
+          <div
+            className={`minimap-picture${split ? ' pieces' : ''}`}
+            style={{ width: `${story.width}px`, transform: `scale(${k})`, ...(split ? { '--split-gap': `${props.gap ?? 0}px` } as CSSProperties : {}) }}
+            aria-hidden="true"
+          >
+            <MiniPicture story={story} ctx={ctx} />
           </div>
+          {pieces.map((p) => (
+            <span key={p.number} className={`minimap-piece num${p.kind === 'gif' ? ' is-gif' : ''}`} style={{ top: `${p.top * k}px` }} aria-hidden="true">
+              {p.number}
+            </span>
+          ))}
           {ticks.map((t) => (
             <span key={t.y} className="minimap-tick num" style={{ top: `${t.y * k}px` }} aria-hidden="true">{t.label}</span>
           ))}
           <div className="minimap-frame" style={{ top: `${top * k}px`, height: `${height * k}px` }} aria-hidden="true" />
         </div>
       </div>
-      <p className="minimap-total num" title="저장될 이미지의 세로 길이">{thousands.format(Math.round(total))}px</p>
+      {split ? (
+        <p className="minimap-total num" title="저장될 파일">{`이미지 ${images}장, 움짤 ${gifs}개`}</p>
+      ) : (
+        <p className="minimap-total num" title="저장될 이미지의 세로 길이">{thousands.format(Math.round(total))}px</p>
+      )}
     </aside>
   );
 }

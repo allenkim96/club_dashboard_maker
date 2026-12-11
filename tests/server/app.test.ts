@@ -550,6 +550,8 @@ describe('export', () => {
     const prep = await post('/export/prepare', undefined);
     expect(prep.statusCode).toBe(200);
     expect(prep.json().missing).toEqual(['사라진 사진.jpg']);
+    expect(prep.json().missingGifs).toEqual([]);
+    expect(prep.json().parts).toEqual([{ kind: 'image', height: prep.json().height, blockIds: [expect.any(String)] }]);
   }, 60_000);
 
   test('export with a gif block writes image, gif, image in upload order and records each as made by the tool', async () => {
@@ -573,8 +575,20 @@ describe('export', () => {
     const prep = await post('/export/prepare', undefined);
     expect(prep.statusCode).toBe(200);
     const info = prep.json();
-    expect(info.missing).toEqual(['지워진 움짤.gif']);
+    // 빠진 움짤은 사진과 따로 알린다
+    expect(info.missing).toEqual([]);
+    expect(info.missingGifs).toEqual(['지워진 움짤.gif']);
     expect(info.bytes.png).toBeGreaterThan(gif.length);
+    // 저장될 파일 조각(올릴 순서): 이미지는 높이와 블록, 움짤은 파일 그대로의 크기와 바이트 수. 빠진 움짤은 조각이 아니다
+    const story = (await app.inject({ url: `${base}/story` })).json() as { blocks: { id: string }[] };
+    const [t1, g1, t2] = story.blocks.map((b) => b.id);
+    expect(info.parts).toEqual([
+      { kind: 'image', height: expect.any(Number), blockIds: [t1] },
+      { kind: 'gif', blockId: g1, width: 360, height: 640, bytes: gif.length },
+      { kind: 'image', height: expect.any(Number), blockIds: [t2] },
+    ]);
+    // height는 이미지 조각들의 높이 합(움짤은 넣지 않는다)
+    expect(info.height).toBe(info.parts[0].height + info.parts[2].height);
     const commit = await post('/export/commit', { token: info.token, format: 'png', maxHeight: null });
     expect(commit.statusCode).toBe(200);
     const files = commit.json().files as string[];

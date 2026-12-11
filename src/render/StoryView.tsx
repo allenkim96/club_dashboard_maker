@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react';
+import type { CSSProperties } from 'react';
 import { computeLayout, type Rect } from '../core/layout';
 import type { AssetInfo } from '../core/library';
 import type { AssetRef, Block, GifBlock, Label, Overlay, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
@@ -6,8 +6,11 @@ import type { AssetRef, Block, GifBlock, Label, Overlay, PhotoItem, PhotosBlock,
 export type RenderCtx = {
   assets: Map<string, AssetInfo>; // key = `${root}:${path}`
   urlFor(ref: AssetRef): string; // 화면은 1600 축소 이미지 주소, 내보내기는 원본 주소
-  /** 움짤 파일의 주소. 줄이지 않은 움직이는 파일이어야 한다. 없으면 urlFor를 쓴다. */
-  gifUrl?(ref: AssetRef): string;
+  /**
+   * 움짤 파일의 주소. 줄이지 않은 움직이는 파일이어야 한다. 없으면 urlFor를 쓴다.
+   * null이면 파일을 받지 않고 같은 크기의 빈 칸만 그린다(미니맵: 큰 움짤 파일을 받지 않는다).
+   */
+  gifUrl?(ref: AssetRef): string | null;
   logoUrl: string | null;
 };
 
@@ -74,12 +77,12 @@ function LabelView({ label, photoWidth }: { label: Label; photoWidth: number }) 
   );
 }
 
-/** 찾을 수 없는 사진·컷 자리의 글: 파일 이름과 안내. */
-function MissingText({ src }: { src: AssetRef }) {
+/** 찾을 수 없는 사진·컷·움짤 자리의 글: 파일 이름과 안내. */
+function MissingText({ src, what = '사진' }: { src: AssetRef; what?: '사진' | '움짤' }) {
   return (
     <>
       <div className="missing-name">{src.path.split('/').pop() ?? src.path}</div>
-      <div>사진을 찾을 수 없습니다</div>
+      <div>{`${what}을 찾을 수 없습니다`}</div>
     </>
   );
 }
@@ -181,23 +184,38 @@ function SequenceView({ block, width, ctx }: { block: SequenceBlock; width: numb
   );
 }
 
+/** 크기를 알 수 없는 움짤(손으로 고친 문서)의 자리: 세로 영상 움짤의 기본 폭과 3:4. */
+const GIF_FALLBACK = { width: 360, height: 480 };
+const usable = (n: number) => Number.isFinite(n) && n > 0;
+
+/** 움짤이 그려지는 크기(px): 제 크기, 글 폭보다 넓으면 글 폭으로 줄인다. 크기가 쓸 수 없는 값이면 null. */
+export function gifBox(block: GifBlock, width: number): { width: number; height: number } | null {
+  if (!usable(block.width) || !usable(block.height)) return null;
+  const w = Math.min(block.width, width);
+  return { width: w, height: Math.round((block.height * w) / block.width) };
+}
+
 /**
- * 움짤: 글 폭 가운데에 제 폭으로(글 폭보다 넓으면 글 폭으로 줄여) 그림 하나. 파일을 읽지 못하면 같은 크기의 빈 자리.
+ * 움짤: 글 폭 가운데에 제 폭으로(글 폭보다 넓으면 글 폭으로 줄여) 그림 하나.
+ * 파일이 자료 목록에 없거나 크기를 알 수 없으면 같은 자리에 빈 칸(사진과 같은 방법: 자료 목록이 정한다).
+ * ctx.gifUrl이 null을 주면 파일을 받지 않고 같은 크기의 칸만 그린다.
  * 내보내기는 이 블록을 찍지 않는다: 그 자리에서 이미지를 나누고 GIF 파일을 따로 저장한다.
  */
 function GifView({ block, width, ctx }: { block: GifBlock; width: number; ctx: RenderCtx }) {
-  const [broken, setBroken] = useState(false);
-  const w = Math.min(block.width, width);
-  const h = Math.round((block.height * w) / block.width);
-  const box = { width: px(w), height: px(h) };
+  const size = gifBox(block, width);
+  const shown = size ?? { width: Math.min(GIF_FALLBACK.width, width), height: Math.round((GIF_FALLBACK.height * Math.min(GIF_FALLBACK.width, width)) / GIF_FALLBACK.width) };
+  const box = { width: px(shown.width), height: px(shown.height) };
+  const url = size && ctx.assets.has(assetKey(block.src)) ? (ctx.gifUrl ? ctx.gifUrl(block.src) : ctx.urlFor(block.src)) : undefined;
   return (
     <section className="gif-block" data-block-id={block.id} data-block-type="gif">
-      {broken ? (
+      {url === undefined ? (
         <figure className="missing" style={box}>
-          <MissingText src={block.src} />
+          <MissingText src={block.src} what="움짤" />
         </figure>
+      ) : url === null ? (
+        <div className="gif-still" style={box} />
       ) : (
-        <img src={(ctx.gifUrl ?? ctx.urlFor)(block.src)} alt="" draggable={false} style={box} onError={() => setBroken(true)} />
+        <img src={url} alt="" draggable={false} style={box} />
       )}
     </section>
   );
@@ -223,8 +241,7 @@ export function BlockView({ block, width, ctx }: { block: Block; width: number; 
     case 'sequence':
       return <SequenceView block={block} width={width} ctx={ctx} />;
     case 'gif':
-      // 파일이 바뀌면 읽기 실패 표시를 새로 시작한다
-      return <GifView key={block.src.path} block={block} width={width} ctx={ctx} />;
+      return <GifView block={block} width={width} ctx={ctx} />;
   }
 }
 
