@@ -1,26 +1,62 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
 import type { PhotoInput } from '../core/arrange';
-import type { Command } from '../core/commands';
+import { applyCommand, type Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
-import type { AssetRef, Block, Story } from '../core/types';
+import type { AssetRef, Block, Label, PhotoItem, PhotosBlock, Story } from '../core/types';
 import { assetKey, StoryView, type RenderCtx } from '../render/StoryView';
 import { DRAG_TYPE } from './AssetPane';
 import { DropSlot, TextEntry } from './DropSlot';
+import { effectiveLayout, FocusDrag, itemAspect } from './FocusDrag';
+import { LabelLayer } from './LabelLayer';
 import { YardRail } from './YardRail';
 
 export type Selection = { blockId: string; itemId?: string; labelId?: string } | null;
+export type Found = { block: Exclude<Block, { type: 'logo' }>; item?: PhotoItem; label?: Label };
+
+/** 문서 안에서 고른 것을 찾는다. 블록·사진·글자 중 하나라도 없으면 null. */
+export function findSelection(story: Story, sel: Selection): Found | null {
+  if (!sel) return null;
+  const block = story.blocks.find((b) => b.id === sel.blockId);
+  if (!block || block.type === 'logo') return null;
+  if (sel.itemId === undefined) return sel.labelId === undefined ? { block } : null;
+  if (block.type !== 'photos') return null;
+  const item = block.items.find((i) => i.id === sel.itemId);
+  if (!item) return null;
+  if (sel.labelId === undefined) return { block, item };
+  const label = item.labels.find((l) => l.id === sel.labelId);
+  return label ? { block, item, label } : null;
+}
+
+/** 아직 서버에 보내지 않은(또는 답을 기다리는) 명령을 문서에 얹어 본 모습. 안 되면 문서 그대로. */
+export function withPreview(story: Story, cmd: Command | null | undefined): Story {
+  if (!cmd) return story;
+  try {
+    return applyCommand(story, cmd, () => '__preview');
+  } catch {
+    return story;
+  }
+}
 
 /** 내보내기처럼 로고 블록이 없으면 끝에 로고를 붙여 보여 준다. 문서에는 들어가지 않는다. */
 const END_LOGO_ID = '__end-logo';
 const EDGE_BAND = 0.18; // 사진 묶음의 위·아래 이만큼은 "묶음 사이에 넣기"로 본다
 const SETTLE_MS = 180;
+const SETTLE_FORGET_MS = 500; // 명령이 답한 뒤 이만큼 지나도 새 블록이 없으면(실패) 잊는다
+const NEAR_PX = 14; // 화면 px: 블록 경계에서 이만큼 안을 가리키면 넣기 자리를 드러낸다
+const NUDGE = 0.01;
+const NUDGE_BIG = 0.05;
+const NUDGE_SETTLE_MS = 400; // 화살표를 이만큼 쉬면 한 번의 명령으로 보낸다
 
 type Box = { x: number; y: number; w: number; h: number };
-type Geometry = { blocks: Record<string, Box>; items: Record<string, Box>; total: number };
+type Geometry = { blocks: Record<string, Box>; items: Record<string, Box>; labels: Record<string, { w: number; h: number }>; total: number };
 type DropTarget = { kind: 'slot'; index: number } | { kind: 'block'; blockId: string };
 type Entry = { kind: 'insert'; at: number } | { kind: 'edit'; blockId: string };
+type LabelMove = Extract<Command, { type: 'updateLabel' }>;
 
-const EMPTY_GEO: Geometry = { blocks: {}, items: {}, total: 0 };
+const EMPTY_GEO: Geometry = { blocks: {}, items: {}, labels: {}, total: 0 };
+
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+const round4 = (v: number) => Math.round(v * 10000) / 10000;
 
 /** 글을 빈 줄에서 문단으로 나눈다. 한 줄 바꿈은 문단 안에 남는다. */
 export function splitParagraphs(text: string): string[] {
@@ -61,6 +97,7 @@ function measure(paper: HTMLElement): Geometry {
   if (!storyEl) return EMPTY_GEO;
   const blocks: Record<string, Box> = {};
   const items: Record<string, Box> = {};
+  const labels: Record<string, { w: number; h: number }> = {};
   // offset 값은 transform의 영향을 받지 않으므로 축소 전 이미지 px 그대로다(.paper가 기준 상자).
   for (const s of storyEl.querySelectorAll<HTMLElement>(':scope > section[data-block-id]')) {
     blocks[s.dataset.blockId!] = { x: 0, y: s.offsetTop, w: s.offsetWidth, h: s.offsetHeight };
@@ -68,9 +105,12 @@ function measure(paper: HTMLElement): Geometry {
     if (!photos) continue;
     for (const f of photos.querySelectorAll<HTMLElement>(':scope > figure[data-item-id]')) {
       items[f.dataset.itemId!] = { x: photos.offsetLeft + f.offsetLeft, y: photos.offsetTop + f.offsetTop, w: f.offsetWidth, h: f.offsetHeight };
+      for (const l of f.querySelectorAll<HTMLElement>(':scope > .label[data-label-id]')) {
+        labels[l.dataset.labelId!] = { w: l.offsetWidth, h: l.offsetHeight };
+      }
     }
   }
-  return { blocks, items, total: storyEl.offsetHeight };
+  return { blocks, items, labels, total: storyEl.offsetHeight };
 }
 
 const sameGeo = (a: Geometry, b: Geometry) => JSON.stringify(a) === JSON.stringify(b);
@@ -79,7 +119,7 @@ const reducedMotion = () => typeof window.matchMedia === 'function' && window.ma
 
 /**
  * 가운데 칸: 저장될 이미지 그대로의 이야기(story.width로 그려 칸 폭에 맞춰 통째로 줄인다),
- * 그 위에 겹친 편집 장치(넣기 자리, 고른 것 테두리, 입력 칸), 왼쪽의 야드 눈금자.
+ * 그 위에 겹친 편집 장치(넣기 자리, 고른 것 테두리, 입력 칸, 글자 손잡이, 보이는 부분 끌기), 왼쪽의 야드 눈금자.
  * 편집 장치는 이야기의 높이나 블록의 자리를 바꾸지 않는다.
  */
 export function StoryPane(props: {
@@ -90,8 +130,13 @@ export function StoryPane(props: {
   run(cmd: Command): Promise<void>;
   /** 왼쪽에서 고른 사진. 있으면 넣기 자리마다 "고른 사진 N장 넣기"가 생긴다. */
   pendingAssets?: AssetRef[];
+  /** 고른 사진을 넣었을 때(끌어 놓기나 "고른 사진 N장 넣기") */
+  onPlaced?(): void;
+  /** 설정 칸에서 끄는 중인 값. 답이 올 때까지 종이에 얹어 보여 준다. */
+  preview?: Command | null;
 }): React.JSX.Element {
   const { story, ctx, run, onSelect } = props;
+  const root = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const paper = useRef<HTMLDivElement>(null);
   const [frameWidth, setFrameWidth] = useState(0);
@@ -99,24 +144,31 @@ export function StoryPane(props: {
   const [drop, setDrop] = useState<DropTarget | null>(null);
   const [entry, setEntry] = useState<Entry | null>(null);
   const [railTarget, setRailTarget] = useState<number | null>(null);
+  const [near, setNear] = useState<number | null>(null);
+  const [dragPreview, setDragPreview] = useState<Command | null>(null);
   const settle = useRef<{ before: Set<string>; also: string | null } | null>(null);
+  const nudge = useRef<{ cmd: LabelMove; timer: ReturnType<typeof setTimeout> } | null>(null);
 
   const scale = frameWidth > 0 ? Math.min(1, frameWidth / story.width) : 1;
+
+  // 끄는 중인 값은 문서 위에 얹어 그린다. 답이 오면 걷어 내므로 종이는 다시 문서 그대로다.
+  const display = useMemo(() => withPreview(story, dragPreview ?? props.preview), [story, dragPreview, props.preview]);
 
   // 로고 블록은 있으면 늘 맨 끝이다. 옮기거나 고를 수 있는 블록은 그 앞까지.
   const editable = useMemo(() => story.blocks.filter((b) => b.type !== 'logo'), [story]);
   const logoBlock: Block | undefined = story.blocks.find((b) => b.type === 'logo');
   const shown = useMemo<Story>(() => {
-    if (ctx.logoUrl === null || story.blocks.some((b) => b.type === 'logo')) return story;
-    return { ...story, blocks: [...story.blocks, { id: END_LOGO_ID, type: 'logo' }] };
-  }, [story, ctx.logoUrl]);
-  const logoId = logoBlock?.id ?? (shown !== story ? END_LOGO_ID : null);
+    if (ctx.logoUrl === null || display.blocks.some((b) => b.type === 'logo')) return display;
+    return { ...display, blocks: [...display.blocks, { id: END_LOGO_ID, type: 'logo' }] };
+  }, [display, ctx.logoUrl]);
+  const logoId = logoBlock?.id ?? (shown !== display ? END_LOGO_ID : null);
   const logoTop = logoId !== null && ctx.logoUrl !== null ? (geo.blocks[logoId]?.y ?? null) : null;
   const blockTops = editable.map((b) => geo.blocks[b.id]?.y ?? 0);
   const endY = logoTop ?? geo.total;
   const boundaryY = (i: number) => (i < editable.length ? blockTops[i]! : endY);
 
-  const selected = props.selected && editable.some((b) => b.id === props.selected!.blockId) ? props.selected : null;
+  const found = findSelection(story, props.selected);
+  const selected = found ? props.selected : null;
   const selectedIndex = selected ? editable.findIndex((b) => b.id === selected.blockId) : -1;
 
   // ---------- 폭과 높이 재기 ----------
@@ -166,16 +218,44 @@ export function StoryPane(props: {
   }, [story]);
 
   // ---------- 명령 ----------
+  const runRef = useRef(run);
+  runRef.current = run;
+
+  /** 끌기·화살표로 얹어 둔 값을 보내고, 답이 오면(성공이든 실패든) 걷어 낸다. */
+  const commitPreview = useCallback((cmd: Command) => {
+    setDragPreview(cmd);
+    void runRef.current(cmd).then(() => setDragPreview((p) => (p === cmd ? null : p)));
+  }, []);
+
+  const flushNudge = useCallback(() => {
+    const n = nudge.current;
+    if (!n) return;
+    nudge.current = null;
+    clearTimeout(n.timer);
+    commitPreview(n.cmd);
+  }, [commitPreview]);
+
+  // 다른 것을 고르거나 칸이 닫히면 기다리던 화살표 이동을 바로 보낸다.
+  useEffect(() => flushNudge, [selected?.labelId, flushNudge]);
+
   const placePhotos = useCallback((target: DropTarget, refs: AssetRef[]) => {
     const photos = toPhotoInputs(refs, ctx.assets);
     if (photos.length === 0) return;
+    let record: typeof settle.current = null;
     if (photos.length > 1 || target.kind === 'block') {
-      settle.current = { before: new Set(story.blocks.map((b) => b.id)), also: target.kind === 'block' ? target.blockId : null };
+      record = { before: new Set(story.blocks.map((b) => b.id)), also: target.kind === 'block' ? target.blockId : null };
+      settle.current = record;
     }
+    props.onPlaced?.();
     void run(target.kind === 'slot'
       ? { type: 'insertPhotos', at: target.index, photos }
-      : { type: 'addPhotosToBlock', blockId: target.blockId, photos });
-  }, [ctx.assets, run, story.blocks]);
+      : { type: 'addPhotosToBlock', blockId: target.blockId, photos }).then(() => {
+      // 실패하면 새 블록이 오지 않는다: 남겨 두면 다음의 다른 변경(되돌리기 등)이 움직인다.
+      if (record) setTimeout(() => {
+        if (settle.current === record) settle.current = null;
+      }, SETTLE_FORGET_MS);
+    });
+  }, [ctx.assets, run, story.blocks, props.onPlaced]);
 
   const commitEntry = useCallback((e: Entry, text: string) => {
     setEntry(null);
@@ -190,13 +270,28 @@ export function StoryPane(props: {
     else if (paragraphs.join('\n\n') !== block.paragraphs.join('\n\n')) void run({ type: 'updateText', blockId: e.blockId, paragraphs });
   }, [run, story.blocks]);
 
-  // ---------- 키보드: 지우기, 옮기기, 고른 것 풀기 ----------
-  const keyState = useRef({ selected, selectedIndex, editable, run, onSelect });
-  keyState.current = { selected, selectedIndex, editable, run, onSelect };
+  // ---------- 키보드: 지우기, 옮기기, 글자 옮기기, 고른 것 풀기 ----------
+  function nudgeLabel(sel: NonNullable<Selection>, label: Label, dx: number, dy: number) {
+    const prev = nudge.current && nudge.current.cmd.labelId === sel.labelId ? nudge.current.cmd.patch : null;
+    const base = { x: prev?.x ?? label.x, y: prev?.y ?? label.y };
+    if (nudge.current) clearTimeout(nudge.current.timer);
+    const cmd: LabelMove = {
+      type: 'updateLabel', blockId: sel.blockId, itemId: sel.itemId!, labelId: sel.labelId!,
+      patch: { x: round4(clamp01(base.x + dx)), y: round4(clamp01(base.y + dy)) },
+    };
+    setDragPreview(cmd);
+    nudge.current = { cmd, timer: setTimeout(flushNudge, NUDGE_SETTLE_MS) };
+  }
+
+  const keyState = useRef({ selected, found, selectedIndex, editable, run, onSelect, nudgeLabel });
+  keyState.current = { selected, found, selectedIndex, editable, run, onSelect, nudgeLabel };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isTextField(e.target)) return;
-      const { selected: sel, selectedIndex: idx, editable: list, run: send, onSelect: select } = keyState.current;
+      // 자료 칸이나 설정 칸의 단추에 초점이 있으면 그쪽 일이다. 이야기 칸 안이거나 아무 데도 없을 때만.
+      const active = document.activeElement;
+      if (active && active !== document.body && !root.current?.contains(active)) return;
+      const { selected: sel, found: f, selectedIndex: idx, editable: list, run: send, onSelect: select, nudgeLabel: move } = keyState.current;
       if (e.key === 'Escape') {
         if (sel) select(null);
         return;
@@ -204,15 +299,22 @@ export function StoryPane(props: {
       if (!sel) return;
       if (e.key === 'Delete') {
         e.preventDefault();
-        void send(sel.itemId
-          ? { type: 'removePhoto', blockId: sel.blockId, itemId: sel.itemId }
-          : { type: 'removeBlock', blockId: sel.blockId });
+        if (sel.itemId && sel.labelId) void send({ type: 'removeLabel', blockId: sel.blockId, itemId: sel.itemId, labelId: sel.labelId });
+        else if (sel.itemId) void send({ type: 'removePhoto', blockId: sel.blockId, itemId: sel.itemId });
+        else void send({ type: 'removeBlock', blockId: sel.blockId });
         return;
       }
       if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
         e.preventDefault();
         const to = idx + (e.key === 'ArrowUp' ? -1 : 1);
         if (to >= 0 && to < list.length) void send({ type: 'moveBlock', blockId: sel.blockId, to });
+        return;
+      }
+      const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (dir && f?.label && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        const step = e.shiftKey ? NUDGE_BIG : NUDGE;
+        move(sel, f.label, dir[0]! * step, dir[1]! * step);
       }
     };
     document.addEventListener('keydown', onKey);
@@ -222,7 +324,13 @@ export function StoryPane(props: {
   // ---------- 끌어 놓기 ----------
   /** 종이 위의 어디에 놓이는지: 사진 묶음 가운데면 그 묶음, 가장자리나 글 블록이면 가까운 경계. */
   function targetAt(e: DragEvent): DropTarget {
-    const section = (e.target as Element).closest?.('section[data-block-id]') as HTMLElement | null;
+    const t = e.target as Element;
+    let section = t.closest?.('section[data-block-id]') as HTMLElement | null;
+    if (!section) {
+      // 사진 위에 덮은 편집 장치(글자 손잡이, 보이는 부분 끌기)는 그 묶음으로 본다.
+      const overlay = (t.closest?.('[data-overlay-block]') as HTMLElement | null)?.dataset.overlayBlock;
+      if (overlay) section = paper.current?.querySelector<HTMLElement>(`section[data-block-id="${CSS.escape(overlay)}"]`) ?? null;
+    }
     const index = section ? editable.findIndex((b) => b.id === section.dataset.blockId) : -1;
     if (!section || index < 0) return { kind: 'slot', index: editable.length };
     const rect = section.getBoundingClientRect();
@@ -270,6 +378,21 @@ export function StoryPane(props: {
     },
   });
 
+  // ---------- 가리키기: 경계 가까이에서만 넣기 자리를 드러낸다 ----------
+  function onBoxPointerMove(e: PointerEvent<HTMLDivElement>) {
+    let hit: number | null = null;
+    if (e.buttons === 0) {
+      const y = e.clientY - e.currentTarget.getBoundingClientRect().top;
+      for (let i = 0; i < editable.length; i++) {
+        if (Math.abs(blockTops[i]! * scale - y) <= NEAR_PX) {
+          hit = i;
+          break;
+        }
+      }
+    }
+    if (hit !== near) setNear(hit);
+  }
+
   // ---------- 누르기 ----------
   function onPaperClick(e: MouseEvent) {
     e.stopPropagation();
@@ -281,7 +404,9 @@ export function StoryPane(props: {
       return;
     }
     const figure = t.closest('figure[data-item-id]') as HTMLElement | null;
-    onSelect(figure ? { blockId, itemId: figure.dataset.itemId! } : { blockId });
+    const labelEl = t.closest('.label[data-label-id]') as HTMLElement | null;
+    if (figure && labelEl) onSelect({ blockId, itemId: figure.dataset.itemId!, labelId: labelEl.dataset.labelId! });
+    else onSelect(figure ? { blockId, itemId: figure.dataset.itemId! } : { blockId });
   }
 
   function onPaperDoubleClick(e: MouseEvent) {
@@ -301,8 +426,16 @@ export function StoryPane(props: {
   const editBlock = entry?.kind === 'edit' ? story.blocks.find((b) => b.id === entry.blockId) : undefined;
   const isEmpty = editable.length === 0;
 
+  // 고른 사진 위의 장치: 문서의 사진(끌기의 시작점)과 지금 보이는 사진(손잡이 자리)
+  const docItem = found?.item;
+  const docBlock = found?.block.type === 'photos' ? (found.block as PhotosBlock) : undefined;
+  const shownItem = docItem ? findSelection(display, { blockId: selected!.blockId, itemId: docItem.id })?.item : undefined;
+  const itemBox = docItem ? geo.items[docItem.id] : undefined;
+  const itemStyle = itemBox && { left: itemBox.x * s, top: itemBox.y * s, width: itemBox.w * s, height: itemBox.h * s };
+  const showFocus = docBlock && docItem && itemBox && effectiveLayout(docBlock, ctx.assets) === 'grid';
+
   return (
-    <div className="story-pane" onClick={() => onSelect(null)}>
+    <div className="story-pane" ref={root} onClick={() => onSelect(null)}>
       <div className="story-stage">
         <div className="rail-col">
           <YardRail
@@ -318,11 +451,13 @@ export function StoryPane(props: {
         </div>
         <div className="paper-col" ref={frame}>
           <div
-            className="paper-box"
+            className={`paper-box${drop !== null ? ' is-dragging' : ''}`}
             style={{ width: `${paperW}px`, height: `${geo.total * s}px` }}
             onDragOver={(e) => over(e, targetAt(e))}
             onDragLeave={leave}
             onDrop={(e) => dropOn(e, targetAt(e))}
+            onPointerMove={onBoxPointerMove}
+            onPointerLeave={() => setNear(null)}
           >
             <div className="paper-clip" onClick={onPaperClick} onDoubleClick={onPaperDoubleClick}>
               <div className="paper" ref={paper} style={{ width: `${story.width}px`, transform: `scale(${s})` }}>
@@ -342,6 +477,33 @@ export function StoryPane(props: {
               </div>
             )}
 
+            {showFocus && (
+              <FocusDrag
+                style={itemStyle!}
+                blockId={docBlock.id}
+                width={itemBox.w}
+                height={itemBox.h}
+                scale={s}
+                aspect={itemAspect(docItem, ctx.assets)}
+                focus={docItem.focus}
+                onPreview={(focus) => setDragPreview(focus && { type: 'setFocus', blockId: docBlock.id, itemId: docItem.id, focus })}
+                onCommit={(focus) => commitPreview({ type: 'setFocus', blockId: docBlock.id, itemId: docItem.id, focus })}
+              />
+            )}
+            {docBlock && docItem && shownItem && itemStyle && (
+              <LabelLayer
+                style={itemStyle}
+                blockId={docBlock.id}
+                labels={shownItem.labels}
+                sizes={geo.labels}
+                scale={s}
+                selectedId={selected?.labelId}
+                onSelect={(labelId) => onSelect({ blockId: docBlock.id, itemId: docItem.id, labelId })}
+                onPreview={(labelId, at) => setDragPreview(at && { type: 'updateLabel', blockId: docBlock.id, itemId: docItem.id, labelId, patch: at })}
+                onCommit={(labelId, at) => commitPreview({ type: 'updateLabel', blockId: docBlock.id, itemId: docItem.id, labelId, patch: at })}
+              />
+            )}
+
             {editable.map((b, i) => (
               <DropSlot
                 key={b.id}
@@ -349,6 +511,7 @@ export function StoryPane(props: {
                 variant="between"
                 top={blockTops[i]! * s}
                 active={drop?.kind === 'slot' && drop.index === i}
+                near={near === i}
                 pendingCount={pendingCount}
                 {...slotHandlers(i)}
               />

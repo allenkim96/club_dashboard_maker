@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -167,6 +169,50 @@ describe('StoryPane', () => {
     });
   });
 
+  test('between-block slots let clicks through unless focused, dragged over, or pointed at near the boundary', () => {
+    // jsdom은 CSS를 읽지 않으므로 규칙을 직접 확인한다: 띠는 평소에 누르기를 받지 않는다.
+    const css = readFileSync(path.resolve('src/web/app.css'), 'utf8');
+    const rule = /\.slot-between\s*\{[^}]*\}/.exec(css)![0];
+    expect(rule).toContain('pointer-events: none');
+    expect(css).toMatch(/\.slot-between:focus-within[^{]*\{[^}]*pointer-events: auto/);
+
+    renderPane();
+    const box = document.querySelector('.paper-box') as HTMLElement;
+    box.getBoundingClientRect = () => ({ left: 0, top: 0, right: 600, bottom: 600, width: 600, height: 600, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    expect(document.querySelector('.slot-between.is-near')).toBeNull();
+    fireEvent.pointerMove(box, { clientX: 50, clientY: 6 }); // 경계(0)에서 6px
+    expect(document.querySelector('.slot-between.is-near')).toBeTruthy();
+    fireEvent.pointerMove(box, { clientX: 50, clientY: 300 });
+    expect(document.querySelector('.slot-between.is-near')).toBeNull();
+  });
+
+  test('a failed command does not leave the settle record behind', async () => {
+    vi.useFakeTimers();
+    const animate = vi.fn();
+    (HTMLElement.prototype as { animate?: unknown }).animate = animate;
+    try {
+      const run = vi.fn(async (_cmd: Command) => {}); // 실패: 문서가 바뀌지 않는다
+      const { rerender } = render(<StoryPane story={story(3)} ctx={ctx} selected={null} onSelect={vi.fn()} run={run} />);
+      fireEvent.drop(slot(0), { dataTransfer: carrying([ref('사진 1.jpg'), ref('사진 3.jpg')]) });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      // 한참 뒤 다른 일(되돌리기 등)로 블록이 생겨도 움직이지 않는다.
+      const later: Story = { ...story(4), blocks: [{ id: 'n1', type: 'text', paragraphs: ['새 글'] }, ...story(4).blocks] };
+      rerender(<StoryPane story={later} ctx={ctx} selected={null} onSelect={vi.fn()} run={run} />);
+      expect(animate).not.toHaveBeenCalled();
+
+      // 성공하면(답이 바로 오면) 새 블록이 한 번 자리를 잡는다.
+      fireEvent.drop(slot(0), { dataTransfer: carrying([ref('사진 1.jpg'), ref('사진 3.jpg')]) });
+      const placed: Story = { ...later, rev: 5, blocks: [{ id: 'n2', type: 'text', paragraphs: ['또 새 글'] }, ...later.blocks] };
+      rerender(<StoryPane story={placed} ctx={ctx} selected={null} onSelect={vi.fn()} run={run} />);
+      expect(animate).toHaveBeenCalledTimes(1);
+    } finally {
+      delete (HTMLElement.prototype as { animate?: unknown }).animate;
+      vi.useRealTimers();
+    }
+  });
+
   test('an empty story invites dropping or writing', async () => {
     const user = userEvent.setup();
     const run = vi.fn(async (_cmd: Command) => {});
@@ -249,6 +295,73 @@ describe('Editor with useStory', () => {
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('서버에 연결할 수 없습니다'));
     expect(screen.getByText('첫 문단')).toBeTruthy();
     expect(document.querySelector('section[data-block-id="p1"]')).toBeTruthy();
+  });
+
+  test('placing the photos picked on the left clears that pick', async () => {
+    const user = userEvent.setup();
+    const { command } = stubApi(story(3));
+    command.mockResolvedValue(story(4));
+    renderEditor();
+    await screen.findByText('첫 문단');
+    const thumb = screen.getByRole('button', { name: '사진 3.jpg' });
+    await user.click(thumb);
+    expect(thumb.getAttribute('aria-pressed')).toBe('true');
+    const place = screen.getAllByRole('button', { name: '고른 사진 1장 넣기' });
+    await user.click(place[place.length - 1]!);
+    expect(command).toHaveBeenCalledWith(ACTIVITY, {
+      type: 'insertPhotos', at: 2, photos: [{ src: ref('사진 3.jpg'), takenAt: null, aspect: 1 }],
+    });
+    await waitFor(() => expect(thumb.getAttribute('aria-pressed')).toBe('false'));
+    expect(screen.queryByRole('button', { name: /고른 사진/ })).toBeNull();
+
+    // 끌어 놓아도 같다.
+    await user.click(thumb);
+    fireEvent.drop(slot(0), { dataTransfer: carrying([ref('사진 3.jpg')]) });
+    await waitFor(() => expect(thumb.getAttribute('aria-pressed')).toBe('false'));
+  });
+
+  test('Delete and Escape act only when focus is in the story column', async () => {
+    const user = userEvent.setup();
+    const { command } = stubApi(story(3));
+    command.mockResolvedValue(story(4));
+    renderEditor();
+    await screen.findByText('첫 문단');
+    await user.click(document.querySelector('section[data-block-id="t1"]') as HTMLElement);
+    expect(screen.getByRole('button', { name: '글 지우기' })).toBeTruthy();
+
+    screen.getByRole('button', { name: '사진 3.jpg' }).focus(); // 자료 칸의 축소 사진
+    await user.keyboard('{Delete}');
+    await user.keyboard('{Escape}');
+    await user.keyboard('{Alt>}{ArrowDown}{/Alt}');
+    expect(command).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '글 지우기' })).toBeTruthy(); // 아직 골라져 있다
+
+    (document.activeElement as HTMLElement).blur();
+    await user.keyboard('{Delete}');
+    expect(command).toHaveBeenCalledWith(ACTIVITY, { type: 'removeBlock', blockId: 't1' });
+  });
+
+  test('the selection is dropped when its block disappears', async () => {
+    const user = userEvent.setup();
+    const { storyFn, fireRev } = stubApi(story(3));
+    render(<Editor activity={ACTIVITY} hasLogo={false} members={['Theo']} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    await screen.findByText('첫 문단');
+    await user.click(document.querySelector('figure[data-item-id="i2"]') as HTMLElement);
+    expect(screen.getByRole('textbox', { name: '사진 제목' })).toBeTruthy();
+    expect(screen.getAllByRole('option', { name: 'Theo' }).length).toBeGreaterThan(0); // 회원 이름이 설정 칸에 온다
+
+    const without: Story = { ...story(5), blocks: story(5).blocks.slice(0, 1) };
+    storyFn.mockResolvedValue(without);
+    act(() => fireRev(5));
+    await waitFor(() => expect(document.querySelector('section[data-block-id="p1"]')).toBeNull());
+    expect(screen.getByText('블록을 고르면 여기에서 설정을 바꿉니다.')).toBeTruthy();
+
+    // 되돌려서 묶음이 다시 생겨도 예전 고른 것이 살아나지 않는다.
+    storyFn.mockResolvedValue(story(6));
+    act(() => fireRev(6));
+    await waitFor(() => expect(document.querySelector('section[data-block-id="p1"]')).toBeTruthy());
+    expect(screen.getByText('블록을 고르면 여기에서 설정을 바꿉니다.')).toBeTruthy();
+    expect(document.querySelector('.mark-selected')).toBeNull();
   });
 
   test('a successful command replaces the story with the server answer', async () => {

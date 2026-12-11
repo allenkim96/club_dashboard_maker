@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AssetInfo } from '../core/library';
+import type { Command } from '../core/commands';
 import type { AssetRef } from '../core/types';
 import { assetKey, type RenderCtx } from '../render/StoryView';
 import { ActivityPicker } from './ActivityPicker';
 import { api, explain, type ConfigView } from './api';
 import { AssetPane } from './AssetPane';
+import { Inspector } from './Inspector';
 import { Setup } from './Setup';
-import { isTextField, StoryPane, type Selection } from './StoryPane';
+import { findSelection, isTextField, StoryPane, type Selection } from './StoryPane';
 import { useStory } from './useStory';
 
 /** 지금 활동은 주소의 # 뒤에 둔다: 새로 고쳐도 그 자리에 머문다. */
@@ -84,21 +86,40 @@ export function App(): React.JSX.Element {
       key={activity}
       activity={activity}
       hasLogo={config.club?.logo != null}
+      members={config.club?.members ?? []}
       onBack={() => writeHash(null)}
       onOpenSetup={() => setSetup('again')}
     />
   );
 }
 
+const NO_MEMBERS: string[] = [];
+
 /** 편집 화면의 틀: 위에 활동 이름과 저장, 아래에 자료 | 이야기 | 설정 세 칸. */
-export function Editor(props: { activity: string; hasLogo: boolean; onBack(): void; onOpenSetup(): void }): React.JSX.Element {
+export function Editor(props: {
+  activity: string;
+  hasLogo: boolean;
+  members?: string[];
+  onBack(): void;
+  onOpenSetup(): void;
+}): React.JSX.Element {
   const { activity, hasLogo } = props;
+  const members = props.members ?? NO_MEMBERS;
   const [assets, setAssets] = useState<AssetInfo[] | null>(null);
   const [assetError, setAssetError] = useState<string | null>(null);
   const { story, run, undo, redo, error } = useStory(activity);
   const [selected, setSelected] = useState<Selection>(null);
   const [pending, setPending] = useState<AssetRef[]>([]);
+  const [clearPick, setClearPick] = useState(0);
+  const [preview, setPreview] = useState<Command | null>(null);
   const logoVersion = useRef(Date.now());
+
+  // 고른 것이 문서에서 사라지면(되돌리기, 지우기, 바깥 변경) 고른 것을 푼다.
+  const live = story !== null && findSelection(story, selected) !== null ? selected : null;
+  useEffect(() => {
+    if (story !== null && selected !== null && live === null) setSelected(null);
+  }, [story, selected, live]);
+  const placed = useCallback(() => setClearPick((n) => n + 1), []);
 
   useEffect(() => {
     let alive = true;
@@ -168,7 +189,7 @@ export function Editor(props: { activity: string; hasLogo: boolean; onBack(): vo
             {assets === null ? (
               <p className="pane-empty">사진을 읽는 중입니다.</p>
             ) : (
-              <AssetPane activity={activity} assets={assets} used={used} onSelectionChange={setPending} />
+              <AssetPane activity={activity} assets={assets} used={used} onSelectionChange={setPending} clearKey={clearPick} />
             )}
           </aside>
           <main className="col col-story" data-slot="story" aria-label="이야기">
@@ -176,12 +197,32 @@ export function Editor(props: { activity: string; hasLogo: boolean; onBack(): vo
             {story === null || assets === null ? (
               <p className="pane-empty" aria-busy="true">이야기를 읽는 중입니다.</p>
             ) : (
-              <StoryPane story={story} ctx={ctx} selected={selected} onSelect={setSelected} run={run} pendingAssets={pending} />
+              <StoryPane
+                story={story}
+                ctx={ctx}
+                selected={live}
+                onSelect={setSelected}
+                run={run}
+                pendingAssets={pending}
+                onPlaced={placed}
+                preview={preview}
+              />
             )}
           </main>
-          {/* Task 11: 고른 블록의 설정 */}
           <aside className="col col-settings" data-slot="settings" aria-label="블록 설정">
-            <p className="placeholder">블록을 고르면 여기에서 설정을 바꿉니다.</p>
+            {story === null ? (
+              <p className="placeholder">블록을 고르면 여기에서 설정을 바꿉니다.</p>
+            ) : (
+              <Inspector
+                story={story}
+                selected={live}
+                members={members}
+                run={run}
+                onSelect={setSelected}
+                onPreview={setPreview}
+                assets={ctx.assets}
+              />
+            )}
           </aside>
         </div>
       )}

@@ -17,17 +17,19 @@ export function AssetPane(props: {
   used: Set<string>;
   /** 고른 사진이 바뀔 때마다 목록 순서대로 알려 준다(마우스 없이 넣기에 쓴다). */
   onSelectionChange?(refs: AssetRef[]): void;
+  /** 바뀔 때마다 고른 것을 비운다(고른 사진을 이야기에 넣은 뒤). */
+  clearKey?: number;
 }): React.JSX.Element {
-  const { activity, assets, used, onSelectionChange } = props;
+  const { activity, assets, used, onSelectionChange, clearKey } = props;
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const anchor = useRef<number | null>(null);
   const tiles = useRef<(HTMLElement | null)[]>([]);
 
-  // 다른 활동으로 바꾸면 고른 것을 비운다.
+  // 다른 활동으로 바꾸거나 고른 사진을 넣으면 고른 것을 비운다.
   useEffect(() => {
     setSelected(new Set());
     anchor.current = null;
-  }, [activity]);
+  }, [activity, clearKey]);
 
   const report = useRef(onSelectionChange);
   report.current = onSelectionChange;

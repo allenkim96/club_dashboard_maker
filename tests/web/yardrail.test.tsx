@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, test } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { railTicks, YardRail } from '../../src/web/YardRail';
 
 afterEach(cleanup);
@@ -30,6 +30,22 @@ describe('YardRail', () => {
     const numbers = [...container.querySelectorAll('.rail-number')].map((n) => n.textContent);
     expect(numbers).toEqual(['0', '1,000']);
     expect(container.querySelectorAll('.rail-tick')).toHaveLength(3);
+  });
+
+  test('a drag whose trailing click never comes does not swallow the next click', () => {
+    const onSelect = vi.fn();
+    const onMove = vi.fn();
+    render(<YardRail blockTops={[0, 400, 900]} totalHeight={1240} scale={1} selectedIndex={null} onSelect={onSelect} onMove={onMove} />);
+    const handle = screen.getAllByRole('button', { name: /끌어서 순서 바꾸기/ })[0]!;
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientY: 0 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientY: 950 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientY: 950 });
+    expect(onMove).toHaveBeenCalledWith(0, 1);
+    // 브라우저가 끈 뒤의 click을 보내지 않았다. 다음 누르기는 고르기여야 한다.
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientY: 0 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientY: 0 });
+    fireEvent.click(handle);
+    expect(onSelect).toHaveBeenCalledWith(0);
   });
 
   test('the logo position is marked with the flagpole', () => {

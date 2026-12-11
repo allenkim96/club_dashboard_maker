@@ -92,6 +92,8 @@ export function YardRail(props: {
 
   function onPointerDown(index: number, e: PointerEvent<HTMLButtonElement>) {
     if (e.button !== 0) return;
+    // 끈 뒤의 click이 오지 않는 브라우저도 있다: 새로 누르면 지난 끌기의 click 막기는 끝난다.
+    suppressClick.current = false;
     e.currentTarget.setPointerCapture?.(e.pointerId);
     pointerY.current = e.clientY;
     setDrag({ from: index, startY: e.clientY, moved: false, boundary: index, y: blockTops[index] ?? 0 });

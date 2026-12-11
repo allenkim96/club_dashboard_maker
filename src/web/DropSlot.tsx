@@ -14,6 +14,8 @@ type SlotHandlers = {
 
 /**
  * "여기에 넣기" 자리. between: 블록 경계 위에 겹쳐 그리는 얇은 자리(블록을 밀어내지 않는다).
+ * 평소에는 누르기를 받지 않는다(가장자리 누르기는 블록 고르기다). 초점이 있거나, 끌어 놓는 중이거나,
+ * 포인터가 경계 가까이 있을 때(near)만 단추를 드러낸다.
  * end: 종이 아래의 실제 자리(마지막 블록 다음, 빈 이야기에서는 안내 문장).
  */
 export function DropSlot(props: SlotHandlers & {
@@ -22,6 +24,8 @@ export function DropSlot(props: SlotHandlers & {
   /** between일 때 경계의 화면 y(px) */
   top?: number;
   active: boolean;
+  /** between일 때: 포인터가 경계 가까이에 있다(넣기 단추를 드러내고 누를 수 있게 한다) */
+  near?: boolean;
   empty?: boolean;
   pendingCount: number;
 }): React.JSX.Element {
@@ -41,7 +45,7 @@ export function DropSlot(props: SlotHandlers & {
   );
   return (
     <div
-      className={`slot slot-${variant}${active ? ' is-active' : ''}${props.empty ? ' is-empty' : ''}`}
+      className={`slot slot-${variant}${active ? ' is-active' : ''}${props.near ? ' is-near' : ''}${props.empty ? ' is-empty' : ''}`}
       data-slot-index={index}
       style={style}
       onDragOver={props.onDragOver}
