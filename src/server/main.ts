@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
+import { pruneVideoCache } from '../core/video';
 import { buildApp } from './app';
 
 /** 이 PC 안에서만 듣는다. 4300이 쓰이는 중이면 4320까지 다음 번호를 쓴다. */
@@ -31,6 +32,8 @@ function openBrowser(url: string): void {
 
 export async function start(): Promise<void> {
   const webRoot = fileURLToPath(new URL('../../dist/web', import.meta.url));
+  // 오래 쓰지 않은 영상 캐시를 지운다. 실패해도, 오래 걸려도 시작은 기다리지 않는다.
+  void pruneVideoCache().catch(() => undefined);
   const app = await buildApp({ webRoot: fs.existsSync(path.join(webRoot, 'index.html')) ? webRoot : undefined });
   const port = await listenOnFreePort(app, LISTEN.host, LISTEN.port, LISTEN.lastPort);
   const url = `http://${LISTEN.host}:${port}`;

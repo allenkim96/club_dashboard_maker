@@ -7,11 +7,13 @@ import { z } from 'zod';
 import { CommandError, CommandSchema } from '../core/commands';
 import { readClub, readUserConfig, saveLogo, writeClub, writeUserConfig, type ClubData } from '../core/config';
 import { compose, ExportError, saveExport, shootStory, type Shot } from '../core/export';
+import { FFMPEG_MISSING, stopAllFfmpeg, VideoError } from '../core/ffmpeg';
 import { thumbnail } from '../core/images';
-import { listActivities, listAssets } from '../core/library';
+import { listActivities, listAssets, listedVideoPath } from '../core/library';
 import { clubToolDir, outputDir, PathError, resolveAsset, type Roots } from '../core/paths';
 import { StoryStore, StoryVersionError } from '../core/store';
 import type { AssetRef } from '../core/types';
+import { extractCuts, openVideo, previewFrame, videoPoster } from '../core/video';
 
 const LOGO_LIMIT = 10 * 1024 * 1024;
 const PHOTO_EXT = new Set(['.jpg', '.jpeg', '.png', '.gif']);
@@ -79,6 +81,17 @@ const ImageQuery = z.object({
   size: z.enum(['320', '1600']),
 });
 
+const VIDEO_NOT_FOUND = '영상을 찾을 수 없습니다.';
+const VIDEO_REQUEST = '영상 요청이 올바르지 않습니다. 화면을 새로 고친 뒤 다시 시도하세요.';
+const CUTS_REQUEST = '컷 요청이 올바르지 않습니다. 화면을 새로 고친 뒤 다시 시도하세요.';
+const VIDEO_FAILED = '영상을 처리하지 못했습니다. 잠시 뒤 다시 시도하세요.';
+/** 미리보기 프레임은 영상이 바뀌면 key가 바뀌므로, 지금의 key로 부른 주소는 내용이 바뀌지 않는다. */
+const IMMUTABLE = 'private, max-age=31536000, immutable';
+const MAX_CUT_FRAMES = 64; // 몇 개까지 뽑는지는 extractCuts가 문장으로 알린다. 이것은 터무니없이 큰 본문만 막는다.
+const VideoQuery = z.object({ path: z.string().min(1) });
+const FrameQuery = z.object({ path: z.string().min(1), i: z.string().regex(/^\d{1,6}$/), k: z.string().optional() });
+const CutsBody = z.object({ path: z.string().min(1), frames: z.array(z.number().int()).max(MAX_CUT_FRAMES) });
+
 function parse<T>(schema: z.ZodType<T>, value: unknown, message: string): T {
   const r = schema.safeParse(value);
   if (!r.success) throw new HttpError(400, message);
@@ -106,6 +119,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   app.addHook('onClose', async () => {
     for (const close of [...closers]) close();
     prepared.clear();
+    await stopAllFfmpeg();
   });
 
   // ---------- 요청 검사: 이 PC의 이 도구 화면만 허용한다 ----------
@@ -275,6 +289,72 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
       throw new HttpError(400, '사진을 읽을 수 없습니다');
     }
     return reply.type('image/jpeg').header('Cache-Control', 'private, max-age=3600').send(body);
+  });
+
+  // ---------- 영상 ----------
+  /** 자료 목록에 영상으로 실린(별칭 포함) 활동 폴더 안의 파일만 받는다. 아니면 404. */
+  async function listedVideo(req: FastifyRequest, rel: string): Promise<{ roots: Roots; ref: AssetRef; abs: string }> {
+    const roots = await activityRoots(req);
+    const ref: AssetRef = { root: 'activity', path: rel };
+    try {
+      resolveAsset(ref, roots);
+    } catch {
+      throw new HttpError(404, VIDEO_NOT_FOUND);
+    }
+    const abs = await listedVideoPath(roots.activityDir, rel);
+    if (!abs) throw new HttpError(404, VIDEO_NOT_FOUND);
+    return { roots, ref, abs };
+  }
+
+  /**
+   * 영상 함수의 실패를 화면에 보여 줄 문장으로 바꾼다. VideoError는 그 문장 그대로(ffmpeg이 없으면 500, 나머지는 400),
+   * 그사이 영상이 사라졌으면 404, 그 밖의 것(영어 Node 오류 등)은 서버에 적어 두고 일반 문장으로 500.
+   */
+  async function videoWork<T>(req: FastifyRequest, abs: string, work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (e) {
+      if (e instanceof VideoError) throw new HttpError(e.message === FFMPEG_MISSING ? 500 : 400, e.message);
+      if (!(await fs.stat(abs).then((s) => s.isFile(), () => false))) throw new HttpError(404, VIDEO_NOT_FOUND);
+      req.log.error(e);
+      throw new HttpError(500, VIDEO_FAILED);
+    }
+  }
+
+  app.get('/api/activities/:a/video/sheet', async (req) => {
+    const q = parse(VideoQuery, req.query, VIDEO_REQUEST);
+    const { abs } = await listedVideo(req, q.path);
+    return videoWork(req, abs, () => openVideo(abs));
+  });
+
+  // 포스터 주소에는 영상의 판(key)이 없다: 크기와 고친 시각으로 만든 ETag로 매번 확인받는다.
+  app.get('/api/activities/:a/video/poster', async (req, reply) => {
+    const q = parse(VideoQuery, req.query, VIDEO_REQUEST);
+    const { abs } = await listedVideo(req, q.path);
+    const st = await fs.stat(abs).catch(() => null);
+    if (!st) throw new HttpError(404, VIDEO_NOT_FOUND);
+    const etag = `"${st.size}-${st.mtimeMs}"`;
+    reply.header('ETag', etag).header('Cache-Control', 'private, no-cache');
+    const asked = req.headers['if-none-match'];
+    if (typeof asked === 'string' && asked.split(',').some((t) => t.trim() === etag)) return reply.code(304).send();
+    const body = await videoWork(req, abs, () => videoPoster(abs));
+    return reply.type('image/jpeg').send(body);
+  });
+
+  app.get('/api/activities/:a/video/frame', async (req, reply) => {
+    const q = parse(FrameQuery, req.query, VIDEO_REQUEST);
+    const { abs } = await listedVideo(req, q.path);
+    const { key, body } = await videoWork(req, abs, async () => {
+      const sheet = await openVideo(abs); // 아직 펼치지 않은 영상에 몰려온 요청은 한 번의 풀기를 함께 기다린다
+      return { key: sheet.key, body: await previewFrame(abs, Number(q.i)) };
+    });
+    return reply.type('image/jpeg').header('Cache-Control', q.k === key ? IMMUTABLE : 'private, no-cache').send(body);
+  });
+
+  app.post('/api/activities/:a/video/cuts', async (req) => {
+    const body = parse(CutsBody, req.body, CUTS_REQUEST);
+    const { roots, ref, abs } = await listedVideo(req, body.path);
+    return videoWork(req, abs, () => extractCuts(roots, ref, body.frames));
   });
 
   app.get('/api/activities/:a/story', async (req) => storeFor(await activityRoots(req)).load());

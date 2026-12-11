@@ -91,6 +91,37 @@ describe('api', () => {
     expect(Object.fromEntries(parsed.searchParams)).toEqual({ root: 'activity', path: '하위 폴더/사진 1.jpg', size: '320' });
   });
 
+  test('video addresses carry the path, and the frame address the frame and the sheet key', () => {
+    const fetchFn = stubFetch();
+    const ref = { root: 'activity', path: '영상 모음/스윙 #1 & 2.mp4' } as const;
+    const poster = new URL(api.videoPosterUrl(ACTIVITY, ref), 'http://127.0.0.1');
+    expect(poster.pathname).toBe(`/api/activities/${ENCODED}/video/poster`);
+    expect(Object.fromEntries(poster.searchParams)).toEqual({ path: ref.path });
+    const frame = new URL(api.videoFrameUrl(ACTIVITY, ref, 'abc123', 45), 'http://127.0.0.1');
+    expect(frame.pathname).toBe(`/api/activities/${ENCODED}/video/frame`);
+    expect(Object.fromEntries(frame.searchParams)).toEqual({ path: ref.path, i: '45', k: 'abc123' });
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  test('videoSheet and extractCuts use the video routes; errors carry the server sentence', async () => {
+    const sheet = { key: 'k', frameCount: 90, fps: 30, duration: 3, width: 180, height: 320, previewWidth: 270, previewHeight: 480, motion: [], candidates: [] };
+    const cuts = [{ src: { root: 'activity', path: '등록/_도구/컷/a-000000-f00010.jpg' }, t: 0.333, width: 180, height: 320 }];
+    const fetchFn = stubFetch(json(200, sheet), json(200, cuts), json(404, { error: '영상을 찾을 수 없습니다.' }));
+    const ref = { root: 'activity', path: '영상 모음/스윙.mp4' } as const;
+    await expect(api.videoSheet(ACTIVITY, ref)).resolves.toEqual(sheet);
+    await expect(api.extractCuts(ACTIVITY, ref, [10])).resolves.toEqual(cuts);
+    await expect(api.videoSheet(ACTIVITY, ref)).rejects.toMatchObject({ status: 404, message: '영상을 찾을 수 없습니다.' });
+
+    const [sheetUrl, sheetInit] = fetchFn.mock.calls[0]!;
+    const parsed = new URL(sheetUrl, 'http://127.0.0.1');
+    expect(parsed.pathname).toBe(`/api/activities/${ENCODED}/video/sheet`);
+    expect(Object.fromEntries(parsed.searchParams)).toEqual({ path: ref.path });
+    expect(sheetInit?.method ?? 'GET').toBe('GET');
+    const [cutsUrl, cutsInit] = fetchFn.mock.calls[1]!;
+    expect([cutsUrl, cutsInit?.method, JSON.parse(String(cutsInit?.body))])
+      .toEqual([`/api/activities/${ENCODED}/video/cuts`, 'POST', { path: ref.path, frames: [10] }]);
+  });
+
   test('onRev listens to the events stream and the returned function closes it', () => {
     const made: FakeSource[] = [];
     class FakeSource {

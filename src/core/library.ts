@@ -179,6 +179,32 @@ async function listCuts(activityDir: string): Promise<AssetInfo[]> {
   return described.filter((a): a is AssetInfo => a !== null);
 }
 
+/**
+ * rel(활동 폴더 기준, '/'로 나눈 경로)이 listAssets가 영상으로 싣는 파일(별칭 포함)이면 그 절대 경로, 아니면 null.
+ * walk와 같은 규칙으로 본다: 영상 확장자, 활동 폴더 아래 MAX_DEPTH 단계 안, _도구 폴더 밖이고, 단계마다 폴더 목록에
+ * 글자 그대로 같은 이름의 진짜 폴더와 파일이 있어야 한다(링크, '..', 절대 경로, Windows가 바꿔 읽는 이름은 아니다).
+ */
+export async function listedVideoPath(activityDir: string, rel: string): Promise<string | null> {
+  const parts = rel.split('/');
+  if (parts.length > MAX_DEPTH + 1 || parts.some((p) => p === '' || p === '.' || p === '..' || p.includes('\\'))) return null;
+  if (!VIDEO_EXT.has(path.extname(parts.at(-1)!).toLowerCase())) return null;
+  let current = activityDir;
+  for (const [k, part] of parts.entries()) {
+    const last = k === parts.length - 1;
+    if (!last && part === TOOL_DIR_NAME) return null;
+    let entries;
+    try {
+      entries = await fs.readdir(current, { withFileTypes: true });
+    } catch {
+      return null;
+    }
+    const entry = entries.find((e) => e.name === part);
+    if (!entry || !(last ? entry.isFile() : entry.isDirectory())) return null;
+    current = path.join(current, part);
+  }
+  return current;
+}
+
 export async function listAssets(activityDir: string): Promise<AssetInfo[]> {
   const out = outputDir(activityDir);
   const exported = new Set([...(await readExports(activityDir))].map((n) => path.join(out, n)));

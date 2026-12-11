@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
-import { listActivities, listAssets } from '../../src/core/library';
+import { listActivities, listAssets, listedVideoPath } from '../../src/core/library';
 import { cutsDir, outputDir, resolveAsset, toolDir } from '../../src/core/paths';
 import { makeClub } from '../helpers/fixtures';
 
@@ -284,4 +284,34 @@ test('no cuts folder means no cuts', async () => {
   const c = await makeClub({ photos: [{ name: 'photo.jpg', width: 40, height: 30, color: '#111111' }] });
   cleanups.push(c.cleanup);
   expect((await listAssets(c.roots.activityDir)).map((a) => a.kind)).toEqual(['photo']);
+});
+
+test('listedVideoPath accepts exactly the videos listAssets lists, aliases included', async () => {
+  const c = await makeClub({ photos: [{ name: '사진 1.jpg', width: 40, height: 30, color: '#111111' }] });
+  cleanups.push(c.cleanup);
+  const { activityDir, clubRoot } = c.roots;
+  const put = async (rel: string, body = `영상 ${rel}`) => {
+    await fs.mkdir(path.dirname(path.join(activityDir, rel)), { recursive: true });
+    await fs.writeFile(path.join(activityDir, rel), body);
+  };
+  await put('스윙 영상.mp4', 'same');
+  await put('하위 폴더/스윙 영상 (1).mp4', 'same'); // 내용이 같아 별칭이 된다
+  await put('하위 폴더/둘째/세로.MOV');
+  await put('하위 폴더/둘째/셋째/너무 깊은.mp4');
+  await put('등록/_도구/컷/숨은.mp4');
+  await put('소리.m4a');
+  await fs.writeFile(path.join(clubRoot, '밖.mp4'), 'outside');
+
+  const list = await listAssets(activityDir);
+  const listed = list.filter((a) => a.kind === 'video').flatMap((a) => [a.ref, ...a.aliases]).map((r) => r.path).sort();
+  expect(listed).toEqual(['스윙 영상.mp4', '하위 폴더/둘째/세로.MOV', '하위 폴더/스윙 영상 (1).mp4']);
+  for (const rel of listed) expect(await listedVideoPath(activityDir, rel), rel).toBe(path.join(activityDir, ...rel.split('/')));
+
+  const refused = [
+    '사진 1.jpg', '소리.m4a', '하위 폴더/둘째/셋째/너무 깊은.mp4', '등록/_도구/컷/숨은.mp4', '없는.mp4',
+    '../밖.mp4', '하위 폴더/../스윙 영상.mp4', './스윙 영상.mp4', '하위 폴더\\스윙 영상 (1).mp4', '하위 폴더//스윙 영상 (1).mp4',
+    path.join(activityDir, '스윙 영상.mp4'), '/스윙 영상.mp4', '\\\\evil-host\\share\\x.mp4', '//evil-host/share/x.mp4',
+    '스윙 영상.mp4.', '스윙 영상.mp4 ', '스윙 영상.mp4::$DATA', '하위 폴더', '',
+  ];
+  for (const rel of refused) expect(await listedVideoPath(activityDir, rel), rel).toBeNull();
 });

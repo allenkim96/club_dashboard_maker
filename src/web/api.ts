@@ -2,6 +2,7 @@ import type { Command } from '../core/commands';
 import type { ClubData, UserConfig } from '../core/config';
 import type { Activity, AssetInfo } from '../core/library';
 import type { AssetRef, Story } from '../core/types';
+import type { CutFile, VideoSheet } from '../core/video';
 
 export type ConfigView = UserConfig & { club: ClubData | null };
 /** parent: null이면 지금 드라이브 목록을 보는 중, ''이면 한 단계 위가 드라이브 목록이다. */
@@ -80,6 +81,18 @@ export const api = {
     const q = new URLSearchParams({ root: ref.root, path: ref.path, size: String(size) });
     return `${activityPath(a)}/image?${q.toString()}`;
   },
+  // 영상은 자료 목록에 실린 활동 폴더의 파일뿐이므로 ref.path만 보낸다.
+  videoPosterUrl: (a: string, ref: AssetRef) => `${activityPath(a)}/video/poster?${new URLSearchParams({ path: ref.path }).toString()}`,
+  /** 처음 펼치는 영상은 몇 초 걸린다. */
+  videoSheet: (a: string, ref: AssetRef) =>
+    get<VideoSheet>(`${activityPath(a)}/video/sheet?${new URLSearchParams({ path: ref.path }).toString()}`),
+  /** key(sheet.key)가 영상의 지금 판과 같으면 브라우저가 오래 보관한다. */
+  videoFrameUrl(a: string, ref: AssetRef, key: string, i: number): string {
+    const q = new URLSearchParams({ path: ref.path, i: String(i), k: key });
+    return `${activityPath(a)}/video/frame?${q.toString()}`;
+  },
+  extractCuts: (a: string, ref: AssetRef, frames: number[]) =>
+    withJson<CutFile[]>('POST', `${activityPath(a)}/video/cuts`, { path: ref.path, frames }),
   story: (a: string) => get<Story>(`${activityPath(a)}/story`),
   command: (a: string, cmd: Command) => withJson<Story>('POST', `${activityPath(a)}/commands`, cmd),
   undo: (a: string) => step(a, 'undo'),
