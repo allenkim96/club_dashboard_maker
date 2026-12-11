@@ -334,11 +334,12 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     const st = await fs.stat(abs).catch(() => null);
     if (!st) throw new HttpError(404, VIDEO_NOT_FOUND);
     const etag = `"${st.size}-${st.mtimeMs}"`;
-    reply.header('ETag', etag).header('Cache-Control', 'private, no-cache');
+    // 머리글은 성공한 답에만 붙인다: 오류 답에 붙으면 브라우저가 그 오류를 보관했다가 304로 되살린다.
+    const cacheHeaders = { ETag: etag, 'Cache-Control': 'private, no-cache' };
     const asked = req.headers['if-none-match'];
-    if (typeof asked === 'string' && asked.split(',').some((t) => t.trim() === etag)) return reply.code(304).send();
+    if (typeof asked === 'string' && asked.split(',').some((t) => t.trim() === etag)) return reply.code(304).headers(cacheHeaders).send();
     const body = await videoWork(req, abs, () => videoPoster(abs));
-    return reply.type('image/jpeg').send(body);
+    return reply.type('image/jpeg').headers(cacheHeaders).send(body);
   });
 
   app.get('/api/activities/:a/video/frame', async (req, reply) => {

@@ -80,6 +80,11 @@ async function ffmpegProcessesUsing(marker: string): Promise<string[]> {
   return stdout.split(/\r?\n/).filter((l) => l.includes(marker));
 }
 const clips = () => path.join(roots.activityDir, CLIPS);
+/** 오류 답은 브라우저가 보관하거나 304로 되살릴 수 없어야 한다. */
+function expectNotCached(res: { headers: Record<string, unknown> }, label: string): void {
+  expect(res.headers.etag, label).toBeUndefined();
+  expect(res.headers['cache-control'], label).toBeUndefined();
+}
 
 beforeAll(async () => {
   club = await makeClub({ photos: [{ name: '사진 1.jpg', width: 64, height: 48, color: '#ff0000' }] });
@@ -244,6 +249,11 @@ describe('video routes', () => {
     const poster = await app.inject({ url: `${base}/video/poster?${q({ path: `${CLIPS}/${name}` })}` });
     expect(poster.statusCode).toBe(500);
     expect(poster.json()).toEqual({ error: FFMPEG_MISSING });
+    expect(poster.headers.etag).toBeUndefined();
+    expectNotCached(poster, 'poster');
+    const frame = await app.inject({ url: `${base}/video/frame?${q({ path: `${CLIPS}/${name}`, i: '0', k: 'x' })}` });
+    expect(frame.statusCode).toBe(500);
+    expectNotCached(frame, 'frame');
     expect((await app.inject({ url: `${base}/story` })).statusCode).toBe(200);
     expect((await app.inject({ url: `${base}/assets` })).statusCode).toBe(200);
   }, 30_000);
@@ -282,10 +292,12 @@ describe('video routes', () => {
 
   test('frame number outside the video or not a number is 400', async () => {
     const app = await newApp();
+    const { key } = (await app.inject({ url: `${base}/video/sheet?${q({ path: markedRel })}` })).json<VideoSheet>();
     for (const i of ['-1', '90', '1.5', 'abc', '', '1e3']) {
-      const res = await app.inject({ url: `${base}/video/frame?${q({ path: markedRel, i, k: '' })}` });
+      const res = await app.inject({ url: `${base}/video/frame?${q({ path: markedRel, i, k: key })}` });
       expect(res.statusCode, i).toBe(400);
       expect(res.json().error, i).toMatch(/^[가-힣]/);
+      expectNotCached(res, i); // 지금의 key로 불렀어도 오류는 오래 보관되지 않는다
     }
   }, 30_000);
 
@@ -305,6 +317,7 @@ describe('video routes', () => {
       const res = await app.inject(r);
       expect(res.statusCode, r.url).toBe(404);
       expect(res.json(), r.url).toEqual({ error: NOT_FOUND });
+      expectNotCached(res, r.url);
     }
 
     await makeVideo(clips(), still(name, 10));
@@ -317,6 +330,7 @@ describe('video routes', () => {
       const { error } = res.json();
       expect(error).toMatch(/^[가-힣 .]+$/);
       expect(res.body).not.toMatch(/EBUSY|rename|at |\\\\|Error/);
+      expectNotCached(res, r.url);
     }
     expect(logged).toHaveLength(4);
     expect(String((logged[0] as Error).message)).toMatch(/EBUSY/);
