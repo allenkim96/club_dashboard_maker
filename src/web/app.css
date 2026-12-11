@@ -557,13 +557,6 @@ ol {
   background: var(--panel);
   border-left: 1px solid var(--edge);
 }
-.stage {
-  flex: 1;
-  min-width: 0;
-  padding: 28px 28px 80px;
-  background: var(--canvas);
-  color: var(--ink);
-}
 /* 임시 칸(계획 Task 6에서 없앤다) */
 .col-settings {
   flex: none;
@@ -812,31 +805,44 @@ ol {
   font-size: var(--fs-13);
 }
 
-/* ---------- 이야기 (가운데 칸) ---------- */
+/* ---------- 작업 면과 종이 ---------- */
 
+.stage-wrap {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.stage {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 32px 56px 120px;
+  background: var(--canvas);
+  color: var(--ink);
+}
 .story-pane {
   min-height: 100%;
 }
-.story-error {
-  position: sticky;
-  top: -20px;
-  z-index: 6;
-  margin: -20px -20px 12px;
-  padding: 10px 20px;
-  background: var(--fog);
-  border-bottom: 1px solid var(--line);
-}
-.story-stage {
-  display: grid;
-  grid-template-columns: 96px minmax(0, 1fr);
-  column-gap: 14px;
-  padding: 10px 0 56px;
-}
-.paper-col {
-  min-width: 0;
+/* 종이: 작업 면 가운데에 떠 있다. 손잡이는 왼쪽 바깥에 선다. */
+.paper-holder {
+  position: relative;
+  margin: 0 auto;
+  transition: width 180ms var(--ease-out);
 }
 .paper-box {
   position: relative;
+  background: var(--paper);
+  box-shadow: var(--shadow-paper);
+  transition: width 180ms var(--ease-out), height 180ms var(--ease-out);
+  animation: paper-in 320ms var(--ease-out) 140ms both;
+}
+@keyframes paper-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
 }
 /* 이야기는 story.width로 그린 뒤 통째로 줄인다. 줄이기 전 크기가 칸을 넘치지 않게 자른다. */
 .paper-clip {
@@ -845,18 +851,73 @@ ol {
   overflow: hidden;
 }
 .paper {
-  position: relative;
   transform-origin: 0 0;
-  /* 내보내기 문서의 body와 같은 기본값: 로고 줄 높이 등이 같아야 한다 */
-  font-size: 16px;
-  line-height: normal;
+  background: var(--paper);
+  color: #111;
   cursor: default;
+  transition: transform 180ms var(--ease-out);
 }
 .paper .text-block {
   cursor: text;
 }
 .paper figure {
   cursor: pointer;
+}
+/* 이야기의 사진도 읽히면 또렷해지며 나타난다 */
+.paper figure img {
+  animation: fade-in 220ms ease both;
+}
+.fly-ghost {
+  will-change: transform;
+}
+
+/* 블록 손잡이: 가리킨 블록과 고른 블록에만 */
+.block-handles {
+  position: absolute;
+  top: 0;
+  left: -38px;
+  width: 38px;
+  height: 100%;
+  pointer-events: none;
+}
+.block-handle {
+  position: absolute;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 32px;
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #6b7772;
+  cursor: grab;
+  opacity: 0;
+  pointer-events: auto;
+  transition: opacity var(--t-fast) ease, background-color var(--t-fast) ease, color var(--t-fast) ease, top 220ms var(--ease-out);
+}
+.block-handle.is-shown,
+.block-handle:hover,
+.block-handle:focus-visible {
+  opacity: 1;
+}
+.block-handle:hover {
+  background: rgba(27, 35, 33, 0.09);
+  color: var(--chrome);
+}
+.block-handle[aria-pressed='true'] {
+  background: var(--pick);
+  color: #fff;
+}
+.block-handle.is-dragging {
+  z-index: 5;
+  cursor: grabbing;
+  background: var(--chrome);
+  color: #fff;
+  box-shadow: var(--shadow-float);
+  transition: none;
 }
 
 /* 고른 것, 끌어 놓을 자리: 모두 겹쳐 그린다(자리를 바꾸지 않는다) */
@@ -867,35 +928,111 @@ ol {
   z-index: 2;
 }
 .mark-selected {
-  outline: 3px solid var(--blue-tee);
-  outline-offset: -3px;
-  box-shadow: inset 0 0 0 4px #ffffff; /* 어두운 사진 위에서도 보이게 안쪽에 흰 줄 */
+  outline: 2px solid var(--pick);
+  outline-offset: 0;
+  animation: mark-in 140ms var(--ease-out) both;
+  transition: left 160ms var(--ease-out), top 160ms var(--ease-out), width 160ms var(--ease-out), height 160ms var(--ease-out);
+}
+@keyframes mark-in {
+  from {
+    opacity: 0;
+    transform: scale(1.02);
+  }
 }
 .mark-drop {
-  border: 3px solid var(--blue-tee);
-  background: var(--blue-tee-wash);
+  outline: 2px dashed var(--pick);
+  outline-offset: -2px;
+  background: var(--pick-wash);
+  animation: fade-in var(--t-fast) ease both;
 }
 .mark-line {
-  left: -6px;
-  right: -6px;
+  left: 0;
+  right: 0;
   height: 3px;
   margin-top: -1.5px;
-  background: var(--blue-tee);
+  border-radius: 2px;
+  background: var(--pick);
+  animation: line-grow 160ms var(--ease-out) both;
+  transition: top 140ms var(--ease-out);
+}
+@keyframes line-grow {
+  from {
+    transform: scaleX(0);
+    opacity: 0.4;
+  }
 }
 .mark-note {
   position: absolute;
-  left: 12px;
   top: 8px;
-  padding: 2px 8px;
-  border-radius: var(--radius-control);
-  background: var(--blue-tee);
+  left: 8px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: var(--pick);
   color: #fff;
-  font-size: var(--fs-13);
-  font-weight: 600;
+  font-size: var(--fs-11);
+  font-weight: 700;
   white-space: nowrap;
 }
 .mark-line .mark-note {
-  top: 6px;
+  top: -11px;
+}
+/* 고른 블록 아래 가운데의 + : 그 아래에 글을 넣는다 */
+.add-below {
+  position: absolute;
+  left: 50%;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  padding: 0;
+  border: 2px solid var(--paper);
+  border-radius: 50%;
+  background: var(--pick);
+  color: #fff;
+  cursor: pointer;
+  animation: pop-in 180ms cubic-bezier(0.3, 1.5, 0.5, 1) both;
+}
+.add-below:hover {
+  transform: scale(1.12);
+}
+
+/* 배율 띠: 작업 면 아래 가운데 */
+.zoom-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  transform: translateX(-50%);
+  animation-name: zoom-bar-in;
+}
+@keyframes zoom-bar-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+}
+.zoom-bar .icon-btn {
+  width: 30px;
+  height: 30px;
+}
+.zoom-value {
+  min-width: 46px;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  text-align: center;
+  animation: pop-in 140ms ease both;
+}
+.bar-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--edge);
 }
 
 /* 넣기 자리: 블록 경계 위의 얇은 띠. 평소에는 누르기를 받지 않는다(가장자리 누르기는 블록 고르기).
@@ -922,7 +1059,7 @@ ol {
   right: 0;
   top: 50%;
   height: 0;
-  border-top: 2px dashed var(--blue-tee);
+  border-top: 2px dashed var(--pick);
   opacity: 0;
 }
 .slot-between .slot-actions {
@@ -943,10 +1080,10 @@ ol {
 .slot-btn {
   height: 26px;
   padding: 0 10px;
-  border: 1px solid var(--blue-tee);
+  border: 1px solid var(--pick);
   border-radius: var(--radius-control);
   background: var(--paper);
-  color: var(--blue-tee);
+  color: var(--pick);
   font: inherit;
   font-size: var(--fs-13);
   font-weight: 600;
@@ -954,7 +1091,7 @@ ol {
   cursor: pointer;
 }
 .slot-btn.slot-place {
-  background: var(--blue-tee);
+  background: var(--pick);
   color: #fff;
 }
 
@@ -978,8 +1115,8 @@ ol {
   text-align: left;
 }
 .slot-end .slot-write:hover {
-  border-color: var(--blue-tee);
-  color: var(--blue-tee);
+  border-color: var(--pick);
+  color: var(--pick);
 }
 .slot-end .slot-place {
   height: 52px;
@@ -988,9 +1125,9 @@ ol {
 }
 .slot-end.is-active .slot-write {
   border-style: solid;
-  border-color: var(--blue-tee);
-  background: var(--blue-tee-wash);
-  color: var(--blue-tee);
+  border-color: var(--pick);
+  background: var(--pick-wash);
+  color: var(--pick);
 }
 .slot-end.is-empty .slot-write {
   height: 180px;
@@ -1008,7 +1145,7 @@ ol {
   margin: 0;
   border: 0;
   border-radius: 0;
-  outline: 3px solid var(--blue-tee);
+  outline: 3px solid var(--pick);
   outline-offset: -1px;
   background: #ffffff;
   color: #111111;
@@ -1020,127 +1157,8 @@ ol {
   overflow: hidden;
 }
 .entry:focus-visible {
-  outline: 3px solid var(--blue-tee);
+  outline: 3px solid var(--pick);
   outline-offset: -1px;
-}
-
-/* ---------- 야드 눈금자: 이 도구에서 하나만 눈에 띄는 장치 ---------- */
-
-.rail-col {
-  position: relative;
-}
-.rail {
-  --rail-x: 82px; /* 눈금자 줄의 가운데 */
-  position: relative;
-  width: 96px;
-}
-.rail-line {
-  position: absolute;
-  left: calc(var(--rail-x) - 1.5px);
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  background: var(--fairway);
-}
-/* 끝을 막는 가로 막대 */
-.rail-line::after {
-  content: '';
-  position: absolute;
-  left: -6px;
-  bottom: -1.5px;
-  width: 15px;
-  height: 3px;
-  background: var(--fairway);
-}
-.rail-tick {
-  position: absolute;
-  left: calc(var(--rail-x) - 9px);
-  width: 9px;
-  height: 2px;
-  margin-top: -1px;
-  background: var(--fairway);
-}
-.rail-tick.is-major {
-  left: calc(var(--rail-x) - 16px);
-  width: 16px;
-}
-.rail-number {
-  position: absolute;
-  right: 22px;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--fairway);
-  font-size: var(--fs-13);
-  font-weight: 700;
-  line-height: 1;
-  white-space: nowrap;
-}
-.rail-total {
-  position: absolute;
-  right: 0;
-  margin-top: 14px;
-  color: var(--ink);
-  font-size: var(--fs-13);
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-/* 블록 손잡이: 줄 위에 꽂힌 둥근 티 마커 */
-.rail-tee {
-  position: absolute;
-  left: var(--rail-x);
-  z-index: 1;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: 3px solid var(--fog);
-  border-radius: 50%;
-  background: var(--fairway);
-  transform: translate(-50%, -50%);
-  cursor: grab;
-  touch-action: none;
-}
-.rail-tee:hover {
-  background: var(--fairway-deep);
-  box-shadow: 0 0 0 2px var(--fairway);
-}
-.rail-tee[aria-pressed='true'] {
-  background: var(--blue-tee);
-}
-.rail-tee[aria-pressed='true']:hover {
-  box-shadow: 0 0 0 2px var(--blue-tee);
-}
-.rail-tee.is-dragging {
-  z-index: 2;
-  background: var(--blue-tee);
-  box-shadow: 0 0 0 2px var(--blue-tee);
-  cursor: grabbing;
-}
-
-/* 로고가 붙는 자리: 깃대 */
-.rail-flag {
-  position: absolute;
-  left: var(--rail-x);
-  width: 0;
-  height: 0;
-}
-.rail-flag-pole {
-  position: absolute;
-  left: -1px;
-  top: -2px;
-  width: 2px;
-  height: 30px;
-  background: var(--ink);
-}
-.rail-flag-cloth {
-  position: absolute;
-  left: 1px;
-  top: -2px;
-  width: 0;
-  height: 0;
-  border-top: 8px solid transparent;
-  border-bottom: 8px solid transparent;
-  border-left: 18px solid var(--ink);
 }
 
 /* ---------- 고른 사진 위의 장치: 보이는 부분 끌기, 자유 글자 손잡이 ---------- */

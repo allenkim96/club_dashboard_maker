@@ -377,3 +377,38 @@ describe('Editor with useStory', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 });
+
+describe('StoryPane on the zoomable stage', () => {
+  test('the paper is scaled by the zoom and keeps the story width', () => {
+    render(<StoryPane story={story(3)} ctx={ctx} selected={null} onSelect={vi.fn()} run={vi.fn(async () => {})} scale={0.45} />);
+    const paper = document.querySelector('.paper') as HTMLElement;
+    expect(paper.style.width).toBe('1200px');
+    expect(paper.style.transform).toBe('scale(0.45)');
+    expect((document.querySelector('.paper-box') as HTMLElement).style.width).toBe('540px');
+  });
+
+  test('⊕ under the selected block opens a text entry below it', async () => {
+    const user = userEvent.setup();
+    const run = vi.fn(async (_cmd: Command) => {});
+    render(<StoryPane story={story(3)} ctx={ctx} selected={{ blockId: 't1' }} onSelect={vi.fn()} run={run} />);
+    await user.click(screen.getByRole('button', { name: '아래에 글 넣기' }));
+    await user.type(screen.getByRole('textbox', { name: '넣을 글' }), '사이 글{Control>}{Enter}{/Control}');
+    expect(run).toHaveBeenCalledWith({ type: 'insertText', at: 1, text: '사이 글' });
+  });
+
+  test('an insert request from the asset panel places the photos at the end of the story once', () => {
+    const run = vi.fn(async (_cmd: Command) => {});
+    const props = { story: story(3), ctx, selected: null, onSelect: vi.fn(), run };
+    const { rerender } = render(<StoryPane {...props} insertRequest={null} />);
+    rerender(<StoryPane {...props} insertRequest={{ key: 1, refs: [ref('사진 3.jpg')] }} />);
+    rerender(<StoryPane {...props} insertRequest={{ key: 1, refs: [ref('사진 3.jpg')] }} />);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith({ type: 'insertPhotos', at: 2, photos: [{ src: ref('사진 3.jpg'), takenAt: null, aspect: 1 }] });
+  });
+
+  test('reports the measured height and block tops for the minimap', () => {
+    const onGeometry = vi.fn();
+    render(<StoryPane story={story(3)} ctx={ctx} selected={null} onSelect={vi.fn()} run={vi.fn(async () => {})} onGeometry={onGeometry} />);
+    expect(onGeometry).toHaveBeenCalledWith({ total: 0, blockTops: [0, 0] }); // jsdom은 높이를 재지 못한다
+  });
+});

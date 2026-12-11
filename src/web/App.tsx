@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { indexAssets } from '../core/assetIndex';
 import type { AssetInfo } from '../core/library';
 import type { Command } from '../core/commands';
@@ -13,6 +13,8 @@ import { Inspector } from './Inspector';
 import { Setup } from './Setup';
 import { findSelection, isTextField, StoryPane, toPhotoInputs, type Selection } from './StoryPane';
 import { useStory } from './useStory';
+import { useZoom } from './useZoom';
+import { ZoomBar } from './ZoomBar';
 
 /** 지금 활동은 주소의 # 뒤에 둔다: 새로 고쳐도 그 자리에 머문다. */
 function readHash(): string | null {
@@ -137,6 +139,23 @@ export function Editor(props: {
   const [assetsOpen, setAssetsOpen] = useState(true);
   const [writeKey, setWriteKey] = useState(0);
   const { date, place } = splitActivityName(activity);
+  const stage = useRef<HTMLElement>(null);
+  const [stageWidth, setStageWidth] = useState(0);
+  const [insertRequest, setInsertRequest] = useState<{ key: number; refs: AssetRef[] } | null>(null);
+  const zoom = useZoom(activity, stageWidth, story?.width ?? 1200);
+  const ready = story !== null && assets !== null;
+
+  // 작업 면의 폭: 처음 배율(폭에 맞추기)을 정하는 데 쓴다.
+  useLayoutEffect(() => {
+    const el = stage.current;
+    if (!el) return;
+    const read = () => setStageWidth(el.clientWidth);
+    read();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ready]);
   const [selected, setSelected] = useState<Selection>(null);
   const [pending, setPending] = useState<AssetRef[]>([]);
   const [clearPick, setClearPick] = useState(0);
@@ -216,14 +235,10 @@ export function Editor(props: {
     logoUrl: hasLogo ? api.logoUrl(logoVersion.current) : null,
   }), [assetIndex, activity, hasLogo]);
 
-  // 자료 칸의 "묶음으로 넣기", "이야기 끝에 넣기": 로고 앞, 이야기의 끝에 넣는다.
+  // 자료 칸의 "묶음으로 넣기", "이야기 끝에 넣기": 종이가 받아 이야기 끝에 넣는다(사진이 날아가 앉는다).
   const insertAtEnd = useCallback((refs: AssetRef[]) => {
-    if (story === null) return;
-    const photos = toPhotoInputs(refs, assetIndex);
-    if (photos.length === 0) return;
-    placed();
-    void run({ type: 'insertPhotos', at: story.blocks.filter((b) => b.type !== 'logo').length, photos });
-  }, [story, assetIndex, placed, run]);
+    setInsertRequest((prev) => ({ key: (prev?.key ?? 0) + 1, refs }));
+  }, []);
 
   // 처음 읽기에 실패했을 때만 편집 화면 대신 오류를 보여 준다. 그 뒤의 실패는 한 줄로 알린다.
   const fatal = assetError ?? (story === null ? error : null);
@@ -302,23 +317,28 @@ export function Editor(props: {
               )}
             </aside>
           )}
-          <main className="stage col" data-slot="story" aria-label="이야기">
-            {story === null || assets === null ? (
-              <p className="pane-empty" aria-busy="true">이야기를 읽는 중입니다.</p>
-            ) : (
-              <StoryPane
-                story={story}
-                ctx={ctx}
-                selected={live}
-                onSelect={setSelected}
-                run={run}
-                pendingAssets={pending}
-                onPlaced={placed}
-                preview={preview}
-                writeKey={writeKey}
-              />
-            )}
-          </main>
+          <div className="stage-wrap">
+            <main className="stage" ref={stage} data-slot="story" aria-label="이야기">
+              {story === null || assets === null ? (
+                <p className="pane-empty" aria-busy="true">이야기를 읽는 중입니다.</p>
+              ) : (
+                <StoryPane
+                  story={story}
+                  ctx={ctx}
+                  selected={live}
+                  onSelect={setSelected}
+                  run={run}
+                  pendingAssets={pending}
+                  onPlaced={placed}
+                  preview={preview}
+                  writeKey={writeKey}
+                  scale={zoom.zoom}
+                  insertRequest={insertRequest}
+                />
+              )}
+            </main>
+            {ready && <ZoomBar zoom={zoom.zoom} onIn={zoom.zoomIn} onOut={zoom.zoomOut} onFit={zoom.fit} />}
+          </div>
           {/* 임시: 도구 띠(계획 Task 6)가 생기면 없앤다 */}
           {story !== null && live !== null && (
             <aside className="col col-settings" data-slot="settings" aria-label="블록 설정">
