@@ -308,6 +308,18 @@ describe('Toolbar', () => {
     rerender(<Toolbar story={makeStory()} selected={{ blockId: 'p1', itemId: 'i1' }} members={MEMBERS} run={run} />);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+
+  test('picking a colour or size right after typing keeps the typed title', async () => {
+    const user = userEvent.setup();
+    const { run } = renderBar(makeStory({ bundleTitle: '야경' }), { blockId: 'p1' });
+    await user.click(screen.getByRole('button', { name: '제목' }));
+    await user.type(screen.getByRole('textbox', { name: '묶음 제목' }), ' 라운드');
+    // Enter 없이 바로 색을 누른다. 답이 아직 오지 않아 문서의 제목은 그대로 '야경'이다.
+    await user.click(screen.getByRole('button', { name: '주황' }));
+    expect(run).toHaveBeenLastCalledWith({ type: 'setTitle', blockId: 'p1', title: { text: '야경 라운드', color: '#F2792B', size: 34 } });
+    await user.click(screen.getByRole('button', { name: '크게' }));
+    expect(run).toHaveBeenLastCalledWith({ type: 'setTitle', blockId: 'p1', title: { text: '야경 라운드', color: 'auto', size: 48 } });
+  });
 });
 
 describe('barPosition', () => {
@@ -333,5 +345,12 @@ describe('barPosition', () => {
   test('bar stays inside the stage', () => {
     expect(barPosition({ left: -200, top: 200, width: 100, height: 100 }, bar, stage).left).toBe(8);
     expect(barPosition({ left: 850, top: 200, width: 100, height: 100 }, bar, stage).left).toBe(900 - 380 - 8);
+  });
+
+  test('on a stage scrolled sideways the bar stays inside the visible part', () => {
+    const scrolled = { ...stage, scrollLeft: 400 };
+    expect(barPosition({ left: 300, top: 200, width: 100, height: 100 }, bar, scrolled).left).toBe(408);
+    expect(barPosition({ left: 1250, top: 200, width: 100, height: 100 }, bar, scrolled).left).toBe(400 + 900 - 380 - 8);
+    expect(barPosition({ left: 700, top: 200, width: 400, height: 100 }, bar, scrolled).left).toBe(710);
   });
 });

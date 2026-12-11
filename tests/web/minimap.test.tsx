@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { Story } from '../../src/core/types';
 import type { RenderCtx } from '../../src/render/StoryView';
-import { Minimap, miniScroll, miniTicks } from '../../src/web/Minimap';
+import { Minimap, miniScroll, miniTicks, StageMinimap } from '../../src/web/Minimap';
 
 afterEach(cleanup);
 
@@ -53,5 +53,21 @@ describe('Minimap', () => {
     expect(miniScroll(3000, 1000, 100, 600)).toBe(750);
     expect(miniScroll(3000, 0, 100, 600)).toBe(0);
     expect(miniScroll(400, 100, 100, 600)).toBe(0); // 칸보다 짧으면 굴리지 않는다
+  });
+
+  test('StageMinimap follows the stage scroll by itself', () => {
+    const stage = document.createElement('main');
+    Object.defineProperty(stage, 'clientHeight', { value: 480, configurable: true });
+    document.body.append(stage);
+    render(<StageMinimap story={story} ctx={ctx} total={4800} stage={{ current: stage }} zoom={0.5} pad={32} onJump={vi.fn()} />);
+    const frame = () => document.querySelector('.minimap-frame') as HTMLElement;
+    const k = 56 / 1200;
+    expect(frame().style.top).toBe('0px');
+    expect(parseFloat(frame().style.height)).toBeCloseTo((480 / 0.5 - 64) * k, 3); // 위 여백 32px(이미지 64px)만큼은 종이 밖
+    stage.scrollTop = 632;
+    fireEvent.scroll(stage);
+    expect(frame().style.top).toBe(`${1200 * k}px`);
+    expect(parseFloat(frame().style.height)).toBeCloseTo(960 * k, 3);
+    stage.remove();
   });
 });

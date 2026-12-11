@@ -239,13 +239,25 @@ export function StoryPane(props: {
     if (!pending || !paper.current) return;
     const fresh = story.blocks.filter((b) => !pending.before.has(b.id) || b.id === pending.also);
     if (fresh.length === 0) return;
+    // 새 블록의 자리를 재서 종이가 그만큼 자란 뒤에 한다(그 전에는 갈 곳이 아직 없다).
+    if (!geo.blocks[fresh[0]!.id]) return;
     settle.current = null;
+    // 종이 높이가 천천히 자라는 동안에는 끝까지 굴릴 수 없다: 이번만 바로 자라게 한다.
+    const sheet = root.current?.querySelector<HTMLElement>('.paper-box');
+    if (sheet) {
+      sheet.style.transition = 'none';
+      void sheet.offsetHeight;
+      requestAnimationFrame(() => { sheet.style.transition = ''; });
+    }
     // 새 묶음이 화면 밖(긴 이야기의 끝)에 생겼으면 먼저 그리로 간다: 날아가는 사진이 닿을 자리가 보여야 한다.
     const first = paper.current.querySelector<HTMLElement>(`section[data-block-id="${CSS.escape(fresh[0]!.id)}"]`);
-    const stageBox = root.current?.closest('.stage')?.getBoundingClientRect();
+    const stageEl = root.current?.closest<HTMLElement>('.stage');
+    const stageBox = stageEl?.getBoundingClientRect();
     const firstBox = first?.getBoundingClientRect();
-    if (first && stageBox && firstBox && firstBox.height > 0 && (firstBox.bottom > stageBox.bottom || firstBox.top < stageBox.top)) {
-      first.scrollIntoView?.({ block: firstBox.height > stageBox.height ? 'start' : 'center' });
+    if (stageEl && stageBox && firstBox && firstBox.height > 0 && (firstBox.bottom > stageBox.bottom || firstBox.top < stageBox.top)) {
+      // 작업 면만 굴린다(scrollIntoView는 잘라 그리는 종이 틀까지 굴려 종이와 장치가 어긋난다).
+      const to = firstBox.height > stageBox.height ? firstBox.top - stageBox.top - 16 : firstBox.top + firstBox.height / 2 - (stageBox.top + stageBox.height / 2);
+      stageEl.scrollTop += to;
     }
     if (reducedMotion()) return;
     let flights = 0;
@@ -280,7 +292,7 @@ export function StoryPane(props: {
         { duration: SETTLE_MS, easing: EASE_OUT },
       );
     }
-  }, [story, ctx.assets]);
+  }, [story, ctx.assets, geo]);
 
   // ---------- 명령 ----------
   const runRef = useRef(run);
@@ -550,23 +562,42 @@ export function StoryPane(props: {
     const at = barPosition(
       { left: left + dx, top: top + dy, width, height },
       { width: el.offsetWidth, height: el.offsetHeight },
-      { width: stage?.clientWidth || Infinity, scrollTop: stage?.scrollTop ?? 0, height: stage?.clientHeight ?? 0 },
+      { width: stage?.clientWidth || Infinity, scrollTop: stage?.scrollTop ?? 0, height: stage?.clientHeight ?? 0, scrollLeft: stage?.scrollLeft ?? 0 },
     );
     const next = { left: at.left - dx, top: at.top - dy, below: at.below };
     setBarAt((p) => (p && p.left === next.left && p.top === next.top && p.below === next.below ? p : next));
   }, [anchor]);
+  // 굴리는 동안에는 띠가 늦게 따라오지 않게 자리 옮김의 움직임을 끈다.
+  const scrollIdle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const placeOnScroll = useCallback(() => {
+    bar.current?.classList.add('is-scrolling');
+    clearTimeout(scrollIdle.current);
+    scrollIdle.current = setTimeout(() => bar.current?.classList.remove('is-scrolling'), 140);
+    placeBar();
+  }, [placeBar]);
+  useEffect(() => () => clearTimeout(scrollIdle.current), []);
   const selKey = selected ? `${selected.blockId}/${selected.itemId ?? ''}/${selected.labelId ?? ''}` : '';
+  // 끄는 도중에 고른 것이 바뀌면(Esc, 지우기, 되돌리기) 손잡이가 사라져 놓는 일이 오지 않는다: 얹어 둔 값을 걷는다.
+  const seenSel = useRef(selKey);
+  useLayoutEffect(() => {
+    if (seenSel.current === selKey) return;
+    seenSel.current = selKey;
+    setLive((was) => {
+      if (was) setDragPreview(null);
+      return false;
+    });
+  }, [selKey]);
   useLayoutEffect(placeBar, [placeBar, selKey, s]);
   useEffect(() => {
     const stage = holder.current?.closest('.stage');
     if (!stage || anchor === '') return;
-    stage.addEventListener('scroll', placeBar, { passive: true });
+    stage.addEventListener('scroll', placeOnScroll, { passive: true });
     window.addEventListener('resize', placeBar);
     return () => {
-      stage.removeEventListener('scroll', placeBar);
+      stage.removeEventListener('scroll', placeOnScroll);
       window.removeEventListener('resize', placeBar);
     };
-  }, [placeBar, anchor]);
+  }, [placeBar, placeOnScroll, anchor]);
 
   // 고른 사진 위의 장치: 문서의 사진(끌기의 시작점)과 지금 보이는 사진(손잡이 자리)
   const docItem = found?.item;

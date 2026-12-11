@@ -320,4 +320,19 @@ describe('overlays on the paper', () => {
       vi.useRealTimers();
     }
   });
+
+  test('a drag cut short by losing the selection leaves the paper as the document says', () => {
+    const { rerender, run, onSelect } = renderPane(makeStory(), { blockId: 'p1', itemId: 'i1', labelId: 'L1' });
+    (document.querySelector('.label-layer') as HTMLElement).getBoundingClientRect = () => rectOf(400, 800);
+    const grip = screen.getAllByRole('button', { name: '글자 크기 바꾸기' })[3]!;
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 230, clientY: 440 });
+    fireEvent.pointerMove(grip, { pointerId: 1, clientX: 260, clientY: 480 });
+    const drawn = () => document.querySelector('.paper .label[data-label-id="L1"]') as HTMLElement;
+    expect(drawn().style.fontSize).toBe('68px');
+    // Esc: 고른 것이 풀리며 손잡이가 사라진다(pointerup은 오지 않는다)
+    rerender(<StoryPane story={makeStory()} ctx={ctx} selected={null} onSelect={onSelect} run={run} />);
+    expect(drawn().style.fontSize).toBe('34px');
+    expect(document.querySelector('.paper-box')!.classList.contains('is-live')).toBe(false);
+    expect(run).not.toHaveBeenCalled();
+  });
 });

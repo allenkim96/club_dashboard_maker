@@ -440,4 +440,41 @@ describe('toolbar on the paper', () => {
     expect((screen.getByRole('textbox', { name: '글 고치기' }) as HTMLTextAreaElement).value).toBe('첫 문단');
     expect(screen.queryByRole('toolbar')).toBeNull(); // 쓰는 동안에는 띠를 치운다
   });
+
+describe('going to a block inserted off screen', () => {
+  test('the stage itself is scrolled to the measured block; the clipped paper is never scrolled', async () => {
+    const into = vi.fn();
+    const proto = Element.prototype as unknown as { scrollIntoView?: unknown };
+    const had = proto.scrollIntoView;
+    proto.scrollIntoView = into;
+    const rect = (top: number, height: number) => ({ left: 0, top, width: 400, height, right: 400, bottom: top + height, x: 0, y: top, toJSON: () => ({}) });
+    const real = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      if (this.classList.contains('stage')) return rect(0, 500);
+      if (this.matches('section[data-block-id="p9"]')) return rect(900, 200);
+      return rect(0, 0);
+    };
+    try {
+      const run = vi.fn(async (_cmd: Command) => {});
+      const base = story(3);
+      const props = { ctx, selected: null, onSelect: vi.fn(), run };
+      const stage = document.createElement('main');
+      stage.className = 'stage';
+      document.body.append(stage);
+      const { rerender } = render(<StoryPane {...props} story={base} insertRequest={null} />, { container: stage });
+      rerender(<StoryPane {...props} story={base} insertRequest={{ key: 1, refs: [ref('사진 3.jpg')] }} />);
+      const grown: Story = {
+        ...base, rev: 4,
+        blocks: [...base.blocks, { id: 'p9', type: 'photos', layout: 'auto', items: [{ id: 'i9', src: ref('사진 3.jpg'), focus: { x: 0.5, y: 0.5 }, labels: [] }] }],
+      };
+      rerender(<StoryPane {...props} story={grown} insertRequest={{ key: 1, refs: [ref('사진 3.jpg')] }} />);
+      await waitFor(() => expect(stage.scrollTop).toBe(750)); // 블록 가운데(1000)를 작업 면 가운데(250)로
+      expect(into).not.toHaveBeenCalled();
+      stage.remove();
+    } finally {
+      Element.prototype.getBoundingClientRect = real;
+      proto.scrollIntoView = had;
+    }
+  });
+});
 });

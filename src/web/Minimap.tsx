@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type PointerEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import type { Story } from '../core/types';
 import { StoryView, type RenderCtx } from '../render/StoryView';
 
@@ -18,6 +18,37 @@ export function miniScroll(mapHeight: number, frameTop: number, frameHeight: num
   if (boxHeight <= 0 || mapHeight <= boxHeight) return 0;
   const want = frameTop + frameHeight / 2 - boxHeight / 2;
   return Math.max(0, Math.min(mapHeight - boxHeight, want));
+}
+
+/** 줄인 그림은 이야기가 바뀔 때만 다시 그린다(굴릴 때마다 그리지 않는다). */
+const MiniPicture = memo(StoryView);
+
+/**
+ * 작업 면의 굴림을 스스로 듣는 미니맵. 굴릴 때 편집 화면 전체가 아니라 이것만 다시 그려진다.
+ * pad: 작업 면 위 여백(화면 px), zoom: 종이의 배율.
+ */
+export function StageMinimap(props: {
+  story: Story; ctx: RenderCtx; total: number;
+  stage: RefObject<HTMLElement | null>; zoom: number; pad: number;
+  onJump(imageY: number): void;
+}): React.JSX.Element {
+  const { stage, zoom, pad } = props;
+  const [scroll, setScroll] = useState({ top: 0, height: 0 });
+  useEffect(() => {
+    const el = stage.current;
+    if (!el) return;
+    const read = () => setScroll((p) => (p.top === el.scrollTop && p.height === el.clientHeight ? p : { top: el.scrollTop, height: el.clientHeight }));
+    read();
+    el.addEventListener('scroll', read, { passive: true });
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(read);
+    ro?.observe(el);
+    return () => {
+      el.removeEventListener('scroll', read);
+      ro?.disconnect();
+    };
+  }, [stage, props.total, zoom]);
+  const view = { top: (scroll.top - pad) / zoom, height: scroll.height / zoom };
+  return <Minimap story={props.story} ctx={props.ctx} total={props.total} view={view} onJump={props.onJump} />;
 }
 
 /**
@@ -74,7 +105,7 @@ export function Minimap(props: {
           onPointerCancel={() => { dragging.current = false; }}
         >
           <div className="minimap-picture" style={{ width: `${story.width}px`, transform: `scale(${k})` }} aria-hidden="true">
-            <StoryView story={story} ctx={props.ctx} />
+            <MiniPicture story={story} ctx={props.ctx} />
           </div>
           {ticks.map((t) => (
             <span key={t.y} className="minimap-tick num" style={{ top: `${t.y * k}px` }} aria-hidden="true">{t.label}</span>

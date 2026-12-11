@@ -78,10 +78,11 @@ type Box = { left: number; top: number; width: number; height: number };
 export function barPosition(
   box: Box,
   bar: { width: number; height: number },
-  stage: { width: number; scrollTop: number; height: number },
+  stage: { width: number; scrollTop: number; height: number; scrollLeft?: number },
 ): { left: number; top: number; below: boolean } {
   const GAP = 8;
-  const left = Math.max(GAP, Math.min(stage.width - bar.width - GAP, box.left + box.width / 2 - bar.width / 2));
+  const edge = stage.scrollLeft ?? 0; // 옆으로 굴렸으면 보이는 부분 안으로
+  const left = Math.max(edge + GAP, Math.min(edge + stage.width - bar.width - GAP, box.left + box.width / 2 - bar.width / 2));
   const above = box.top - bar.height - GAP;
   if (above >= stage.scrollTop + 4) return { left, top: above, below: false };
   const below = box.top + box.height + GAP;

@@ -8,7 +8,7 @@ import { api, explain, type ConfigView } from './api';
 import { AssetPane, DRAG_TYPE } from './AssetPane';
 import { ExportDialog } from './ExportDialog';
 import { Icon } from './Icon';
-import { Minimap } from './Minimap';
+import { StageMinimap } from './Minimap';
 import { Setup } from './Setup';
 import { findSelection, isTextField, StoryPane, withEndLogo, type Selection } from './StoryPane';
 import { useStory } from './useStory';
@@ -145,12 +145,7 @@ export function Editor(props: {
   const zoom = useZoom(activity, stageWidth, story?.width ?? 1200);
   const ready = story !== null && assets !== null;
   const [total, setTotal] = useState(0);
-  const [scroll, setScroll] = useState({ top: 0, height: 0 });
   const onGeometry = useCallback((g: { total: number }) => setTotal(g.total), []);
-  const readScroll = useCallback(() => {
-    const el = stage.current;
-    if (el) setScroll((prev) => (prev.top === el.scrollTop && prev.height === el.clientHeight ? prev : { top: el.scrollTop, height: el.clientHeight }));
-  }, []);
 
   // 작업 면의 폭: 처음 배율(폭에 맞추기)을 정하는 데 쓴다.
   useLayoutEffect(() => {
@@ -158,14 +153,13 @@ export function Editor(props: {
     if (!el) return;
     const read = () => {
       setStageWidth(el.clientWidth);
-      readScroll();
     };
     read();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(read);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [ready, readScroll]);
+  }, [ready]);
   const [selected, setSelected] = useState<Selection>(null);
   const [pending, setPending] = useState<AssetRef[]>([]);
   const [clearPick, setClearPick] = useState(0);
@@ -252,8 +246,6 @@ export function Editor(props: {
   // 미니맵은 작은 사본으로 그린다(자료 칸이 쓰는 것과 같은 사본).
   const miniCtx = useMemo<RenderCtx>(() => ({ ...ctx, urlFor: (ref) => api.imageUrl(activity, ref, 320) }), [ctx, activity]);
   const miniStory = useMemo(() => (story === null ? null : withEndLogo(story, ctx)), [story, ctx]);
-  // 종이는 작업 면의 위 여백(STAGE_PAD) 아래에서 시작한다.
-  const view = { top: (scroll.top - STAGE_PAD) / zoom.zoom, height: scroll.height / zoom.zoom };
   const jumpTo = useCallback((imageY: number) => {
     const el = stage.current;
     if (el) el.scrollTop = imageY * zoom.zoom + STAGE_PAD - el.clientHeight / 2;
@@ -339,7 +331,7 @@ export function Editor(props: {
             </aside>
           )}
           <div className="stage-wrap">
-            <main className="stage" ref={stage} data-slot="story" aria-label="이야기" onScroll={readScroll}>
+            <main className="stage" ref={stage} data-slot="story" aria-label="이야기">
               {story === null || assets === null ? (
                 <p className="pane-empty" aria-busy="true">이야기를 읽는 중입니다.</p>
               ) : (
@@ -361,7 +353,7 @@ export function Editor(props: {
             </main>
             {ready && <ZoomBar zoom={zoom.zoom} onIn={zoom.zoomIn} onOut={zoom.zoomOut} onFit={zoom.fit} />}
             {ready && miniStory !== null && total > 0 && (
-              <Minimap story={miniStory} ctx={miniCtx} total={total} view={view} onJump={jumpTo} />
+              <StageMinimap story={miniStory} ctx={miniCtx} total={total} stage={stage} zoom={zoom.zoom} pad={STAGE_PAD} onJump={jumpTo} />
             )}
           </div>
         </div>

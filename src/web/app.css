@@ -1465,6 +1465,9 @@ ol {
   z-index: 8;
   transition: left 180ms var(--ease-out), top 180ms var(--ease-out);
 }
+.toolbar-anchor.is-scrolling {
+  transition: none;
+}
 .toolbar-wrap {
   position: relative;
 }

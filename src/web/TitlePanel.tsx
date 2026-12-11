@@ -110,6 +110,9 @@ export function TitlePanel(props: {
     }
   }
 
+  /** 색·크기를 누를 때: 방금 쓴 글(아직 답이 오지 않았을 수 있다)을 함께 싣는다. 비웠으면 문서의 글. */
+  const typed = (saved: string) => text.draft.trim() || saved;
+
   return (
     <div
       className="title-panel float"
@@ -152,8 +155,8 @@ export function TitlePanel(props: {
       {/* 색과 크기는 제목이 생긴 뒤에 고른다 */}
       {overlay && (
         <div className="panel-row" role="group" aria-label={`${props.legend} 설정`}>
-          <Swatches label={`${props.legend} 색`} options={TITLE_COLORS} value={overlay.color} onPick={(color) => props.onCommit({ ...overlay, color })} />
-          <SizePicker label="크기" number value={overlay.size} range={TITLE_SIZE} onPick={(size) => props.onCommit({ ...overlay, size })} />
+          <Swatches label={`${props.legend} 색`} options={TITLE_COLORS} value={overlay.color} onPick={(color) => props.onCommit({ ...overlay, text: typed(overlay.text), color })} />
+          <SizePicker label="크기" number value={overlay.size} range={TITLE_SIZE} onPick={(size) => props.onCommit({ ...overlay, text: typed(overlay.text), size })} />
         </div>
       )}
       {props.canLower && (
