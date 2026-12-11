@@ -1,0 +1,233 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import sharp from 'sharp';
+import { afterEach, describe, expect, test } from 'vitest';
+import { saveLogo, writeClub } from '../../src/core/config';
+import { compose, ExportError, planPages, saveExport, shootBlocks, type ExportFile, type Shot } from '../../src/core/export';
+import { computeLayout } from '../../src/core/layout';
+import { listAssets } from '../../src/core/library';
+import { outputDir } from '../../src/core/paths';
+import { StoryStore } from '../../src/core/store';
+import type { Block, PhotoItem, Story } from '../../src/core/types';
+import { makeClub } from '../helpers/fixtures';
+
+type Club = Awaited<ReturnType<typeof makeClub>>;
+const clubs: Club[] = [];
+async function club(opts: Parameters<typeof makeClub>[0] = {}): Promise<Club> {
+  const c = await makeClub(opts);
+  clubs.push(c);
+  return c;
+}
+afterEach(async () => {
+  await Promise.all(clubs.splice(0).map((c) => c.cleanup()));
+});
+
+const story = (blocks: Block[], exports: string[] = []): Story => ({ version: 1, rev: 1, title: '베르힐', width: 1200, blocks, exports });
+const item = (id: string, file: string): PhotoItem => ({ id, src: { root: 'activity', path: file }, focus: { x: 0.5, y: 0.5 }, labels: [] });
+const textBlock = (id: string, text = '안녕하세요'): Block => ({ id, type: 'text', paragraphs: [text] });
+
+async function solid(width: number, height: number, color: string): Promise<Buffer> {
+  return sharp({ create: { width, height, channels: 3, background: color } }).png().toBuffer();
+}
+async function shot(blockId: string, width: number, height: number, color: string): Promise<Shot> {
+  return { blockId, png: await solid(width, height, color), height };
+}
+async function pixel(buf: Buffer, x: number, y: number): Promise<number[]> {
+  const { data, info } = await sharp(buf, { limitInputPixels: false }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const i = (y * info.width + x) * info.channels;
+  return [data[i]!, data[i + 1]!, data[i + 2]!];
+}
+const near = (a: number[], b: number[], tol = 12) => a.every((v, i) => Math.abs(v - b[i]!) <= tol);
+
+describe('planPages', () => {
+  test.each([
+    [[100, 200, 300], null, [[0, 1, 2]]],
+    [[100, 200, 300], 350, [[0, 1], [2]]],
+    [[100, 900, 100], 500, [[0], [1], [2]]],
+  ])('planPages %j max %s', (h, max, pages) => {
+    expect(planPages(h, max)).toEqual(pages);
+  });
+});
+
+describe('compose', () => {
+  test('compose stacks shots on white at story width', async () => {
+    const files = await compose([await shot('a', 1200, 100, '#ff0000'), await shot('b', 1200, 50, '#0000ff')], 1200, '베르힐', { format: 'png', maxHeight: null });
+    expect(files).toHaveLength(1);
+    const f = files[0]!;
+    expect(f.name).toBe('베르힐.png');
+    expect(f.width).toBe(1200);
+    expect(f.height).toBe(150);
+    const meta = await sharp(f.buffer).metadata();
+    expect([meta.format, meta.width, meta.height]).toEqual(['png', 1200, 150]);
+    expect(near(await pixel(f.buffer, 0, 0), [255, 0, 0], 2)).toBe(true);
+    expect(near(await pixel(f.buffer, 1199, 99), [255, 0, 0], 2)).toBe(true);
+    expect(near(await pixel(f.buffer, 0, 100), [0, 0, 255], 2)).toBe(true);
+  });
+
+  test('compose leaves white where a shot is narrower than the canvas', async () => {
+    const files = await compose([await shot('a', 600, 20, '#000000')], 1200, 'x', { format: 'png', maxHeight: null });
+    expect(await pixel(files[0]!.buffer, 100, 5)).toEqual([0, 0, 0]);
+    expect(await pixel(files[0]!.buffer, 900, 5)).toEqual([255, 255, 255]);
+  });
+
+  test('compose names split files in order', async () => {
+    const files = await compose([await shot('a', 1200, 100, '#ff0000'), await shot('b', 1200, 50, '#0000ff')], 1200, '베르힐', { format: 'png', maxHeight: 120 });
+    expect(files.map((f) => f.name)).toEqual(['베르힐-1.png', '베르힐-2.png']);
+    expect(files.map((f) => f.height)).toEqual([100, 50]);
+  });
+
+  test('jpg auto split', async () => {
+    const files = await compose([await shot('a', 100, 40000, '#00ff00'), await shot('b', 100, 40000, '#00ff00')], 100, 'long', { format: 'jpg', maxHeight: null });
+    expect(files.map((f) => f.name)).toEqual(['long-1.jpg', 'long-2.jpg']);
+    const meta = await sharp(files[0]!.buffer).metadata();
+    expect([meta.format, meta.width, meta.height]).toEqual(['jpeg', 100, 40000]);
+  }, 60_000);
+
+  test('jpg flattens on white and rejects a single shot over 65535', async () => {
+    const clear = await sharp({ create: { width: 10, height: 10, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }).png().toBuffer();
+    const [f] = await compose([{ blockId: 'a', png: clear, height: 10 }], 10, 'c', { format: 'jpg', maxHeight: null, quality: 90 });
+    expect(near(await pixel(f!.buffer, 5, 5), [255, 255, 255], 4)).toBe(true);
+    await expect(compose([{ blockId: 'a', png: clear, height: 70000 }], 10, 'c', { format: 'jpg', maxHeight: null })).rejects.toThrow(ExportError);
+    await expect(compose([{ blockId: 'a', png: clear, height: 70000 }], 10, 'c', { format: 'jpg', maxHeight: null })).rejects.toThrow('PNG');
+  });
+
+  test('compose handles a very tall png page', async () => {
+    const shots = await Promise.all(Array.from({ length: 3 }, (_, i) => shot(`b${i}`, 1200, 50000, '#336699')));
+    const [f] = await compose(shots, 1200, 'tall', { format: 'png', maxHeight: null });
+    expect(f!.height).toBe(150000);
+    const meta = await sharp(f!.buffer, { limitInputPixels: false }).metadata();
+    expect([meta.width, meta.height]).toEqual([1200, 150000]);
+  }, 120_000);
+
+  test('compose with no shots throws ExportError', async () => {
+    await expect(compose([], 1200, 'x', { format: 'png', maxHeight: null })).rejects.toThrow('내보낼 내용이 없습니다');
+  });
+});
+
+describe('saveExport', () => {
+  const file = (name: string, content: string): ExportFile => ({ name, buffer: Buffer.from(content), width: 1, height: 1 });
+
+  test('saveExport never overwrites a foreign file', async () => {
+    const c = await club();
+    const out = outputDir(c.roots.activityDir);
+    await fs.mkdir(out, { recursive: true });
+    await fs.writeFile(path.join(out, '베르힐.png'), 'someone else');
+    const store = new StoryStore(c.roots);
+    const names = await saveExport([file('베르힐.png', 'mine')], c.roots, store);
+    expect(names).toEqual(['베르힐 (2).png']);
+    expect(await fs.readFile(path.join(out, '베르힐.png'), 'utf8')).toBe('someone else');
+    expect(await fs.readFile(path.join(out, '베르힐 (2).png'), 'utf8')).toBe('mine');
+    expect((await store.load()).exports).toEqual(['베르힐 (2).png']);
+  });
+
+  test('saveExport skips taken numbers', async () => {
+    const c = await club();
+    const out = outputDir(c.roots.activityDir);
+    await fs.mkdir(out, { recursive: true });
+    await fs.writeFile(path.join(out, '베르힐.png'), 'x');
+    await fs.writeFile(path.join(out, '베르힐 (2).png'), 'y');
+    const names = await saveExport([file('베르힐.png', 'mine')], c.roots, new StoryStore(c.roots));
+    expect(names).toEqual(['베르힐 (3).png']);
+  });
+
+  test('saveExport overwrites its own previous export', async () => {
+    const c = await club();
+    const store = new StoryStore(c.roots);
+    expect(await saveExport([file('베르힐.png', 'first')], c.roots, store)).toEqual(['베르힐.png']);
+    expect(await saveExport([file('베르힐.png', 'second')], c.roots, store)).toEqual(['베르힐.png']);
+    const out = outputDir(c.roots.activityDir);
+    expect((await fs.readdir(out)).filter((n) => n !== '_도구')).toEqual(['베르힐.png']);
+    expect(await fs.readFile(path.join(out, '베르힐.png'), 'utf8')).toBe('second');
+    expect((await store.load()).exports).toEqual(['베르힐.png']);
+  });
+
+  test('saveExport writes several files in order and creates the folder', async () => {
+    const c = await club();
+    const store = new StoryStore(c.roots);
+    const names = await saveExport([file('a-1.png', '1'), file('a-2.png', '2')], c.roots, store);
+    expect(names).toEqual(['a-1.png', 'a-2.png']);
+    expect((await store.load()).exports).toEqual(['a-1.png', 'a-2.png']);
+  });
+});
+
+describe('shootBlocks', () => {
+  test('shootBlocks renders real photos from a Korean path', async () => {
+    const c = await club({ photos: [
+      { name: '빨강 사진.jpg', width: 1600, height: 1200, color: '#ff0000' },
+      { name: '파랑.png', width: 800, height: 1200, color: '#0000ff' },
+    ] });
+    const assets = await listAssets(c.roots.activityDir);
+    const aspects = ['빨강 사진.jpg', '파랑.png'].map((n) => { const a = assets.find((x) => x.name === n)!; return a.width / a.height; });
+    const s = story([
+      { id: 'p1', type: 'photos', layout: 'auto', items: [item('i1', '빨강 사진.jpg'), item('i2', '파랑.png')] },
+      textBlock('t1'),
+    ]);
+    const shots = await shootBlocks(s, c.roots);
+    expect(shots.map((x) => x.blockId)).toEqual(['p1', 't1']);
+    for (const x of shots) {
+      const meta = await sharp(x.png).metadata();
+      expect(meta.width).toBe(1200);
+      expect(meta.height).toBe(x.height);
+    }
+    expect(shots[0]!.height).toBe(computeLayout(aspects, 'auto', 1200).height + 24);
+    expect(near(await pixel(shots[0]!.png, 20, 12 + 20), [255, 0, 0])).toBe(true);
+  }, 60_000);
+
+  test('shootBlocks applies EXIF orientation and never enlarges', async () => {
+    const c = await club({ photos: [{ name: '세로.jpg', width: 400, height: 200, color: '#00aa00', exifOrientation: 6 }] });
+    const s = story([{ id: 'p1', type: 'photos', layout: 'row', items: [item('i1', '세로.jpg')] }]);
+    const [x] = await shootBlocks(s, c.roots);
+    expect(x!.height).toBeGreaterThan(24);
+    expect(near(await pixel(x!.png, 20, 12 + 20), [0, 170, 0])).toBe(true);
+  }, 60_000);
+
+  test('long story', async () => {
+    const c = await club();
+    const blocks = Array.from({ length: 60 }, (_, i) => textBlock(`t${i}`, `문단 ${i}`));
+    const s = story(blocks);
+    const shots = await shootBlocks(s, c.roots);
+    expect(shots).toHaveLength(60);
+    expect(shots.map((x) => x.blockId)).toEqual(blocks.map((b) => b.id));
+    const files = await compose(shots, s.width, '베르힐', { format: 'png', maxHeight: null });
+    expect(files).toHaveLength(1);
+    expect(files[0]!.height).toBe(shots.reduce((sum, x) => sum + x.height, 0));
+    expect((await sharp(files[0]!.buffer, { limitInputPixels: false }).metadata()).height).toBe(files[0]!.height);
+  }, 120_000);
+
+  test('appends club logo when story has none', async () => {
+    const c = await club();
+    await writeClub(c.roots.clubRoot, { members: [], logo: null });
+    await saveLogo(c.roots.clubRoot, await solid(200, 100, '#ff8800'));
+    const s = story([textBlock('t1')]);
+    const shots = await shootBlocks(s, c.roots);
+    expect(shots.map((x) => x.blockId)).toEqual(['t1', 'logo']);
+    const logo = shots[1]!;
+    expect(logo.height).toBeGreaterThanOrEqual(100);
+    expect(near(await pixel(logo.png, 600, Math.floor(logo.height / 2)), [255, 136, 0])).toBe(true);
+    expect(s.blocks).toHaveLength(1);
+  }, 60_000);
+
+  test('does not append a second logo when the story has one, and skips it when the club has none', async () => {
+    const c = await club();
+    const noLogo = await shootBlocks(story([textBlock('t1'), { id: 'l', type: 'logo' }]), c.roots);
+    expect(noLogo.map((x) => x.blockId)).toEqual(['t1']);
+    await saveLogo(c.roots.clubRoot, await solid(200, 100, '#ff8800'));
+    const withLogo = await shootBlocks(story([{ id: 'l', type: 'logo' }, textBlock('t1')]), c.roots);
+    expect(withLogo.map((x) => x.blockId)).toEqual(['l', 't1']);
+  }, 60_000);
+
+  test('missing photo still exports with placeholder', async () => {
+    const c = await club();
+    const s = story([{ id: 'p1', type: 'photos', layout: 'auto', items: [item('i1', '없는 사진.jpg')] }]);
+    const shots = await shootBlocks(s, c.roots);
+    expect(shots).toHaveLength(1);
+    expect(shots[0]!.height).toBe(computeLayout([4 / 3], 'auto', 1200).height + 24);
+  }, 60_000);
+
+  test('shootBlocks with no blocks returns no shots and compose rejects', async () => {
+    const c = await club();
+    const shots = await shootBlocks(story([]), c.roots);
+    expect(shots).toEqual([]);
+    await expect(compose(shots, 1200, 'x', { format: 'png', maxHeight: null })).rejects.toThrow('내보낼 내용이 없습니다');
+  }, 60_000);
+});
