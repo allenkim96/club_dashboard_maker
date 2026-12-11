@@ -191,6 +191,23 @@ describe('activities', () => {
     expect(redo.json().blocks).toHaveLength(1);
   });
 
+  test('a story from a newer tool answers 409 with one sentence and is left alone', async () => {
+    const { c, app, base } = await setup();
+    const file = path.join(c.roots.activityDir, '등록', '_도구', 'story.json');
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const raw = JSON.stringify({ version: 2, rev: 9, title: 't', width: 1200, blocks: [], exports: [] });
+    await fs.writeFile(file, raw);
+    const sentence = '이 문서는 더 새로운 도구로 만든 것입니다. 도구를 업데이트한 뒤 다시 여세요.';
+    const story = await app.inject({ url: `${base}/story` });
+    expect(story.statusCode).toBe(409);
+    expect(story.json()).toEqual({ error: sentence });
+    const cmd = await app.inject({ method: 'POST', url: `${base}/commands`, payload: insertText('덮어쓰기') });
+    expect(cmd.statusCode).toBe(409);
+    expect(cmd.json()).toEqual({ error: sentence });
+    expect((await app.inject({ method: 'POST', url: `${base}/undo` })).statusCode).toBe(409);
+    expect(await fs.readFile(file, 'utf8')).toBe(raw);
+  });
+
   test('undo and redo answer 204 when there is nothing to do', async () => {
     const { app, base } = await setup();
     expect((await app.inject({ method: 'POST', url: `${base}/undo` })).statusCode).toBe(204);

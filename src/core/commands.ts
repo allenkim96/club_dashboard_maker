@@ -124,15 +124,25 @@ function toBlocks(photos: PhotoInput[], newId: () => string): PhotosBlock[] {
   }));
 }
 
+/** 제목과 자유 글자의 글자 크기(px) 범위. */
+const MIN_SIZE = 8;
+const MAX_SIZE = 200;
+
 function normalizeLabel(l: Label): void {
   l.x = clamp(l.x, 0, 1);
   l.y = clamp(l.y, 0, 1);
   l.rotate = clamp(l.rotate, -45, 45);
+  l.size = clamp(l.size, MIN_SIZE, MAX_SIZE);
 }
 
 function applyOverlay(target: { title?: Overlay }, title: Overlay | null): void {
   if (title === null || title.text.trim() === '') delete target.title;
-  else target.title = { ...title };
+  else target.title = { ...title, size: clamp(title.size, MIN_SIZE, MAX_SIZE) };
+}
+
+/** 사진 없이 넣으면 빈 되돌리기 단계만 남는다. */
+function requirePhotos(photos: PhotoInput[]): void {
+  if (photos.length === 0) throw new CommandError('넣을 사진이 없습니다');
 }
 
 function splitParagraphs(text: string): string[] {
@@ -145,11 +155,13 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
 
   switch (cmd.type) {
     case 'insertPhotos': {
+      requirePhotos(cmd.photos);
       const at = clampInt(cmd.at, 0, insertLimit(blocks));
       blocks.splice(at, 0, ...toBlocks(cmd.photos, newId));
       break;
     }
     case 'addPhotosToBlock': {
+      requirePhotos(cmd.photos);
       const i = blockIndex(s, cmd.blockId);
       const block = photosBlock(s, cmd.blockId);
       const room = Math.max(0, MAX_PER_BLOCK - block.items.length);

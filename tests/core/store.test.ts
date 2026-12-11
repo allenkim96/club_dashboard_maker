@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import sharp from 'sharp';
 import exifr from 'exifr';
-import { StoryStore, HISTORY_LIMIT } from '../../src/core/store';
+import { StoryStore, StoryVersionError, HISTORY_LIMIT } from '../../src/core/store';
 import { toolDir, type Roots } from '../../src/core/paths';
 import { makeClub } from '../helpers/fixtures';
 
@@ -65,7 +65,7 @@ test('history is capped at HISTORY_LIMIT', async () => {
   for (let i = 0; i < HISTORY_LIMIT + 5; i++) await add(store, `t${i}`);
   for (let i = 0; i < HISTORY_LIMIT; i++) expect(await store.undo()).not.toBeNull();
   expect(await store.undo()).toBeNull();
-});
+}, 30_000); // 100번 넘게 파일을 다시 쓴다: 느린 디스크에서도 끝나도록
 
 test('a second store on the same folder sees the change and can undo it', async () => {
   await add(store, 'a');
@@ -83,9 +83,63 @@ test('recovers from corrupt file using last history entry', async () => {
   const s = await store.load();
   expect(s.blocks).toHaveLength(1);
   expect(s.rev).toBe(3); // history.rev (2) + 1
-  expect(await fs.readdir(toolDir(roots.activityDir))).toContain('story.corrupt.json');
-  expect(await fs.readFile(path.join(toolDir(roots.activityDir), 'story.corrupt.json'), 'utf8')).toBe('{ "version": 1, "blo');
+  const copies = await corruptCopies();
+  expect(copies).toHaveLength(1);
+  expect(copies[0]).toMatch(/^story\.corrupt-\d{8}-\d{6}\.json$/);
+  expect(await fs.readFile(path.join(toolDir(roots.activityDir), copies[0]!), 'utf8')).toBe('{ "version": 1, "blo');
   expect(JSON.parse(await fs.readFile(storyFile(), 'utf8'))).toEqual(s);
+});
+
+const corruptCopies = async () => (await fs.readdir(toolDir(roots.activityDir))).filter((n) => n.startsWith('story.corrupt')).sort();
+
+test('corrupt copies are kept with a time stamp, and the same content is saved once', async () => {
+  const day = (d: Date) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  const started = day(new Date());
+  await fs.mkdir(toolDir(roots.activityDir), { recursive: true });
+  await fs.writeFile(storyFile(), 'broken one');
+  await store.load();
+  await store.load(); // 기록이 없어 그대로 깨진 채다: 다시 읽어도 같은 사본을 또 만들지 않는다
+  expect(await corruptCopies()).toHaveLength(1);
+  await fs.writeFile(storyFile(), 'broken two');
+  await store.load();
+  const copies = await corruptCopies();
+  expect(copies).toHaveLength(2);
+  const contents = await Promise.all(copies.map((n) => fs.readFile(path.join(toolDir(roots.activityDir), n), 'utf8')));
+  expect(contents.sort()).toEqual(['broken one', 'broken two']);
+  const days = [started, day(new Date())];
+  expect(copies.every((n) => days.some((d) => n.startsWith(`story.corrupt-${d}-`)))).toBe(true);
+});
+
+const NEWER = '이 문서는 더 새로운 도구로 만든 것입니다. 도구를 업데이트한 뒤 다시 여세요.';
+
+test.each([
+  ['a later version', { version: 2, rev: 5, title: 't', width: 1200, blocks: [], exports: [] }],
+  ['an unknown block type', { version: 1, rev: 5, title: 't', width: 1200, blocks: [{ id: 'v1', type: 'video', clip: 'a.mp4' }], exports: [] }],
+])('a story.json from a newer tool (%s) is refused, not recovered, and nothing is written', async (_name, doc) => {
+  await add(store, 'a'); // 기록이 있다: 예전에는 여기서 "복구"해 새 문서를 덮어썼다
+  const raw = JSON.stringify(doc, null, 2);
+  await fs.writeFile(storyFile(), raw);
+  const before = await fs.readdir(toolDir(roots.activityDir));
+  const history = await fs.readFile(path.join(toolDir(roots.activityDir), 'story.history.json'), 'utf8');
+  await expect(store.load()).rejects.toThrow(StoryVersionError);
+  await expect(store.load()).rejects.toThrow(NEWER);
+  await expect(store.rev()).rejects.toThrow(StoryVersionError);
+  await expect(add(store, 'b')).rejects.toThrow(StoryVersionError);
+  await expect(store.undo()).rejects.toThrow(StoryVersionError);
+  await expect(store.redo()).rejects.toThrow(StoryVersionError);
+  await expect(store.recordExport('x.png')).rejects.toThrow(StoryVersionError);
+  expect(await fs.readFile(storyFile(), 'utf8')).toBe(raw);
+  expect(await fs.readFile(path.join(toolDir(roots.activityDir), 'story.history.json'), 'utf8')).toBe(history);
+  expect(await fs.readdir(toolDir(roots.activityDir))).toEqual(before);
+});
+
+test('a story.json that is JSON but broken in a known shape is still recovered', async () => {
+  await add(store, 'a');
+  await add(store, 'b', 1);
+  await fs.writeFile(storyFile(), JSON.stringify({ version: 1, rev: 2, title: 't', width: 1200, blocks: [{ id: 'x', type: 'text' }], exports: [] }));
+  const s = await store.load();
+  expect(s.blocks).toHaveLength(1);
+  expect(await corruptCopies()).toHaveLength(1);
 });
 
 test('corrupt file with no history writes nothing and returns empty story', async () => {

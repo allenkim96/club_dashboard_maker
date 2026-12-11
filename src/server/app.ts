@@ -10,7 +10,7 @@ import { compose, ExportError, saveExport, shootStory, type Shot } from '../core
 import { thumbnail } from '../core/images';
 import { listActivities, listAssets } from '../core/library';
 import { clubToolDir, outputDir, PathError, resolveAsset, type Roots } from '../core/paths';
-import { StoryStore } from '../core/store';
+import { StoryStore, StoryVersionError } from '../core/store';
 import type { AssetRef } from '../core/types';
 
 const LOGO_LIMIT = 10 * 1024 * 1024;
@@ -126,6 +126,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
 
   app.setErrorHandler((err: Error & { statusCode?: number }, req, reply) => {
     if (err instanceof HttpError) return reply.code(err.status).send({ error: err.message });
+    if (err instanceof StoryVersionError) return reply.code(409).send({ error: err.message });
     if (err instanceof ExportError || err instanceof CommandError || err instanceof PathError) {
       return reply.code(400).send({ error: err.message });
     }

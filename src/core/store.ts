@@ -12,6 +12,35 @@ export const HISTORY_LIMIT = 50;
 type History = { rev: number; exports: string[]; undo: Story[]; redo: Story[] };
 const Snapshots = z.array(StorySchema);
 
+/** 더 새로운 도구로 만든 문서. 이 도구는 읽지도 덮어쓰지도 않는다. message는 사용자에게 그대로 보여 준다. */
+export class StoryVersionError extends Error {
+  constructor() {
+    super('이 문서는 더 새로운 도구로 만든 것입니다. 도구를 업데이트한 뒤 다시 여세요.');
+    this.name = 'StoryVersionError';
+  }
+}
+
+const KNOWN_VERSION = 1;
+const KNOWN_BLOCK_TYPES = new Set(['text', 'photos', 'logo']);
+const CORRUPT_PREFIX = 'story.corrupt-';
+
+/** JSON으로는 읽히는데 version이 더 크거나, 이 도구가 모르는 블록 종류가 있는가. */
+function isNewerDocument(json: unknown): boolean {
+  if (typeof json !== 'object' || json === null) return false;
+  const { version, blocks } = json as { version?: unknown; blocks?: unknown };
+  if (typeof version === 'number' && version > KNOWN_VERSION) return true;
+  if (!Array.isArray(blocks)) return false;
+  return blocks.some((b) => {
+    const type = (b as { type?: unknown } | null)?.type;
+    return typeof type === 'string' && !KNOWN_BLOCK_TYPES.has(type);
+  });
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+/** 로컬 시각 YYYYMMDD-HHMMSS */
+const timeStamp = (d: Date) =>
+  `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}${pad2(d.getSeconds())}`;
+
 const isMissing = (e: unknown) => (e as NodeJS.ErrnoException)?.code === 'ENOENT';
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const capped = (list: Story[]) => list.slice(-HISTORY_LIMIT);
@@ -29,7 +58,6 @@ export class StoryStore {
   private get dir() { return toolDir(this.roots.activityDir); }
   private get storyPath() { return path.join(this.dir, 'story.json'); }
   private get historyPath() { return path.join(this.dir, 'story.history.json'); }
-  private get corruptPath() { return path.join(this.dir, 'story.corrupt.json'); }
 
   /** 한 인스턴스의 작업을 하나씩 실행한다. */
   private enqueue<T>(job: () => Promise<T>): Promise<T> {
@@ -83,7 +111,10 @@ export class StoryStore {
     });
   }
 
-  /** story.json을 읽는다. 없으면 빈 문서, 깨졌으면 기록에서 복구한다. */
+  /**
+   * story.json을 읽는다. 없으면 빈 문서, 깨졌으면 기록에서 복구한다.
+   * 더 새로운 도구가 쓴 문서(version > 1, 모르는 블록 종류)는 깨진 것이 아니다: 아무것도 쓰지 않고 StoryVersionError.
+   */
   private async read(): Promise<Story> {
     let raw: string;
     try {
@@ -92,16 +123,35 @@ export class StoryStore {
       if (isMissing(e)) return emptyStory(path.basename(path.resolve(this.roots.activityDir)));
       throw e;
     }
+    let json: unknown;
     try {
-      return StorySchema.parse(JSON.parse(raw));
+      json = JSON.parse(raw);
     } catch {
       return this.recover(raw);
     }
+    const parsed = StorySchema.safeParse(json);
+    if (parsed.success) return parsed.data;
+    if (isNewerDocument(json)) throw new StoryVersionError();
+    return this.recover(raw);
+  }
+
+  /** 깨진 내용을 story.corrupt-YYYYMMDD-HHMMSS.json으로 남긴다. 같은 내용의 사본이 이미 있으면 다시 쓰지 않는다. */
+  private async saveCorruptCopy(rawBroken: string): Promise<void> {
+    const names = await fs.readdir(this.dir).catch(() => [] as string[]);
+    const copies = names.filter((n) => n.startsWith(CORRUPT_PREFIX) && n.endsWith('.json'));
+    for (const n of copies) {
+      const same = await fs.readFile(path.join(this.dir, n), 'utf8').then((t) => t === rawBroken, () => false);
+      if (same) return;
+    }
+    const stamp = timeStamp(new Date());
+    let file = path.join(this.dir, `${CORRUPT_PREFIX}${stamp}.json`);
+    for (let n = 2; names.includes(path.basename(file)); n++) file = path.join(this.dir, `${CORRUPT_PREFIX}${stamp}-${n}.json`);
+    assertWritable(file, this.roots);
+    await fs.writeFile(file, rawBroken, 'utf8');
   }
 
   private async recover(rawBroken: string): Promise<Story> {
-    assertWritable(this.corruptPath, this.roots);
-    await fs.writeFile(this.corruptPath, rawBroken, 'utf8');
+    await this.saveCorruptCopy(rawBroken);
     const history = await this.readHistory();
     const snapshot = history.undo.pop();
     if (!snapshot) return emptyStory(path.basename(path.resolve(this.roots.activityDir)));

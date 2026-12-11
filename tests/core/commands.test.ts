@@ -160,6 +160,26 @@ describe('applyCommand', () => {
     const patched = applyCommand(added, { type: 'updateLabel', blockId: 'b1', itemId: 'b1-i1', labelId: 'id1', patch: { rotate: -100 } }, ids());
     expect(pb(patched, 0).items[0]!.labels[0]!.rotate).toBe(-45);
   });
+  test('title and label size are clamped to 8..200 on write', () => {
+    const base = story(photos('b1', 2));
+    const big = applyCommand(base, { type: 'setTitle', blockId: 'b1', title: { ...overlay, size: 5000 } }, ids());
+    expect(pb(big, 0).title!.size).toBe(200);
+    const tiny = applyCommand(base, { type: 'setTitle', blockId: 'b1', itemId: 'b1-i2', title: { ...overlay, size: -3 } }, ids());
+    expect(pb(tiny, 0).items[1]!.title!.size).toBe(8);
+    const label = { text: 'a', x: 0.5, y: 0.5, rotate: 0, color: '#fff', size: 1 };
+    const added = applyCommand(base, { type: 'addLabel', blockId: 'b1', itemId: 'b1-i1', label }, ids());
+    expect(pb(added, 0).items[0]!.labels[0]!.size).toBe(8);
+    const patched = applyCommand(added, { type: 'updateLabel', blockId: 'b1', itemId: 'b1-i1', labelId: 'id1', patch: { size: 999 } }, ids());
+    expect(pb(patched, 0).items[0]!.labels[0]!.size).toBe(200);
+    const ok = applyCommand(added, { type: 'updateLabel', blockId: 'b1', itemId: 'b1-i1', labelId: 'id1', patch: { size: 34 } }, ids());
+    expect(pb(ok, 0).items[0]!.labels[0]!.size).toBe(34);
+  });
+  test('insertPhotos and addPhotosToBlock with no photos throw (no empty undo step)', () => {
+    const base = story(photos('b1', 1));
+    expect(() => applyCommand(base, { type: 'insertPhotos', at: 0, photos: [] }, ids())).toThrow(CommandError);
+    expect(() => applyCommand(base, { type: 'addPhotosToBlock', blockId: 'b1', photos: [] }, ids())).toThrow(CommandError);
+    expect(() => applyCommand(base, { type: 'insertPhotos', at: 0, photos: [] }, ids())).toThrow('넣을 사진이 없습니다');
+  });
   test('addLogo is idempotent and stays last', () => {
     const once = applyCommand(withText, { type: 'addLogo' }, ids());
     expect(once.blocks.map(b => b.type)).toEqual(['text', 'logo']);
