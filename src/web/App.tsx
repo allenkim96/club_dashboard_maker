@@ -2,13 +2,15 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { indexAssets } from '../core/assetIndex';
 import type { AssetInfo } from '../core/library';
 import type { Command } from '../core/commands';
-import type { AssetRef, Block } from '../core/types';
+import type { AssetRef, Block, SequenceBlock } from '../core/types';
+import type { CutFile } from '../core/video';
 import { assetKey, type RenderCtx } from '../render/StoryView';
 import { ActivityPicker, splitActivityName } from './ActivityPicker';
 import { api, explain, type ConfigView } from './api';
 import { AssetPane, DRAG_TYPE } from './AssetPane';
 import { ExportDialog } from './ExportDialog';
 import { FilmStrip } from './FilmStrip';
+import { frameOfCut } from './filmstripRules';
 import { Icon } from './Icon';
 import { StageMinimap } from './Minimap';
 import { Setup } from './Setup';
@@ -123,6 +125,8 @@ export function App(): React.JSX.Element {
 }
 
 const NO_MEMBERS: string[] = [];
+/** 필름 띠로 연 영상. at: 넣을 자리(null이면 맨 끝, 로고 앞). replace: 컷을 바꿀 연속 컷 블록(넣지 않고 바꾼다). */
+type Film = { video: AssetInfo; at: number | null; replace?: SequenceBlock };
 const STAGE_PAD = 32; // app.css의 .stage 위 여백과 같다
 
 /** 편집 화면의 틀: 위에 머리줄(활동 이름, 저장 상태, 되돌리기, 저장), 아래에 아이콘 띠 | 자료 칸 | 작업 면. */
@@ -168,17 +172,25 @@ export function Editor(props: {
   const logoVersion = useRef(Date.now());
   const [exporting, setExporting] = useState(false);
   const saveButton = useRef<HTMLButtonElement>(null);
-  // 필름 띠로 연 영상, 이번 실행에서 펼쳐 본 영상의 길이(자료 칸의 0:12)
-  const [film, setFilm] = useState<AssetInfo | null>(null);
+  // 필름 띠: 연 영상, 넣을 자리(null이면 맨 끝, 로고 앞), 컷을 바꿀 연속 컷 블록(있으면 넣지 않고 바꾼다).
+  const [film, setFilm] = useState<Film | null>(null);
+  // 이번 실행에서 펼쳐 본 영상의 길이(자료 칸의 0:12)
   const [videoSeconds, setVideoSeconds] = useState<ReadonlyMap<string, number>>(() => new Map());
-  // 필름 띠가 넣은 블록: 문서가 그 블록을 담아 돌아오면 고른다.
+  // 필름 띠가 넣은 블록: 문서가 그 블록을 담아 돌아오면 고른다(연속 컷이면 제목 판도 연다).
   const awaitBlock = useRef<{ before: Set<string>; type: Block['type'] } | null>(null);
+  // 막 넣은 연속 컷: 이 블록을 고른 동안 도구 띠의 `제목` 판을 연다. 다른 것을 고르면 잊는다.
+  const [titleFor, setTitleFor] = useState<string | null>(null);
+  // 필름 띠로 넣은 블록: 화면 밖에 생겼으면 그리로 굴린다.
+  const [reveal, setReveal] = useState<string | null>(null);
 
   // 고른 것이 문서에서 사라지면(되돌리기, 지우기, 바깥 변경) 고른 것을 푼다.
   const live = story !== null && findSelection(story, selected) !== null ? selected : null;
   useEffect(() => {
     if (story !== null && selected !== null && live === null) setSelected(null);
   }, [story, selected, live]);
+  useEffect(() => {
+    if (titleFor !== null && live?.blockId !== titleFor) setTitleFor(null);
+  }, [live, titleFor]);
   const placed = useCallback(() => setClearPick((n) => n + 1), []);
 
   useEffect(() => {
@@ -188,15 +200,40 @@ export function Editor(props: {
     if (!added) return;
     awaitBlock.current = null;
     setSelected({ blockId: added.id });
+    setReveal(added.id);
+    if (added.type === 'sequence') setTitleFor(added.id);
   }, [story]);
 
-  // 필름 띠에서 만든 블록을 이야기 맨 끝(로고 앞)에 넣고 띠를 닫는다. 넣은 블록을 고른다.
-  const insertFromFilm = useCallback((cmd: Command & { type: 'insertSequence' | 'insertGif' }) => {
-    awaitBlock.current = { before: new Set(story?.blocks.map((b) => b.id) ?? []), type: cmd.type === 'insertGif' ? 'gif' : 'sequence' };
+  // 새로 뽑은 컷은 자료 목록을 다시 읽어야 종이에 그려진다: 목록을 먼저 받고 명령을 보낸다(목록이 실패해도 보낸다).
+  const runWithFreshAssets = useCallback(
+    (cmd: Command) => api.assets(activity).then(setAssets, () => undefined).then(() => run(cmd)),
+    [run, activity],
+  );
+
+  // 필름 띠에서 만든 블록을 그 자리에 넣고 띠를 닫는다. 넣은 블록을 고른다.
+  const insertFromFilm = useCallback((cmd: Command & { type: 'insertSequence' | 'insertGif' | 'insertPhotos' }) => {
+    const wait = {
+      before: new Set(story?.blocks.map((b) => b.id) ?? []),
+      type: cmd.type === 'insertGif' ? 'gif' as const : cmd.type === 'insertPhotos' ? 'photos' as const : 'sequence' as const,
+    };
+    awaitBlock.current = wait;
     setFilm(null);
-    // 새로 뽑은 컷은 자료 목록을 다시 읽어야 종이에 그려진다: 목록을 먼저 받고 블록을 넣는다(실패해도 넣는다).
-    void api.assets(activity).then(setAssets, () => undefined).then(() => run(cmd));
-  }, [story, run, activity]);
+    void runWithFreshAssets(cmd).then((ok) => {
+      // 실패하면 기다리지 않는다: 나중에 다른 까닭으로 생긴 블록을 고르지 않게.
+      if (!ok && awaitBlock.current === wait) awaitBlock.current = null;
+    });
+  }, [story, runWithFreshAssets]);
+
+  // 영상 칸을 누르면 맨 끝에, 넣기 자리에 놓으면 그 자리에 넣을 띠를 연다. 컷 바꾸기는 그 블록의 영상과 컷으로 연다.
+  const openVideoAtEnd = useCallback((video: AssetInfo) => setFilm({ video, at: null }), []);
+  const openVideoAt = useCallback((video: AssetInfo, at: number) => setFilm({ video, at }), []);
+  const changeCuts = useCallback((block: SequenceBlock, video: AssetInfo) => setFilm({ video, at: null, replace: block }), []);
+
+  // 컷 바꾸기: 같은 블록(제목, id, 자리 그대로)의 컷만 바꾼다.
+  const replaceCuts = useCallback((blockId: string, cuts: CutFile[]) => {
+    setFilm(null);
+    void runWithFreshAssets({ type: 'setSequenceCuts', blockId, cuts: cuts.map((c) => ({ src: c.src, t: c.t })) });
+  }, [runWithFreshAssets]);
 
   // 사진 목록은 처음에 한 번, 그리고 창으로 돌아올 때마다(폴더에 사진을 더 넣었을 수 있다)다시 읽는다.
   useEffect(() => {
@@ -244,16 +281,17 @@ export function Editor(props: {
   // 영상에서 뽑은 컷은 문서가 쓰는 그림이지 고를 자료가 아니다: 왼쪽 자료 칸에는 넘기지 않는다.
   const paneAssets = useMemo(() => assets?.filter((a) => a.kind !== 'cut') ?? null, [assets]);
 
-  // 이야기가 복사본을 가리켜도 목록에 남은 사진에 "사용됨"을 붙인다.
+  // 이야기가 복사본을 가리켜도 목록에 남은 사진에 "사용됨"을 붙인다. 연속 컷과 움짤은 뽑은 영상에 붙인다.
   const used = useMemo(() => {
     const keys = new Set<string>();
+    const mark = (ref: AssetRef) => {
+      keys.add(assetKey(ref));
+      const a = assetIndex.get(assetKey(ref));
+      if (a) keys.add(assetKey(a.ref));
+    };
     for (const b of story?.blocks ?? []) {
-      if (b.type !== 'photos') continue;
-      for (const it of b.items) {
-        keys.add(assetKey(it.src));
-        const a = assetIndex.get(assetKey(it.src));
-        if (a) keys.add(assetKey(a.ref));
-      }
+      if (b.type === 'photos') for (const it of b.items) mark(it.src);
+      else if (b.type === 'sequence' || b.type === 'gif') mark(b.video);
     }
     return keys;
   }, [story, assetIndex]);
@@ -314,17 +352,29 @@ export function Editor(props: {
           </button>
         </div>
       </header>
-      {film !== null && story !== null && (
-        <FilmStrip
-          key={assetKey(film.ref)}
-          activity={activity}
-          video={film}
-          onSheet={(sheet) => setVideoSeconds((m) => new Map(m).set(assetKey(film.ref), sheet.duration))}
-          onSequence={(cuts) => insertFromFilm({ type: 'insertSequence', at: story.blocks.length, video: film.ref, cuts: cuts.map((c) => ({ src: c.src, t: c.t })) })}
-          onGif={(gif) => insertFromFilm({ type: 'insertGif', at: story.blocks.length, gif: { video: film.ref, ...gif } })}
-          onClose={() => setFilm(null)}
-        />
-      )}
+      {film !== null && story !== null && (() => {
+        const { video, replace } = film;
+        const at = film.at ?? story.blocks.length;
+        return (
+          <FilmStrip
+            key={`${assetKey(video.ref)}/${replace?.id ?? ''}`}
+            activity={activity}
+            video={video}
+            initialFrames={replace?.cuts.map((c) => frameOfCut(c.t))}
+            lockMode={replace !== undefined}
+            submitLabel={replace !== undefined ? '컷 바꾸기' : undefined}
+            onSheet={(sheet) => setVideoSeconds((m) => new Map(m).set(assetKey(video.ref), sheet.duration))}
+            onSequence={(cuts) => (replace !== undefined
+              ? replaceCuts(replace.id, cuts)
+              : insertFromFilm({ type: 'insertSequence', at, video: video.ref, cuts: cuts.map((c) => ({ src: c.src, t: c.t })) }))}
+            onSinglePhoto={replace !== undefined ? undefined : (cut) => insertFromFilm({
+              type: 'insertPhotos', at, photos: [{ src: cut.src, takenAt: null, aspect: cut.width / cut.height }],
+            })}
+            onGif={(gif) => insertFromFilm({ type: 'insertGif', at, gif: { video: video.ref, ...gif } })}
+            onClose={() => setFilm(null)}
+          />
+        );
+      })()}
       {exporting && story && (
         <ExportDialog
           activity={activity}
@@ -364,7 +414,7 @@ export function Editor(props: {
               {paneAssets === null ? (
                 <p className="pane-empty">사진을 읽는 중입니다.</p>
               ) : (
-                <AssetPane activity={activity} assets={paneAssets} used={used} onSelectionChange={setPending} clearKey={clearPick} onInsert={insertAtEnd} onOpenVideo={setFilm} videoSeconds={videoSeconds} />
+                <AssetPane activity={activity} assets={paneAssets} used={used} onSelectionChange={setPending} clearKey={clearPick} onInsert={insertAtEnd} onOpenVideo={openVideoAtEnd} videoSeconds={videoSeconds} />
               )}
             </aside>
           )}
@@ -386,6 +436,10 @@ export function Editor(props: {
                   scale={zoom.zoom}
                   insertRequest={insertRequest}
                   onGeometry={onGeometry}
+                  onOpenVideo={openVideoAt}
+                  onChangeCuts={changeCuts}
+                  openTitleFor={titleFor}
+                  reveal={reveal}
                 />
               )}
             </main>

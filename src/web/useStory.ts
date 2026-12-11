@@ -12,7 +12,8 @@ const RETRY = '잠시 뒤 다시 해 보세요';
  */
 export function useStory(activity: string): {
   story: Story | null;
-  run(cmd: Command): Promise<void>;
+  /** 서버가 받았으면 true, 실패했으면(error에 문장) false */
+  run(cmd: Command): Promise<boolean>;
   undo(): void;
   redo(): void;
   error: string | null;
@@ -57,12 +58,14 @@ export function useStory(activity: string): {
     };
   }, [activity, accept]);
 
-  const run = useCallback(async (cmd: Command) => {
+  const run = useCallback(async (cmd: Command): Promise<boolean> => {
     setOut((n) => n + 1);
     try {
       accept(await api.command(activity, cmd));
+      return true;
     } catch (e) {
       fail(e);
+      return false;
     } finally {
       if (alive.current) setOut((n) => n - 1);
     }

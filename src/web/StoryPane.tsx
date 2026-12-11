@@ -2,9 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { PhotoInput } from '../core/arrange';
 import { applyCommand, type Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
-import type { AssetRef, Block, Label, PhotoItem, PhotosBlock, Story } from '../core/types';
+import type { AssetRef, Block, Label, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
 import { assetKey, StoryView, type RenderCtx } from '../render/StoryView';
-import { DRAG_TYPE } from './AssetPane';
+import { DRAG_TYPE, VIDEO_DRAG_TYPE } from './AssetPane';
 import { BlockHandles } from './BlockHandles';
 import { DropSlot, TextEntry } from './DropSlot';
 import { effectiveLayout, FocusDrag, itemAspect } from './FocusDrag';
@@ -87,6 +87,7 @@ function readRefs(e: DragEvent): AssetRef[] | null {
 }
 
 const carriesAssets = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes(DRAG_TYPE);
+const carriesVideo = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes(VIDEO_DRAG_TYPE);
 
 export function isTextField(t: EventTarget | null): boolean {
   if (!(t instanceof HTMLElement)) return false;
@@ -133,7 +134,7 @@ export function StoryPane(props: {
   ctx: RenderCtx;
   selected: Selection;
   onSelect(s: Selection): void;
-  run(cmd: Command): Promise<void>;
+  run(cmd: Command): Promise<unknown>;
   /** 왼쪽에서 고른 사진. 있으면 넣기 자리마다 "고른 사진 N장 넣기"가 생긴다. */
   pendingAssets?: AssetRef[];
   /** 고른 사진을 넣었을 때(끌어 놓기나 "고른 사진 N장 넣기") */
@@ -150,6 +151,14 @@ export function StoryPane(props: {
   insertRequest?: { key: number; refs: AssetRef[] } | null;
   /** 잰 높이와 블록의 자리(이미지 px)가 바뀔 때마다 알린다(미니맵). */
   onGeometry?(g: { total: number; blockTops: number[] }): void;
+  /** 영상 칸을 넣기 자리(at번째 블록 앞)에 놓았을 때: 그 자리에 넣을 필름 띠를 연다. */
+  onOpenVideo?(video: AssetInfo, at: number): void;
+  /** 연속 컷 블록의 `컷 바꾸기` */
+  onChangeCuts?(block: SequenceBlock, video: AssetInfo): void;
+  /** 이 블록을 고른 채 도구 띠가 열리면 `제목` 판도 연다 */
+  openTitleFor?: string | null;
+  /** 바뀔 때마다 이 블록이 화면 밖이면 그리로 굴린다(필름 띠에서 넣은 블록) */
+  reveal?: string | null;
 }): React.JSX.Element {
   const { story, ctx, run, onSelect } = props;
   const root = useRef<HTMLDivElement>(null);
@@ -183,6 +192,18 @@ export function StoryPane(props: {
   const found = findSelection(story, props.selected);
   const selected = found ? props.selected : null;
   const selectedIndex = selected ? editable.findIndex((b) => b.id === selected.blockId) : -1;
+
+  /** 블록이 작업 면에서 보이지 않으면(조금이라도 잘리면) 그리로 굴린다: 들어가면 가운데, 길면 위에 맞춘다. */
+  function bringIntoStage(blockId: string) {
+    const section = paper.current?.querySelector<HTMLElement>(`section[data-block-id="${CSS.escape(blockId)}"]`);
+    const stageEl = root.current?.closest<HTMLElement>('.stage');
+    const stageBox = stageEl?.getBoundingClientRect();
+    const box = section?.getBoundingClientRect();
+    if (!stageEl || !stageBox || !box || box.height <= 0 || (box.bottom <= stageBox.bottom && box.top >= stageBox.top)) return;
+    // 작업 면만 굴린다(scrollIntoView는 잘라 그리는 종이 틀까지 굴려 종이와 장치가 어긋난다).
+    const to = box.height > stageBox.height ? box.top - stageBox.top - 16 : box.top + box.height / 2 - (stageBox.top + stageBox.height / 2);
+    stageEl.scrollTop += to;
+  }
 
   // ---------- 높이 재기 ----------
   const remeasure = useCallback(() => {
@@ -250,15 +271,7 @@ export function StoryPane(props: {
       requestAnimationFrame(() => { sheet.style.transition = ''; });
     }
     // 새 묶음이 화면 밖(긴 이야기의 끝)에 생겼으면 먼저 그리로 간다: 날아가는 사진이 닿을 자리가 보여야 한다.
-    const first = paper.current.querySelector<HTMLElement>(`section[data-block-id="${CSS.escape(fresh[0]!.id)}"]`);
-    const stageEl = root.current?.closest<HTMLElement>('.stage');
-    const stageBox = stageEl?.getBoundingClientRect();
-    const firstBox = first?.getBoundingClientRect();
-    if (stageEl && stageBox && firstBox && firstBox.height > 0 && (firstBox.bottom > stageBox.bottom || firstBox.top < stageBox.top)) {
-      // 작업 면만 굴린다(scrollIntoView는 잘라 그리는 종이 틀까지 굴려 종이와 장치가 어긋난다).
-      const to = firstBox.height > stageBox.height ? firstBox.top - stageBox.top - 16 : firstBox.top + firstBox.height / 2 - (stageBox.top + stageBox.height / 2);
-      stageEl.scrollTop += to;
-    }
+    bringIntoStage(fresh[0]!.id);
     if (reducedMotion()) return;
     let flights = 0;
     for (const b of fresh) {
@@ -293,6 +306,16 @@ export function StoryPane(props: {
       );
     }
   }, [story, ctx.assets, geo]);
+
+  // ---------- 밖(필름 띠)에서 넣은 블록: 자리를 잰 뒤 한 번 그리로 굴린다 ----------
+  const revealed = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const id = props.reveal;
+    if (!id || revealed.current === id || !geo.blocks[id]) return;
+    revealed.current = id;
+    bringIntoStage(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.reveal, geo]);
 
   // ---------- 명령 ----------
   const runRef = useRef(run);
@@ -448,7 +471,8 @@ export function StoryPane(props: {
     if (!section || index < 0) return { kind: 'slot', index: editable.length };
     const rect = section.getBoundingClientRect();
     const rel = rect.height > 0 ? (e.clientY - rect.top) / rect.height : null;
-    if (editable[index]!.type === 'photos') {
+    // 영상은 묶음에 더할 수 없다: 사진 묶음 위에서도 가까운 경계(넣기 자리)로 본다.
+    if (editable[index]!.type === 'photos' && !carriesVideo(e)) {
       if (rel !== null && rel < EDGE_BAND) return { kind: 'slot', index };
       if (rel !== null && rel > 1 - EDGE_BAND) return { kind: 'slot', index: index + 1 };
       return { kind: 'block', blockId: section.dataset.blockId! };
@@ -478,7 +502,14 @@ export function StoryPane(props: {
     e.stopPropagation();
     setDrop(null);
     const refs = readRefs(e);
-    if (refs) placePhotos(target, refs);
+    if (!refs) return;
+    if (carriesVideo(e)) {
+      // 영상 하나: 놓은 자리에서 필름 띠를 연다(넣는 것은 띠에서 고른 뒤).
+      const video = refs.map((r) => ctx.assets.get(assetKey(r))).find((a) => a?.kind === 'video');
+      if (video && target.kind === 'slot') props.onOpenVideo?.(video, target.index);
+      return;
+    }
+    placePhotos(target, refs);
   }
 
   const slotHandlers = (index: number) => ({
@@ -777,6 +808,8 @@ export function StoryPane(props: {
               onSelect={onSelect}
               assets={ctx.assets}
               onEditText={(blockId) => setEntry({ kind: 'edit', blockId })}
+              onChangeCuts={props.onChangeCuts}
+              openTitleFor={props.openTitleFor}
             />
           </div>
         )}

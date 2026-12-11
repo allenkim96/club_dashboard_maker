@@ -9,6 +9,8 @@ import { Icon } from './Icon';
 
 /** 사진을 끌 때 dataTransfer에 싣는 형식. 값은 AssetRef[] JSON(목록 순서). */
 export const DRAG_TYPE = 'application/x-club-assets';
+/** 영상 칸을 끌 때 DRAG_TYPE과 함께 싣는 표시. 끄는 동안에도(값은 못 읽어도) 영상인 것을 알아 사진 묶음 대신 넣기 자리를 보인다. */
+export const VIDEO_DRAG_TYPE = 'application/x-club-video';
 const THUMB_SIZE = 320;
 
 const FILTERS: { value: AssetFilter; name: string }[] = [
@@ -111,6 +113,13 @@ export function AssetPane(props: {
 
   function onDragStart(index: number, e: DragEvent) {
     const asset = order[index]!;
+    if (asset.kind === 'video') {
+      // 영상은 고른 사진과 섞지 않고 혼자 간다: 놓은 자리에서 필름 띠가 열린다.
+      e.dataTransfer.setData(DRAG_TYPE, JSON.stringify([asset.ref]));
+      e.dataTransfer.setData(VIDEO_DRAG_TYPE, '1');
+      e.dataTransfer.effectAllowed = 'copy';
+      return;
+    }
     const carried = selected.has(keyOf(asset)) ? picked() : [asset];
     e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(carried.map((a) => a.ref)));
     e.dataTransfer.effectAllowed = 'copy';
@@ -169,17 +178,20 @@ export function AssetPane(props: {
                     if (a.kind === 'video') {
                       const seconds = props.videoSeconds?.get(key);
                       const length = seconds === undefined ? null : clockLabel(seconds);
+                      const videoUsed = used.has(key);
                       return (
                         <li key={key}>
                           <button
                             ref={(el) => { tiles.current[i] = el; }}
                             type="button"
-                            className="asset asset-video"
+                            className={`asset asset-video${videoUsed ? ' is-used' : ''}`}
                             data-kind="video"
-                            aria-label={`${a.name}, 영상${length === null ? '' : `, ${length}`}`}
+                            aria-label={`${a.name}, 영상${length === null ? '' : `, ${length}`}${videoUsed ? ', 사용됨' : ''}`}
                             title={a.name}
+                            draggable
                             onClick={() => props.onOpenVideo?.(a)}
                             onKeyDown={(e) => onKeyDown(i, e)}
+                            onDragStart={(e) => onDragStart(i, e)}
                           >
                             <img
                               src={api.videoPosterUrl(activity, a.ref)}
@@ -199,6 +211,12 @@ export function AssetPane(props: {
                               <Icon name="video" size={14} />
                             </span>
                             {length !== null && <span className="asset-length num" aria-hidden="true">{length}</span>}
+                            {videoUsed && (
+                              <span className="asset-used">
+                                <Icon name="check" size={12} />
+                                <span className="sr-only">사용됨</span>
+                              </span>
+                            )}
                           </button>
                         </li>
                       );

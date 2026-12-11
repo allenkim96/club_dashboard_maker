@@ -2,6 +2,11 @@
 import { GIF_MAX_SECONDS, GIF_MIN_SECONDS } from '../core/gifRules';
 
 export const MAX_MARKERS = 6;
+/** 필름 띠의 프레임 빠르기(서버의 PREVIEW_FPS와 같다). 컷의 t(초)는 프레임 번호 / 30이다. */
+const STRIP_FPS = 30;
+
+/** 문서의 컷 시각(초)에서 필름 띠의 프레임 번호로(컷 바꾸기). */
+export const frameOfCut = (t: number): number => Math.round(t * STRIP_FPS);
 /** 움짤 구간을 처음 잡을 때 첫 후보 앞, 마지막 후보 뒤에 두는 여유(초). */
 const RANGE_MARGIN_SECONDS = 0.3;
 

@@ -363,6 +363,50 @@ describe('Toolbar for a sequence block', () => {
     await user.click(screen.getByRole('button', { name: '글로 내리기' }));
     expect(run).toHaveBeenLastCalledWith({ type: 'titleToText', blockId: 's1' });
   });
+
+  const VIDEO: AssetInfo = { ...photo('스윙.mp4', 0, 0), kind: 'video', topLuma: null };
+
+  test('컷 바꾸기 is off when the video is gone', async () => {
+    const user = userEvent.setup();
+    const onChangeCuts = vi.fn();
+    const run = vi.fn();
+    const { rerender } = render(<Toolbar story={seqStory()} selected={{ blockId: 's1' }} members={MEMBERS} run={run} assets={ctx.assets} onChangeCuts={onChangeCuts} />);
+    const off = screen.getByRole('button', { name: '컷 바꾸기' });
+    expect(off.getAttribute('aria-disabled')).toBe('true');
+    expect(off.getAttribute('title')).toBe('이 컷을 뽑은 영상을 찾을 수 없습니다.');
+    expect(screen.getByText('이 컷을 뽑은 영상을 찾을 수 없습니다.').id).toBe(off.getAttribute('aria-describedby'));
+    await user.click(off);
+    expect(onChangeCuts).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+
+    // 영상이 목록에 있으면 켜지고, 누르면 그 블록과 영상을 넘긴다
+    const withVideo = new Map(ctx.assets).set(assetKey(VIDEO.ref), VIDEO);
+    rerender(<Toolbar story={seqStory()} selected={{ blockId: 's1' }} members={MEMBERS} run={run} assets={withVideo} onChangeCuts={onChangeCuts} />);
+    const on = screen.getByRole('button', { name: '컷 바꾸기' });
+    expect(on.getAttribute('aria-disabled')).toBeNull();
+    expect(screen.queryByText('이 컷을 뽑은 영상을 찾을 수 없습니다.')).toBeNull();
+    await user.click(on);
+    expect(onChangeCuts).toHaveBeenCalledWith(seqStory().blocks[3], VIDEO);
+
+    // 같은 경로라도 영상이 아닌 자료(사진)면 끈다
+    const notVideo = new Map(ctx.assets).set(assetKey(VIDEO.ref), { ...VIDEO, kind: 'photo' as const });
+    rerender(<Toolbar story={seqStory()} selected={{ blockId: 's1' }} members={MEMBERS} run={run} assets={notVideo} onChangeCuts={onChangeCuts} />);
+    expect(screen.getByRole('button', { name: '컷 바꾸기' }).getAttribute('aria-disabled')).toBe('true');
+  });
+
+  test('사진 위에 얹기 is offered for text right below a sequence block', async () => {
+    const user = userEvent.setup();
+    const below = (title?: string): Story => {
+      const s = seqStory(title);
+      return { ...s, blocks: [...s.blocks, { id: 't3', type: 'text', paragraphs: ['Allen : 드라이버 한 방'] }] };
+    };
+    const { run, rerender } = renderBar(below(), { blockId: 't3' });
+    await user.click(screen.getByRole('button', { name: '사진 위에 얹기' }));
+    expect(run).toHaveBeenCalledWith({ type: 'textToTitle', blockId: 't3' });
+    // 연속 컷에 이미 제목이 있으면 없다
+    rerender(<Toolbar story={below('1조 스윙')} selected={{ blockId: 't3' }} members={MEMBERS} run={run} />);
+    expect(screen.queryByRole('button', { name: '사진 위에 얹기' })).toBeNull();
+  });
 });
 
 describe('barPosition', () => {

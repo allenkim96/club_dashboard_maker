@@ -75,6 +75,8 @@ export function TitlePanel(props: {
   focus: 'text' | 'members';
   /** 제목을 사진 아래 글로 내릴 수 있다(묶음 제목이 있을 때) */
   canLower: boolean;
+  /** 빈 제목 칸의 안내 글. 기본 '사진 왼쪽 위에 얹을 제목' */
+  placeholder?: string;
   onCommit(title: Overlay | null): void;
   onLower(): void;
   onClose(): void;
@@ -133,7 +135,7 @@ export function TitlePanel(props: {
         type="text"
         aria-label={props.legend}
         value={text.draft}
-        placeholder="사진 왼쪽 위에 얹을 제목"
+        placeholder={props.placeholder ?? '사진 왼쪽 위에 얹을 제목'}
         onChange={(e) => text.setDraft(e.target.value)}
         onBlur={() => !discard.current && text.commit(text.draft)}
         onKeyDown={(e) => {

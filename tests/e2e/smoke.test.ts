@@ -17,8 +17,10 @@ import { build } from 'vite';
 import { expect, test } from 'vitest';
 import type { AssetInfo } from '../../src/core/library';
 import type { Story } from '../../src/core/types';
+import { stopAllFfmpeg } from '../../src/core/ffmpeg';
 import { buildApp } from '../../src/server/app';
 import { makeClub, type FixturePhoto } from '../helpers/fixtures';
+import { frameIndexOf, makeVideo } from '../helpers/video';
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url));
 const ACTIVITY = '20260524 베르힐 영종 CC';
@@ -196,3 +198,115 @@ test('whole flow on a Korean-path club folder', async () => {
     await club.cleanup();
   }
 }, 120_000);
+
+const VIDEO_NAME = '스윙 영상 1.mp4';
+
+test('sequence cuts from a video: strip, story, title, saved image and untouched originals', async () => {
+  const webRoot = await fs.mkdtemp(path.join(os.tmpdir(), '화면 빌드 '));
+  const club = await makeClub({ photos: PHOTOS.slice(0, 2) });
+  let app: FastifyInstance | undefined;
+  let browser: Browser | undefined;
+  try {
+    const { activityDir, clubRoot } = club.roots;
+    // 휴대폰 세로 영상(HEVC 180×320, 90프레임), 프레임마다 번호 표식
+    await makeVideo(activityDir, { name: VIDEO_NAME, width: 180, height: 320, frames: 90, mark: true, draw: () => ({}) });
+    const before = await snapshot(activityDir);
+    const namesBefore = (await fs.readdir(activityDir)).sort();
+    expect([...before.keys()].sort()).toEqual(['IMG_0001.jpg', 'IMG_0002.jpg', VIDEO_NAME]);
+
+    await build({ root: REPO, configFile: path.join(REPO, 'vite.config.ts'), logLevel: 'silent', build: { outDir: webRoot, emptyOutDir: true } });
+    app = await buildApp({ webRoot, pollMs: 100 });
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const base = `http://127.0.0.1:${(app.server.address() as net.AddressInfo).port}`;
+    const put = await fetch(`${base}/api/config`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clubRoot }) });
+    expect(put.ok).toBe(true);
+
+    browser = await launchBrowser();
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.goto(base);
+    await page.getByRole('button', { name: new RegExp('베르힐 영종 CC') }).click();
+    await page.getByText('왼쪽에서 사진을 끌어다 놓거나, 여기를 눌러 글을 쓰세요.').waitFor();
+
+    // 영상 칸을 누르면 필름 띠가 열리고 표시가 다섯 개다
+    await page.getByRole('button', { name: new RegExp(`^${VIDEO_NAME.replace('.', '\\.')}, 영상`) }).click();
+    const strip = page.getByRole('dialog', { name: new RegExp(VIDEO_NAME.replace('.', '\\.')) });
+    const sliders = strip.getByRole('slider');
+    await expect.poll(() => sliders.count(), { timeout: 60_000 }).toBe(5);
+
+    // 세 번째 표시를 키로 두 프레임 옮긴다
+    const third = sliders.nth(2);
+    const start = Number(await third.getAttribute('aria-valuenow'));
+    await third.focus();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(async () => Number(await third.getAttribute('aria-valuenow'))).toBe(start + 2);
+    const frames: number[] = [];
+    for (let k = 0; k < 5; k++) frames.push(Number(await sliders.nth(k).getAttribute('aria-valuenow')));
+    expect(frames[2]).toBe(start + 2);
+
+    await strip.getByRole('button', { name: '연속 컷으로 넣기' }).click();
+    await strip.waitFor({ state: 'detached', timeout: 60_000 });
+
+    // 이야기에 연속 컷 블록(컷 5개)이 들어오고, 골라진 채로 제목 판이 열린다
+    const cutImages = page.locator('.paper section[data-block-type="sequence"] figure[data-cut-id] img');
+    await expect.poll(() => cutImages.count(), { timeout: 30_000 }).toBe(5);
+    await expect.poll(() => cutImages.evaluateAll((imgs) => imgs.every((i) => (i as HTMLImageElement).complete && (i as HTMLImageElement).naturalWidth > 0)), { timeout: 30_000 }).toBe(true);
+    const titleField = page.getByRole('textbox', { name: '묶음 제목' });
+    await titleField.waitFor();
+    const title = 'Allen : 드라이버 한 방';
+    await titleField.fill(title);
+    await titleField.press('Enter');
+    await page.locator('.paper section[data-block-type="sequence"] .title').getByText(title).waitFor();
+    await page.getByText('모두 저장됨').waitFor();
+
+    // 화면의 이야기를 이야기 픽셀로 잰다: 전체 길이와 컷 다섯 칸의 자리
+    const screen = await page.evaluate(() => {
+      const storyEl = document.querySelector('.paper .story') as HTMLElement;
+      const box = storyEl.getBoundingClientRect();
+      const scale = box.width / storyEl.offsetWidth;
+      const cuts = [...storyEl.querySelectorAll<HTMLElement>('section[data-block-type="sequence"] figure[data-cut-id]')].map((f) => {
+        const r = f.getBoundingClientRect();
+        return { x: (r.left - box.left) / scale, y: (r.top - box.top) / scale, w: r.width / scale, h: r.height / scale };
+      });
+      return { height: storyEl.offsetHeight, cuts };
+    });
+    expect(screen.cuts).toHaveLength(5);
+
+    // PNG로 저장
+    await page.getByRole('button', { name: '긴 이미지로 저장' }).click();
+    const dialog = page.getByRole('dialog', { name: '긴 이미지로 저장' });
+    await dialog.getByText(`1200 × ${screen.height.toLocaleString('en-US')}`).waitFor({ timeout: 60_000 });
+    await dialog.getByRole('button', { name: '저장', exact: true }).click();
+    await dialog.getByText('저장했습니다').waitFor({ timeout: 60_000 });
+    const expected = path.join(activityDir, '등록', `${ACTIVITY}.png`);
+    expect(await dialog.getByRole('list', { name: '저장한 파일' }).locator('li').allTextContents()).toEqual([expected]);
+
+    // 저장한 이미지: 높이가 화면과 같고, 다섯 칸에서 읽은 프레임 번호가 화면에서 고른 프레임이다
+    const png = await fs.readFile(expected);
+    const meta = await sharp(png).metadata();
+    expect(meta.width).toBe(1200);
+    expect(meta.height).toBe(screen.height);
+    const read: number[] = [];
+    for (const c of screen.cuts) {
+      const left = Math.ceil(c.x);
+      const top = Math.ceil(c.y);
+      const crop = await sharp(png)
+        .extract({ left, top, width: Math.floor(c.x + c.w) - left, height: Math.floor(c.y + c.h) - top })
+        .png()
+        .toBuffer();
+      read.push(await frameIndexOf(crop));
+    }
+    expect(read).toEqual(frames);
+
+    // 원본(영상 포함)은 이름도 내용도 그대로이고, 새로 생긴 것은 등록 아래뿐이다(뽑은 컷도 거기에)
+    expect(await snapshot(activityDir)).toEqual(before);
+    expect((await fs.readdir(activityDir)).sort()).toEqual([...namesBefore, '등록'].sort());
+    expect((await fs.readdir(path.join(activityDir, '등록', '_도구', '컷'))).filter((n) => n.endsWith('.jpg'))).toHaveLength(5);
+  } finally {
+    await browser?.close().catch(() => undefined);
+    await app?.close().catch(() => undefined); // 서버를 닫으면 도는 ffmpeg도 끝난다
+    await stopAllFfmpeg();
+    await fs.rm(webRoot, { recursive: true, force: true });
+    await club.cleanup();
+  }
+}, 180_000);

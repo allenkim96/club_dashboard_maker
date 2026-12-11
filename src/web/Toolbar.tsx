@@ -2,13 +2,16 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
 import type { Label, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
+import { assetKey } from '../render/StoryView';
 import { LABEL_COLORS, LABEL_SIZE, LAYOUTS, NEW_LABEL, useDraft } from './fields';
 import { effectiveLayout } from './FocusDrag';
 import { Icon } from './Icon';
 import { findSelection, type Selection } from './StoryPane';
 import { SizePicker, Swatches, TitlePanel } from './TitlePanel';
 
-const Sep = () => <span className="bar-sep" aria-hidden="true" />;
+const NO_VIDEO = '이 컷을 뽑은 영상을 찾을 수 없습니다.';
+
+const Sep = () =><span className="bar-sep" aria-hidden="true" />;
 
 function Trash(props: { name: string; onClick(): void }): React.JSX.Element {
   return (
@@ -69,13 +72,17 @@ export function Toolbar(props: {
   story: Story;
   selected: Selection;
   members: string[];
-  run(cmd: Command): Promise<void> | void;
+  run(cmd: Command): Promise<unknown> | void;
   /** "글자 추가" 뒤 새 글자를, `묶음`으로 묶음을 고르는 데 쓴다 */
   onSelect?(s: Selection): void;
   /** '자동' 배치가 지금 무엇으로 풀리는지 알리는 데 쓴다 */
   assets?: Map<string, AssetInfo>;
   /** 글 블록의 `글 고치기` */
   onEditText?(blockId: string): void;
+  /** 연속 컷 블록의 `컷 바꾸기`: 그 블록과, 자료 목록에서 찾은 그 영상 */
+  onChangeCuts?(block: SequenceBlock, video: AssetInfo): void;
+  /** 이 블록(id)을 고른 채로 띠가 열리면 `제목` 판도 연다(연속 컷을 막 넣었을 때) */
+  openTitleFor?: string | null;
 }): React.JSX.Element | null {
   const { story, selected, onSelect } = props;
   const run = (cmd: Command) => void props.run(cmd);
@@ -84,9 +91,10 @@ export function Toolbar(props: {
   const pendingAdd = useRef<{ blockId: string; itemId: string; before: Set<string> } | null>(null);
   const titleButton = useRef<HTMLButtonElement>(null);
   const key = selected ? `${selected.blockId}/${selected.itemId ?? ''}/${selected.labelId ?? ''}` : '';
+  const openTitle = selected !== null && selected.itemId === undefined && props.openTitleFor === selected.blockId;
 
-  // 다른 것을 고르면 판을 닫는다.
-  useEffect(() => setPanel(null), [key]);
+  // 다른 것을 고르면 판을 닫는다(막 넣은 연속 컷이면 제목 판을 연다).
+  useEffect(() => setPanel(openTitle ? 'text' : null), [key, openTitle]);
 
   // 새 글자가 문서에 생기면 그 글자를 고르고 글 칸을 연다.
   useEffect(() => {
@@ -136,6 +144,7 @@ export function Toolbar(props: {
     <TitlePanel
       key={`${key}-${focus}`}
       legend="묶음 제목"
+      placeholder={b.type === 'sequence' ? '이름 : 한 줄 평' : undefined}
       overlay={b.title}
       members={props.members}
       focus={focus}
@@ -156,7 +165,8 @@ export function Toolbar(props: {
   if (block.type === 'text') {
     const index = story.blocks.indexOf(block);
     const prev = index > 0 ? story.blocks[index - 1] : undefined;
-    const canRaise = prev?.type === 'photos' && !prev.title;
+    // 바로 위가 제목 없는 사진 묶음이나 연속 컷일 때(textToTitle이 받는 것과 같다)
+    const canRaise = (prev?.type === 'photos' || prev?.type === 'sequence') && !prev.title;
     name = '글 도구';
     body = (
       <>
@@ -167,7 +177,12 @@ export function Toolbar(props: {
           </button>
         )}
         {canRaise && (
-          <button type="button" className="bar-btn" title="이 글이 위 사진 묶음의 제목이 됩니다" onClick={() => run({ type: 'textToTitle', blockId: block.id })}>
+          <button
+            type="button"
+            className="bar-btn"
+            title={prev?.type === 'sequence' ? '이 글이 위 연속 컷의 제목이 됩니다' : '이 글이 위 사진 묶음의 제목이 됩니다'}
+            onClick={() => run({ type: 'textToTitle', blockId: block.id })}
+          >
             <Icon name="layers" size={16} />
             사진 위에 얹기
           </button>
@@ -234,10 +249,30 @@ export function Toolbar(props: {
       );
     }
   } else if (block.type === 'sequence') {
-    // 컷 바꾸기(필름 띠)는 다음 작업이다. 배치·초점·글자는 사진 묶음의 것이라 없다.
+    // 배치·초점·글자는 사진 묶음의 것이라 없다. 컷 바꾸기는 이 컷을 뽑은 영상이 자료 목록에 있어야 한다.
+    const seq = block;
+    const video = props.assets?.get(assetKey(seq.video));
+    const source = video?.kind === 'video' ? video : null;
     name = '연속 컷 도구';
     body = (
       <>
+        {props.onChangeCuts && (
+          <>
+            <button
+              type="button"
+              className="bar-btn"
+              aria-disabled={source === null ? true : undefined}
+              aria-describedby={source === null ? `${seq.id}-no-video` : undefined}
+              title={source === null ? NO_VIDEO : '필름 띠에서 컷을 다시 고릅니다'}
+              onClick={() => source !== null && props.onChangeCuts!(seq, source)}
+            >
+              <Icon name="video" size={16} />
+              컷 바꾸기
+            </button>
+            {source === null && <span id={`${seq.id}-no-video`} className="sr-only">{NO_VIDEO}</span>}
+            <Sep />
+          </>
+        )}
         {titleButtons}
         <Sep />
         <Trash name="연속 컷 지우기" onClick={() => run({ type: 'removeBlock', blockId: block.id })} />

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { AssetInfo } from '../../src/core/library';
 import type { AssetRef } from '../../src/core/types';
 import { assetKey } from '../../src/render/StoryView';
-import { AssetPane, DRAG_TYPE } from '../../src/web/AssetPane';
+import { AssetPane, DRAG_TYPE, VIDEO_DRAG_TYPE } from '../../src/web/AssetPane';
 
 const ACTIVITY = '20260524 베르힐 영종 CC';
 const ref = (p: string): AssetRef => ({ root: 'activity', path: p });
@@ -35,6 +35,9 @@ function dragFrom(el: HTMLElement): AssetRef[] | null {
   };
   fireEvent.dragStart(el, { dataTransfer });
   const raw = store.get(DRAG_TYPE);
+  // 영상만 영상 표시를 함께 싣는다
+  const refs = raw === undefined ? [] : (JSON.parse(raw) as AssetRef[]);
+  expect(store.has(VIDEO_DRAG_TYPE)).toBe(refs.length === 1 && refs[0]!.path.endsWith('.mp4'));
   return raw === undefined ? null : (JSON.parse(raw) as AssetRef[]);
 }
 
@@ -68,14 +71,15 @@ describe('AssetPane', () => {
     expect(url.searchParams.get('path')).toBe('스윙 1.mp4');
     expect(v.querySelector('.asset-video-badge svg')).not.toBeNull(); // 왼쪽 위 영상 아이콘
     expect(screen.queryByText('영상 컷은 다음 단계에서 넣을 수 있습니다')).toBeNull();
-    expect(v.getAttribute('draggable')).not.toBe('true');
+    // 영상은 이야기의 넣기 자리로 끌 수 있다(놓은 자리에서 필름 띠가 열린다)
+    expect(v.getAttribute('draggable')).toBe('true');
 
     await user.click(v);
     expect(onOpenVideo).toHaveBeenCalledTimes(1);
     expect(onOpenVideo).toHaveBeenLastCalledWith(assets[2]);
     expect(screen.queryByRole('status')).toBeNull();
     expect(v.getAttribute('aria-pressed')).toBeNull();
-    expect(dragFrom(v)).toBeNull();
+    expect(dragFrom(v)).toEqual([ref('스윙 1.mp4')]);
 
     v.focus();
     await user.keyboard('{Enter}');
@@ -83,6 +87,10 @@ describe('AssetPane', () => {
     await user.keyboard(' ');
     expect(onOpenVideo).toHaveBeenCalledTimes(3);
     expect(screen.queryByText(/골랐습니다/)).toBeNull(); // 영상은 고른 사진이 되지 않는다
+
+    // 고른 사진이 있어도 영상은 혼자 끌려 간다
+    await user.click(tile('a 1.jpg'));
+    expect(dragFrom(v)).toEqual([ref('스윙 1.mp4')]);
   });
 
   test('a video tile shows its length only once the video has been opened', () => {

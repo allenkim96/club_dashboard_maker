@@ -889,6 +889,18 @@ ol {
   transform: translateY(-2px);
   box-shadow: var(--shadow-float);
 }
+.asset-video:active {
+  cursor: grabbing;
+}
+/* 연속 컷이나 움짤에 쓴 영상: 쓴 사진과 같이 흐리게 하고 체크를 단다.
+   오른쪽 아래는 길이 자리라 체크는 오른쪽 위에 둔다(세로 영상 칸은 좁아 둘이 나란히 들어가지 않는다) */
+.asset-video.is-used img.is-loaded {
+  opacity: 0.42;
+}
+.asset-video .asset-used {
+  top: 5px;
+  bottom: auto;
+}
 .asset-video-badge,
 .asset-length {
   position: absolute;
@@ -1544,6 +1556,17 @@ ol {
 .bar-btn[aria-expanded='true'] {
   background: var(--raise);
   color: var(--go);
+}
+/* 할 수 없는 일: 흐리게 두고, 올리면 왜 안 되는지 이름이 뜬다(그래서 disabled가 아니라 aria-disabled) */
+.bar-btn[aria-disabled='true'] {
+  color: var(--text-dim);
+  cursor: default;
+}
+.bar-btn[aria-disabled='true']:hover {
+  background: transparent;
+}
+.bar-btn[aria-disabled='true']:active {
+  transform: none;
 }
 .layout-picker {
   display: flex;

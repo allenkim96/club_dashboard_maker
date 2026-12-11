@@ -274,3 +274,229 @@ describe('Editor and the film strip', () => {
     expect(await screen.findByRole('toolbar', { name: '움짤 도구' })).toBeTruthy();
   });
 });
+
+describe('Editor and sequence cuts in the story', () => {
+  const VIDEO: AssetInfo = { ...photo('스윙 1.mp4'), kind: 'video', width: 0, height: 0, topLuma: null };
+  const OTHER_VIDEO: AssetInfo = { ...VIDEO, ref: ref('퍼팅.mp4'), name: '퍼팅.mp4' };
+  const SHEET = {
+    key: 'k1', frameCount: 300, fps: 30 as const, duration: 10, width: 1080, height: 1920, previewWidth: 270, previewHeight: 480,
+    motion: new Array<number>(300).fill(0), candidates: [60, 90, 120, 150, 180],
+  };
+  const base = (blocks: Story['blocks'], rev = 1): Story => ({ version: 1, rev, title: ACTIVITY, width: 1200, exports: [], blocks });
+  const text = (id: string) => ({ id, type: 'text' as const, paragraphs: [`${id} 글`] });
+  const cutPath = (f: number) => `등록/_도구/컷/스윙 1-abcdef-f${String(f).padStart(5, '0')}.jpg`;
+  const cutFile = (f: number) => ({ src: ref(cutPath(f)), t: Math.round((f / 30) * 1000) / 1000, width: 1080, height: 1920 });
+  const cutAsset = (f: number): AssetInfo => ({ ...photo(cutPath(f)), ref: ref(cutPath(f)), kind: 'cut', takenAt: null, width: 1080, height: 1920 });
+  const sequence = (frames: number[], over: Partial<{ id: string; video: AssetRef }> = {}) => ({
+    id: over.id ?? 's1', type: 'sequence' as const, video: over.video ?? VIDEO.ref,
+    cuts: frames.map((f, k) => ({ id: `c${k}`, src: ref(cutPath(f)), t: Math.round((f / 30) * 1000) / 1000 })),
+  });
+  const VIDEO_DRAG = 'application/x-club-video';
+
+  function setup(story: Story, assets: AssetInfo[] = [photo('a.jpg'), VIDEO], listen?: (cb: (rev: number) => void) => void) {
+    HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    };
+    vi.spyOn(api, 'assets').mockResolvedValue(assets);
+    vi.spyOn(api, 'story').mockResolvedValue(story);
+    vi.spyOn(api, 'onRev').mockImplementation((_a, cb) => {
+      listen?.(cb);
+      return () => {};
+    });
+    vi.spyOn(api, 'videoSheet').mockResolvedValue(SHEET);
+    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+  }
+
+  /** 자료 칸의 영상 칸을 끌어 종이의 넣기 자리에 놓는다(AssetPane이 싣는 그대로). */
+  function dropVideo(target: HTMLElement, video: AssetInfo) {
+    const tileEl = screen.getByRole('button', { name: new RegExp(`^${video.name.replace('.', '\\.')}, 영상`) });
+    const store = new Map<string, string>();
+    const start = { setData: (t: string, v: string) => store.set(t, v), getData: (t: string) => store.get(t) ?? '', effectAllowed: 'none', dropEffect: 'none', types: [] as string[] };
+    fireEvent.dragStart(tileEl, { dataTransfer: start });
+    const carried = { getData: (t: string) => store.get(t) ?? '', types: [...store.keys()], dropEffect: 'none', effectAllowed: 'copy' };
+    expect(carried.types).toContain(VIDEO_DRAG);
+    fireEvent.dragOver(target, { dataTransfer: carried });
+    fireEvent.drop(target, { dataTransfer: carried });
+  }
+
+  const slot = (i: number) => document.querySelector(`[data-slot-index="${i}"]`) as HTMLElement;
+
+  test('dropping a video on a slot opens the strip and inserts there', async () => {
+    const user = userEvent.setup();
+    const cuts = SHEET.candidates.map(cutFile);
+    setup(base([text('t1'), text('t2')]));
+    vi.spyOn(api, 'extractCuts').mockResolvedValue(cuts);
+    const command = vi.spyOn(api, 'command').mockResolvedValue(base([text('t1'), sequence(SHEET.candidates), text('t2')], 2));
+    await waitFor(() => expect(slot(1)).not.toBeNull());
+    await screen.findByRole('button', { name: '스윙 1.mp4, 영상' });
+
+    dropVideo(slot(1), VIDEO);
+    const dialog = await screen.findByRole('dialog', { name: /스윙 1\.mp4/ });
+    await within(dialog).findAllByRole('slider');
+    expect(command).not.toHaveBeenCalled(); // 놓는 것만으로는 아무것도 넣지 않는다
+    await user.click(within(dialog).getByRole('button', { name: '연속 컷으로 넣기' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith(ACTIVITY, {
+      type: 'insertSequence', at: 1, video: VIDEO.ref, cuts: cuts.map((c) => ({ src: c.src, t: c.t })),
+    }));
+    expect(command).toHaveBeenCalledTimes(1);
+    expect(command.mock.calls.some(([, c]) => c.type === 'insertPhotos')).toBe(false);
+    expect(document.querySelector('dialog.film')).toBeNull();
+  });
+
+  test('이 컷만 사진으로 넣기 inserts a one-photo bundle at the same place', async () => {
+    const user = userEvent.setup();
+    const cut = cutFile(60);
+    setup(base([text('t1'), text('t2')]));
+    const extract = vi.spyOn(api, 'extractCuts').mockResolvedValue([cut]);
+    const single = { id: 'p9', type: 'photos' as const, layout: 'auto' as const, items: [{ id: 'i9', src: cut.src, focus: { x: 0.5, y: 0.5 }, labels: [] }] };
+    const command = vi.spyOn(api, 'command').mockResolvedValue(base([text('t1'), single, text('t2')], 2));
+    await waitFor(() => expect(slot(1)).not.toBeNull());
+    await screen.findByRole('button', { name: '스윙 1.mp4, 영상' });
+    // 첫 목록을 받은 뒤: 다시 읽으면 새로 뽑은 컷이 들어 있다
+    const assets = vi.mocked(api.assets).mockResolvedValue([photo('a.jpg'), VIDEO, cutAsset(60)]);
+
+    dropVideo(slot(1), VIDEO);
+    const dialog = await screen.findByRole('dialog', { name: /스윙 1\.mp4/ });
+    await within(dialog).findAllByRole('slider');
+    await user.click(within(dialog).getByRole('button', { name: '이 컷만 사진으로 넣기' }));
+    await waitFor(() => expect(assets).toHaveBeenCalledTimes(2));
+
+    expect(extract).toHaveBeenCalledWith(ACTIVITY, VIDEO.ref, [60]); // 고른 표시(첫 컷) 하나
+    await waitFor(() => expect(command).toHaveBeenCalledWith(ACTIVITY, {
+      type: 'insertPhotos', at: 1, photos: [{ src: cut.src, takenAt: null, aspect: 1080 / 1920 }],
+    }));
+    expect(document.querySelector('dialog.film')).toBeNull();
+    // 보통 사진 묶음이 되어 골라지고, 컷 그림이 그려진다
+    expect(await screen.findByRole('toolbar', { name: '사진 묶음 도구' })).toBeTruthy();
+    const figure = document.querySelector('.paper section[data-block-id="p9"] figure') as HTMLElement;
+    expect(figure.textContent).not.toContain('사진을 찾을 수 없습니다');
+    // 사진 한 장을 고르면 사진의 도구(글자 추가)가 된다
+    fireEvent.click(figure);
+    expect(await screen.findByRole('button', { name: '글자 추가' })).toBeTruthy();
+  });
+
+  test('after inserting a sequence the block is selected and its 제목 panel is open', async () => {
+    const user = userEvent.setup();
+    const cuts = SHEET.candidates.map(cutFile);
+    setup(base([text('t1')]));
+    vi.spyOn(api, 'extractCuts').mockResolvedValue(cuts);
+    const command = vi.spyOn(api, 'command').mockResolvedValue(base([text('t1'), sequence(SHEET.candidates)], 2));
+    await user.click(await screen.findByRole('button', { name: '스윙 1.mp4, 영상' }));
+    const dialog = await screen.findByRole('dialog', { name: /스윙 1\.mp4/ });
+    await within(dialog).findAllByRole('slider');
+    await user.click(within(dialog).getByRole('button', { name: '연속 컷으로 넣기' }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith(ACTIVITY, expect.objectContaining({ type: 'insertSequence', at: 1 })));
+
+    const bar = await screen.findByRole('toolbar', { name: '연속 컷 도구' });
+    expect(within(bar).getByRole('button', { name: '제목' }).getAttribute('aria-expanded')).toBe('true');
+    const field = await screen.findByRole('textbox', { name: '묶음 제목' }) as HTMLInputElement;
+    expect(field.placeholder).toBe('이름 : 한 줄 평');
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    await user.type(field, 'Allen : 드라이버 한 방{Enter}');
+    expect(command).toHaveBeenLastCalledWith(ACTIVITY, {
+      type: 'setTitle', blockId: 's1', title: { text: 'Allen : 드라이버 한 방', color: 'auto', size: 34 },
+    });
+
+    // 다른 것을 골랐다가 돌아오면 판은 닫혀 있다(넣은 직후에만 연다)
+    fireEvent.click(document.querySelector('.paper section[data-block-id="t1"]')!);
+    await screen.findByRole('toolbar', { name: '글 도구' });
+    fireEvent.click(document.querySelector('.paper section[data-block-id="s1"]')!);
+    const again = await screen.findByRole('toolbar', { name: '연속 컷 도구' });
+    expect(within(again).getByRole('button', { name: '제목' }).getAttribute('aria-expanded')).toBe('false');
+  });
+
+  test('a failed insert does not select a block that turns up later', async () => {
+    const user = userEvent.setup();
+    let onRev!: (rev: number) => void;
+    setup(base([text('t1')]), [photo('a.jpg'), VIDEO], (cb) => {
+      onRev = cb;
+    });
+    vi.spyOn(api, 'extractCuts').mockResolvedValue(SHEET.candidates.map(cutFile));
+    vi.spyOn(api, 'command').mockRejectedValue(new Error('끊김'));
+    await user.click(await screen.findByRole('button', { name: '스윙 1.mp4, 영상' }));
+    const dialog = await screen.findByRole('dialog', { name: /스윙 1\.mp4/ });
+    await within(dialog).findAllByRole('slider');
+    await user.click(within(dialog).getByRole('button', { name: '연속 컷으로 넣기' }));
+    await waitFor(() => expect(document.querySelector('.save-state')!.getAttribute('role')).toBe('alert'));
+
+    // 다른 창에서 연속 컷이 들어왔다: 고르지 않는다
+    vi.mocked(api.story).mockResolvedValue(base([text('t1'), sequence(SHEET.candidates)], 5));
+    await act(async () => onRev(5));
+    await waitFor(() => expect(document.querySelector('.paper section[data-block-id="s1"]')).not.toBeNull());
+    expect(screen.queryByRole('toolbar')).toBeNull();
+  });
+
+  test('컷 바꾸기 opens the strip with the block\'s frames and sends setSequenceCuts', async () => {
+    const user = userEvent.setup();
+    const frames = [60, 75, 90, 105];
+    setup(base([text('t1'), { ...sequence(frames), title: { text: 'Allen : 굿샷', color: 'auto', size: 34 } }]));
+    const next = [61, 75, 90, 105];
+    const extract = vi.spyOn(api, 'extractCuts').mockResolvedValue(next.map(cutFile));
+    const command = vi.spyOn(api, 'command').mockResolvedValue(base([text('t1'), sequence(next)], 2));
+    await waitFor(() => expect(document.querySelector('.paper section[data-block-id="s1"]')).not.toBeNull());
+    fireEvent.click(document.querySelector('.paper section[data-block-id="s1"]')!);
+    const bar = await screen.findByRole('toolbar', { name: '연속 컷 도구' });
+    expect(within(bar).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['컷 바꾸기', '제목', '회원', '연속 컷 지우기']);
+    await user.click(within(bar).getByRole('button', { name: '컷 바꾸기' }));
+
+    const dialog = await screen.findByRole('dialog', { name: /스윙 1\.mp4/ });
+    const sliders = await within(dialog).findAllByRole('slider');
+    expect(sliders.map((s) => Number(s.getAttribute('aria-valuenow')))).toEqual(frames);
+    expect(within(dialog).queryByRole('group', { name: '만들 것' })).toBeNull(); // 움짤로 바꿀 수 없다
+    expect(within(dialog).queryByRole('button', { name: '이 컷만 사진으로 넣기' })).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: '연속 컷으로 넣기' })).toBeNull();
+
+    sliders[0]!.focus();
+    await user.keyboard('{ArrowRight}');
+    await user.click(within(dialog).getByRole('button', { name: '컷 바꾸기' }));
+    expect(extract).toHaveBeenCalledWith(ACTIVITY, VIDEO.ref, next);
+    await waitFor(() => expect(command).toHaveBeenCalledWith(ACTIVITY, {
+      type: 'setSequenceCuts', blockId: 's1', cuts: next.map(cutFile).map((c) => ({ src: c.src, t: c.t })),
+    }));
+    expect(command).toHaveBeenCalledTimes(1); // 제목·자리는 건드리지 않는다(새 블록도 없다)
+    expect(document.querySelector('dialog.film')).toBeNull();
+  });
+
+  test('a video used by a sequence block is marked 사용됨', async () => {
+    const gif = {
+      id: 'g1', type: 'gif' as const, video: OTHER_VIDEO.ref, from: 20, to: 49, speed: 1 as const,
+      src: ref('등록/_도구/움짤/퍼팅-abc123-f00020-00049-x1.gif'), width: 360, height: 640, bytes: 3_200_000,
+    };
+    const third: AssetInfo = { ...VIDEO, ref: ref('어프로치.mp4'), name: '어프로치.mp4' };
+    setup(base([sequence([60, 75, 90, 105]), gif]), [photo('a.jpg'), VIDEO, OTHER_VIDEO, third]);
+    const used = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name.replace('.', '\\.')}, 영상`) });
+    await waitFor(() => expect(used('스윙 1.mp4').getAttribute('aria-label')).toBe('스윙 1.mp4, 영상, 사용됨'));
+    expect(used('스윙 1.mp4').classList.contains('is-used')).toBe(true);
+    expect(within(used('스윙 1.mp4')).getByText('사용됨')).toBeTruthy();
+    expect(used('퍼팅.mp4').getAttribute('aria-label')).toBe('퍼팅.mp4, 영상, 사용됨'); // 움짤에 쓴 영상도
+    expect(used('어프로치.mp4').getAttribute('aria-label')).toBe('어프로치.mp4, 영상');
+    expect(used('어프로치.mp4').classList.contains('is-used')).toBe(false);
+  });
+
+  test('a sequence block can be moved, deleted and brought back with undo', async () => {
+    const seq = sequence([60, 75, 90, 105]);
+    setup(base([text('t1'), seq, text('t2')]));
+    const command = vi.spyOn(api, 'command')
+      .mockResolvedValueOnce(base([seq, text('t1'), text('t2')], 2))
+      .mockResolvedValueOnce(base([text('t1'), text('t2')], 3));
+    const undo = vi.spyOn(api, 'undo').mockResolvedValue(base([seq, text('t1'), text('t2')], 4));
+    await waitFor(() => expect(document.querySelector('.paper section[data-block-id="s1"]')).not.toBeNull());
+
+    // 블록 손잡이로 고르고 Alt+↑로 옮긴다
+    fireEvent.click(screen.getByRole('button', { name: '2번째 블록, 끌어서 순서 바꾸기' }));
+    await screen.findByRole('toolbar', { name: '연속 컷 도구' });
+    fireEvent.keyDown(document, { key: 'ArrowUp', altKey: true });
+    await waitFor(() => expect(command).toHaveBeenLastCalledWith(ACTIVITY, { type: 'moveBlock', blockId: 's1', to: 0 }));
+    await waitFor(() => expect(document.querySelector('.paper .story > section')!.getAttribute('data-block-id')).toBe('s1'));
+
+    fireEvent.keyDown(document, { key: 'Delete' });
+    await waitFor(() => expect(command).toHaveBeenLastCalledWith(ACTIVITY, { type: 'removeBlock', blockId: 's1' }));
+    await waitFor(() => expect(document.querySelector('.paper section[data-block-id="s1"]')).toBeNull());
+    expect(screen.queryByRole('toolbar')).toBeNull();
+
+    fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
+    expect(undo).toHaveBeenCalledWith(ACTIVITY);
+    await waitFor(() => expect(document.querySelector('.paper section[data-block-id="s1"]')).not.toBeNull());
+    expect(document.querySelectorAll('.paper section[data-block-id="s1"] figure[data-cut-id]')).toHaveLength(4);
+  });
+});
