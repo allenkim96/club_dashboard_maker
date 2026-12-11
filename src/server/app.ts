@@ -1,0 +1,338 @@
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import fastifyStatic from '@fastify/static';
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { CommandError, CommandSchema } from '../core/commands';
+import { readClub, readUserConfig, saveLogo, writeClub, writeUserConfig, type ClubData } from '../core/config';
+import { compose, ExportError, saveExport, shootBlocks, type Shot } from '../core/export';
+import { thumbnail } from '../core/images';
+import { listActivities, listAssets } from '../core/library';
+import { clubToolDir, outputDir, PathError, resolveAsset, type Roots } from '../core/paths';
+import { StoryStore } from '../core/store';
+import type { AssetRef } from '../core/types';
+
+const LOGO_LIMIT = 10 * 1024 * 1024;
+const PHOTO_EXT = new Set(['.jpg', '.jpeg', '.png', '.gif']);
+const SSE_POLL_MS = 1000;
+const SSE_HEARTBEAT_MS = 15_000;
+const TOKEN_TTL_MS = 10 * 60 * 1000;
+const MAX_TOKENS = 3;
+const ALLOWED_HOSTNAMES = new Set(['127.0.0.1', 'localhost']);
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
+
+/** 사용자에게 그대로 보여 줄 짧은 한국어 메시지를 담는 오류. */
+class HttpError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+    this.name = 'HttpError';
+  }
+}
+
+const hostnameOf = (value: string | undefined, kind: 'host' | 'origin'): string | null => {
+  if (!value) return null;
+  try {
+    return new URL(kind === 'host' ? `http://${value}` : value).hostname;
+  } catch {
+    return null;
+  }
+};
+
+const isDir = (p: string) => fs.stat(p).then((s) => s.isDirectory(), () => false);
+
+type Prepared = { activityDir: string; width: number; title: string; shots: Shot[]; expires: number };
+
+const PutConfigBody = z.object({ clubRoot: z.string() });
+const PutClubBody = z.object({ members: z.array(z.string()) });
+const CommitBody = z.object({
+  token: z.string(),
+  format: z.enum(['png', 'jpg']),
+  maxHeight: z.number().int().positive().nullable(),
+});
+const ImageQuery = z.object({
+  root: z.enum(['activity', 'club']),
+  path: z.string().min(1),
+  size: z.enum(['320', '1600']),
+});
+
+function parse<T>(schema: z.ZodType<T>, value: unknown, message: string): T {
+  const r = schema.safeParse(value);
+  if (!r.success) throw new HttpError(400, message);
+  return r.data;
+}
+
+/** 파일 이름으로 쓸 수 없는 문자를 공백으로 바꾼다. */
+function safeBaseName(title: string, fallback: string): string {
+  const clean = (s: string) => s.replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').trim().replace(/[. ]+$/, '');
+  let name = clean(title) || clean(fallback) || 'story';
+  if (WINDOWS_RESERVED.test(name)) name = `${name}_`;
+  return name;
+}
+
+export type BuildOptions = { webRoot?: string };
+
+export async function buildApp(options: BuildOptions = {}): Promise<FastifyInstance> {
+  const app = Fastify({ logger: { level: 'error' }, forceCloseConnections: true });
+  const stores = new Map<string, StoryStore>();
+  const prepared = new Map<string, Prepared>();
+  const closers = new Set<() => void>();
+
+  app.addHook('onClose', async () => {
+    for (const close of [...closers]) close();
+    prepared.clear();
+  });
+
+  // ---------- 요청 검사: 이 PC의 이 도구 화면만 허용한다 ----------
+  app.addHook('onRequest', async (req) => {
+    if (!req.raw.url?.startsWith('/api')) return;
+    const host = hostnameOf(req.headers.host, 'host');
+    if (host === null || !ALLOWED_HOSTNAMES.has(host)) throw new HttpError(403, '허용되지 않은 접근입니다');
+    if (req.headers.origin !== undefined) {
+      const origin = hostnameOf(req.headers.origin, 'origin');
+      if (origin === null || !ALLOWED_HOSTNAMES.has(origin)) throw new HttpError(403, '허용되지 않은 접근입니다');
+    }
+  });
+
+  app.setErrorHandler((err: Error & { statusCode?: number }, req, reply) => {
+    if (err instanceof HttpError) return reply.code(err.status).send({ error: err.message });
+    if (err instanceof ExportError || err instanceof CommandError || err instanceof PathError) {
+      return reply.code(400).send({ error: err.message });
+    }
+    const status = err.statusCode;
+    if (status === 413) return reply.code(413).send({ error: '파일이 너무 큽니다' });
+    if (status !== undefined && status >= 400 && status < 500) {
+      return reply.code(status).send({ error: '요청 형식이 올바르지 않습니다' });
+    }
+    req.log.error(err);
+    return reply.code(500).send({ error: '알 수 없는 오류가 발생했습니다' });
+  });
+
+  for (const type of ['application/octet-stream', /^image\/.+$/]) {
+    app.addContentTypeParser(type, { parseAs: 'buffer', bodyLimit: LOGO_LIMIT }, (_req, body, done) => done(null, body));
+  }
+
+  // ---------- 도우미 ----------
+  async function requireClubRoot(): Promise<string> {
+    const { clubRoot } = await readUserConfig();
+    if (!clubRoot) throw new HttpError(409, '동호회 폴더를 먼저 정해 주세요');
+    if (!(await isDir(clubRoot))) throw new HttpError(409, '정해 둔 동호회 폴더를 찾을 수 없습니다');
+    return clubRoot;
+  }
+
+  async function activityRoots(req: FastifyRequest): Promise<Roots> {
+    const clubRoot = await requireClubRoot();
+    const name = (req.params as { a: string }).a;
+    if (!name || /[/\\]|\.\./.test(name) || name.startsWith('_')) throw new HttpError(404, '활동 폴더를 찾을 수 없습니다');
+    const activityDir = path.join(clubRoot, name);
+    if (!(await isDir(activityDir))) throw new HttpError(404, '활동 폴더를 찾을 수 없습니다');
+    return { clubRoot, activityDir };
+  }
+
+  const storeFor = (roots: Roots): StoryStore => {
+    const key = path.resolve(roots.activityDir);
+    let s = stores.get(key);
+    if (!s) {
+      s = new StoryStore(roots);
+      stores.set(key, s);
+    }
+    return s;
+  };
+
+  const configView = async () => {
+    const config = await readUserConfig();
+    const usable = config.clubRoot !== null && (await isDir(config.clubRoot));
+    return { ...config, club: usable ? await readClub(config.clubRoot!) : null };
+  };
+
+  // ---------- 설정 ----------
+  app.get('/api/config', configView);
+
+  app.put('/api/config', async (req) => {
+    const { clubRoot } = parse(PutConfigBody, req.body, '폴더 경로가 올바르지 않습니다');
+    if (!path.isAbsolute(clubRoot) || !(await isDir(clubRoot))) throw new HttpError(400, '폴더를 찾을 수 없습니다');
+    await writeUserConfig({ clubRoot: path.resolve(clubRoot) });
+    return configView();
+  });
+
+  app.get('/api/dirs', async (req) => {
+    const wanted = (req.query as { path?: unknown }).path;
+    const p = typeof wanted === 'string' ? wanted : '';
+    if (p === '') {
+      if (process.platform !== 'win32') return { path: '', parent: null, dirs: ['/'] };
+      const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+      const found = await Promise.all(letters.map(async (l) => ((await isDir(`${l}:\\`)) ? `${l}:\\` : null)));
+      return { path: '', parent: null, dirs: found.filter((d): d is string => d !== null) };
+    }
+    if (!path.isAbsolute(p)) throw new HttpError(400, '폴더 경로가 올바르지 않습니다');
+    let entries;
+    try {
+      entries = await fs.readdir(p, { withFileTypes: true });
+    } catch {
+      throw new HttpError(400, '이 폴더를 열 수 없습니다');
+    }
+    const dirs = entries
+      .filter((e) => e.isDirectory() && !e.name.startsWith('.') && !e.name.startsWith('$'))
+      .map((e) => e.name)
+      .sort((a, b) => a.localeCompare(b, 'ko'));
+    const resolved = path.resolve(p);
+    const up = path.dirname(resolved);
+    return { path: resolved, parent: up === resolved ? '' : up, dirs }; // 드라이브 맨 위의 parent는 ''(드라이브 목록)
+  });
+
+  // ---------- 동호회 ----------
+  app.put('/api/club', async (req): Promise<ClubData> => {
+    const clubRoot = await requireClubRoot();
+    const { members } = parse(PutClubBody, req.body, '회원 목록이 올바르지 않습니다');
+    const clean = [...new Set(members.map((m) => m.trim()).filter((m) => m !== ''))];
+    const next = { ...(await readClub(clubRoot)), members: clean };
+    await writeClub(clubRoot, next);
+    return next;
+  });
+
+  app.post('/api/club/logo', { bodyLimit: LOGO_LIMIT }, async (req) => {
+    const clubRoot = await requireClubRoot();
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw new HttpError(400, '이미지를 보내 주세요');
+    try {
+      return await saveLogo(clubRoot, req.body);
+    } catch (e) {
+      if (e instanceof PathError) throw e;
+      throw new HttpError(400, '이미지를 읽을 수 없습니다');
+    }
+  });
+
+  app.get('/api/club/logo', async (_req, reply) => {
+    const clubRoot = await requireClubRoot();
+    const { logo } = await readClub(clubRoot);
+    if (logo && logo === path.basename(logo)) {
+      try {
+        const data = await fs.readFile(path.join(clubToolDir(clubRoot), logo));
+        return reply.type('image/png').header('Cache-Control', 'no-cache').send(data);
+      } catch {
+        // 아래에서 404
+      }
+    }
+    throw new HttpError(404, '로고가 없습니다');
+  });
+
+  // ---------- 활동 ----------
+  app.get('/api/activities', async () => listActivities(await requireClubRoot()));
+
+  app.get('/api/activities/:a/assets', async (req) => listAssets((await activityRoots(req)).activityDir));
+
+  app.get('/api/activities/:a/image', async (req, reply) => {
+    const roots = await activityRoots(req);
+    const q = parse(ImageQuery, req.query, '이미지 요청이 올바르지 않습니다');
+    const ref: AssetRef = { root: q.root, path: q.path };
+    const abs = resolveAsset(ref, roots);
+    if (!PHOTO_EXT.has(path.extname(abs).toLowerCase())) throw new HttpError(400, '사진 파일만 볼 수 있습니다');
+    const isFile = await fs.stat(abs).then((s) => s.isFile(), () => false);
+    if (!isFile) throw new HttpError(404, '사진을 찾을 수 없습니다');
+    let body: Buffer;
+    try {
+      body = await thumbnail(abs, q.size === '320' ? 320 : 1600);
+    } catch {
+      throw new HttpError(400, '사진을 읽을 수 없습니다');
+    }
+    return reply.type('image/jpeg').header('Cache-Control', 'private, max-age=3600').send(body);
+  });
+
+  app.get('/api/activities/:a/story', async (req) => storeFor(await activityRoots(req)).load());
+
+  app.post('/api/activities/:a/commands', async (req) => {
+    const store = storeFor(await activityRoots(req));
+    const cmd = parse(CommandSchema, req.body, '명령 형식이 올바르지 않습니다');
+    return store.apply(cmd);
+  });
+
+  const stepRoute = (kind: 'undo' | 'redo') => async (req: FastifyRequest, reply: FastifyReply) => {
+    const story = await storeFor(await activityRoots(req))[kind]();
+    return story ?? reply.code(204).send();
+  };
+  app.post('/api/activities/:a/undo', stepRoute('undo'));
+  app.post('/api/activities/:a/redo', stepRoute('redo'));
+
+  // ---------- 변경 알림 (SSE) ----------
+  app.get('/api/activities/:a/events', async (req, reply) => {
+    const store = storeFor(await activityRoots(req));
+    const first = await store.rev();
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+    let last = first;
+    let closed = false;
+    res.write(`data: ${JSON.stringify({ rev: first })}\n\n`);
+    const poll = setInterval(() => {
+      store.rev().then((rev) => {
+        if (closed || rev === last) return;
+        last = rev;
+        res.write(`data: ${JSON.stringify({ rev })}\n\n`);
+      }, () => undefined);
+    }, SSE_POLL_MS);
+    const beat = setInterval(() => res.write(': ping\n\n'), SSE_HEARTBEAT_MS);
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(poll);
+      clearInterval(beat);
+      closers.delete(close);
+      res.end();
+    };
+    closers.add(close);
+    req.raw.on('close', close);
+  });
+
+  // ---------- 내보내기 ----------
+  const pruneTokens = () => {
+    const now = Date.now();
+    for (const [t, p] of prepared) if (p.expires <= now) prepared.delete(t);
+    // Map은 넣은 순서를 지키므로 앞쪽이 가장 오래된 것이다.
+    for (const t of [...prepared.keys()].slice(0, Math.max(0, prepared.size - MAX_TOKENS))) prepared.delete(t);
+  };
+
+  app.post('/api/activities/:a/export/prepare', async (req) => {
+    const roots = await activityRoots(req);
+    const story = await storeFor(roots).load();
+    const shots = await shootBlocks(story, roots);
+    const png = await compose(shots, story.width, 'preview', { format: 'png', maxHeight: null });
+    const jpg = await compose(shots, story.width, 'preview', { format: 'jpg', maxHeight: null });
+    const sum = (files: { buffer: Buffer }[]) => files.reduce((n, f) => n + f.buffer.length, 0);
+    const token = randomBytes(16).toString('hex');
+    prepared.set(token, {
+      activityDir: roots.activityDir, width: story.width, title: story.title, shots, expires: Date.now() + TOKEN_TTL_MS,
+    });
+    pruneTokens();
+    return {
+      token,
+      width: story.width,
+      height: shots.reduce((n, s) => n + s.height, 0),
+      bytes: { png: sum(png), jpg: sum(jpg) },
+    };
+  });
+
+  app.post('/api/activities/:a/export/commit', async (req) => {
+    const roots = await activityRoots(req);
+    const body = parse(CommitBody, req.body, '내보내기 요청이 올바르지 않습니다');
+    pruneTokens();
+    const job = prepared.get(body.token);
+    if (!job || path.resolve(job.activityDir) !== path.resolve(roots.activityDir)) {
+      throw new HttpError(400, '미리 준비한 내용이 없거나 시간이 지났습니다. 다시 시도해 주세요');
+    }
+    const base = safeBaseName(job.title, path.basename(roots.activityDir));
+    const files = await compose(job.shots, job.width, base, { format: body.format, maxHeight: body.maxHeight });
+    const names = await saveExport(files, roots, storeFor(roots));
+    return { files: names.map((n) => path.join(outputDir(roots.activityDir), n)) };
+  });
+
+  // ---------- 화면 파일 ----------
+  const webRoot = options.webRoot;
+  if (webRoot) {
+    await app.register(fastifyStatic, { root: webRoot });
+  }
+  app.setNotFoundHandler((req, reply) => {
+    if (webRoot && req.method === 'GET' && !req.raw.url?.startsWith('/api')) return reply.sendFile('index.html');
+    return reply.code(404).send({ error: '찾을 수 없습니다' });
+  });
+
+  return app;
+}
