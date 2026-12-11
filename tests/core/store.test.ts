@@ -82,7 +82,7 @@ test('recovers from corrupt file using last history entry', async () => {
   await fs.writeFile(storyFile(), '{ "version": 1, "blo');
   const s = await store.load();
   expect(s.blocks).toHaveLength(1);
-  expect(s.rev).toBe(1 + 2);
+  expect(s.rev).toBe(3); // history.rev (2) + 1
   expect(await fs.readdir(toolDir(roots.activityDir))).toContain('story.corrupt.json');
   expect(await fs.readFile(path.join(toolDir(roots.activityDir), 'story.corrupt.json'), 'utf8')).toBe('{ "version": 1, "blo');
   expect(JSON.parse(await fs.readFile(storyFile(), 'utf8'))).toEqual(s);
@@ -162,4 +162,29 @@ test('makeClub fixture photos: format, size, exif orientation, taken time, mtime
   } finally {
     await club.cleanup();
   }
+});
+
+test('recovery rev is higher than any rev written before', async () => {
+  for (let i = 0; i < 4; i++) await add(store, `t${i}`);
+  await store.undo();
+  await store.undo();
+  const written = await store.rev();
+  expect(written).toBe(6);
+  await fs.writeFile(storyFile(), '{ broken');
+  const first = await store.load();
+  expect(first.rev).toBeGreaterThan(written);
+  await fs.writeFile(storyFile(), '{ broken again');
+  const second = await store.load();
+  expect(second.rev).toBeGreaterThan(first.rev);
+});
+
+test('recovery keeps exports recorded after the snapshot', async () => {
+  await add(store, 'a');
+  await store.recordExport('a.png');
+  await add(store, 'b', 1);
+  await store.recordExport('b.png');
+  await fs.writeFile(storyFile(), '{ broken');
+  const s = await store.load();
+  expect(s.blocks).toHaveLength(1);
+  expect(s.exports).toEqual(['a.png', 'b.png']);
 });

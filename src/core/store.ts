@@ -8,8 +8,9 @@ import { emptyStory, StorySchema, type Story } from './types';
 
 export const HISTORY_LIMIT = 50;
 
-type History = { undo: Story[]; redo: Story[] };
-const HistorySchema = z.object({ undo: z.array(StorySchema), redo: z.array(StorySchema) });
+/** rev: story.json에 쓴 가장 높은 rev. exports: 문서의 exports 목록을 따라간다. */
+type History = { rev: number; exports: string[]; undo: Story[]; redo: Story[] };
+const Snapshots = z.array(StorySchema);
 
 const isMissing = (e: unknown) => (e as NodeJS.ErrnoException)?.code === 'ENOENT';
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -39,9 +40,10 @@ export class StoryStore {
   apply(cmd: Command): Promise<Story> {
     return this.enqueue(async () => {
       const current = await this.read();
-      const next = { ...applyCommand(current, cmd, randomUUID), rev: current.rev + 1 };
       const history = await this.readHistory();
-      await this.writeHistory({ undo: capped([...history.undo, current]), redo: [] });
+      const rev = Math.max(current.rev, history.rev) + 1;
+      const next = { ...applyCommand(current, cmd, randomUUID), rev };
+      await this.writeHistory({ rev, exports: next.exports, undo: capped([...history.undo, current]), redo: [] });
       await this.writeStory(next);
       return next;
     });
@@ -55,6 +57,8 @@ export class StoryStore {
       const current = await this.read();
       if (current.exports.includes(fileName)) return current;
       const next = { ...current, exports: [...current.exports, fileName] };
+      const history = await this.readHistory();
+      await this.writeHistory({ ...history, exports: next.exports });
       await this.writeStory(next);
       return next;
     });
@@ -62,13 +66,14 @@ export class StoryStore {
 
   private step(from: 'undo' | 'redo', to: 'undo' | 'redo'): Promise<Story | null> {
     return this.enqueue(async () => {
+      const current = await this.read();
       const history = await this.readHistory();
       const snapshot = history[from].pop();
       if (!snapshot) return null;
-      const current = await this.read();
       history[to] = capped([...history[to], current]);
-      const next = { ...snapshot, rev: current.rev + 1, exports: current.exports };
-      await this.writeHistory(history);
+      const rev = Math.max(current.rev, history.rev) + 1;
+      const next = { ...snapshot, rev, exports: current.exports };
+      await this.writeHistory({ ...history, rev, exports: current.exports });
       await this.writeStory(next);
       return next;
     });
@@ -96,18 +101,27 @@ export class StoryStore {
     const history = await this.readHistory();
     const snapshot = history.undo.pop();
     if (!snapshot) return emptyStory(path.basename(path.resolve(this.roots.activityDir)));
-    const restored = { ...snapshot, rev: snapshot.rev + 2 };
-    await this.writeHistory(history);
+    const rev = history.rev + 1;
+    const exports = [...new Set([...history.exports, ...snapshot.exports])];
+    const restored = { ...snapshot, rev, exports };
+    await this.writeHistory({ ...history, rev, exports });
     await this.writeStory(restored);
     return restored;
   }
 
   private async readHistory(): Promise<History> {
+    let raw: unknown;
     try {
-      return HistorySchema.parse(JSON.parse(await fs.readFile(this.historyPath, 'utf8')));
+      raw = JSON.parse(await fs.readFile(this.historyPath, 'utf8'));
     } catch {
-      return { undo: [], redo: [] };
+      return { rev: 0, exports: [], undo: [], redo: [] };
     }
+    const obj = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+    const undo = Snapshots.safeParse(obj.undo).data ?? [];
+    const redo = Snapshots.safeParse(obj.redo).data ?? [];
+    const exports = z.array(z.string()).safeParse(obj.exports).data ?? [];
+    const rev = Number.isInteger(obj.rev) ? (obj.rev as number) : Math.max(0, ...undo.map(x => x.rev), ...redo.map(x => x.rev));
+    return { rev, exports, undo, redo };
   }
 
   private writeStory(story: Story) { return this.atomicWrite(this.storyPath, story, story); }
