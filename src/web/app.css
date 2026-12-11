@@ -1220,41 +1220,117 @@ ol {
 
 .focus-drag {
   position: absolute;
-  z-index: 1;
-  cursor: move;
+  z-index: 3;
+  cursor: grab;
   touch-action: none;
+}
+.focus-drag:active {
+  cursor: grabbing;
 }
 .label-layer {
   position: absolute;
-  z-index: 2;
+  z-index: 4;
   pointer-events: none;
 }
-.label-handle {
+.label-handle,
+.label-frame {
   position: absolute;
+  transition: left 160ms var(--ease-out), top 160ms var(--ease-out), width 160ms var(--ease-out), height 160ms var(--ease-out), transform 160ms var(--ease-out);
+}
+.label-handle {
   padding: 0;
-  border: 1.5px dashed rgba(255, 255, 255, 0.9);
-  border-radius: var(--radius-thumb);
-  outline: 1.5px dashed rgba(29, 43, 36, 0.55);
-  outline-offset: 0;
+  border: 1.5px dashed transparent;
+  border-radius: 4px;
   background: transparent;
-  cursor: grab;
-  touch-action: none;
+  cursor: move;
   pointer-events: auto;
+  touch-action: none;
 }
 .label-handle:hover {
-  border-style: solid;
-  outline-style: solid;
+  border-color: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
 }
 .label-handle[aria-pressed='true'] {
-  border: 2px solid #ffffff;
-  outline: 2px solid var(--blue-tee);
+  border: 1.5px solid var(--pick);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.7);
 }
-.label-handle:active {
+.label-handle:active:not(:disabled) {
+  transform: inherit; /* 누르는 동안 줄어들지 않는다(자리와 기울기는 인라인 값) */
+}
+.label-frame {
+  pointer-events: none;
+  animation: fade-in var(--t-fast) ease both;
+}
+/* 네 모서리의 크기 손잡이 */
+.label-grip {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin: -6px;
+  padding: 0;
+  border: 1.5px solid var(--pick);
+  border-radius: 50%;
+  background: #fff;
+  pointer-events: auto;
+  touch-action: none;
+  animation: pop-in 180ms cubic-bezier(0.3, 1.5, 0.5, 1) both;
+}
+.label-grip:hover {
+  transform: scale(1.35);
+  background: var(--pick);
+}
+.label-grip.is-nw { left: 0; top: 0; cursor: nwse-resize; }
+.label-grip.is-ne { left: 100%; top: 0; cursor: nesw-resize; }
+.label-grip.is-sw { left: 0; top: 100%; cursor: nesw-resize; }
+.label-grip.is-se { left: 100%; top: 100%; cursor: nwse-resize; }
+/* 위쪽의 돌리기 손잡이: 가는 줄로 이어져 있다 */
+.label-turn {
+  position: absolute;
+  left: 50%;
+  top: -30px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-left: -10px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--pick);
+  color: #fff;
+  cursor: grab;
+  pointer-events: auto;
+  touch-action: none;
+  animation: pop-in 200ms cubic-bezier(0.3, 1.5, 0.5, 1) 40ms both;
+}
+.label-turn::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 1.5px;
+  height: 10px;
+  margin-left: -0.75px;
+  background: var(--pick);
+}
+.label-turn:hover {
+  transform: scale(1.15);
+}
+.label-turn:active {
   cursor: grabbing;
 }
-.label-handle:focus-visible {
-  outline: 3px solid var(--blue-tee);
-  outline-offset: 0;
+/* 종이 위의 글자와 사진: 놓거나 단추·키로 바꾼 값은 그 자리로 부드럽게 간다. 손으로 끄는 동안(is-live)은 바로 따라온다. */
+.paper .label {
+  transition: left 160ms var(--ease-out), top 160ms var(--ease-out), font-size 160ms var(--ease-out), transform 160ms var(--ease-out), color var(--t-fast) ease;
+}
+.paper figure img {
+  transition: object-position 160ms var(--ease-out);
+}
+.paper-box.is-live .paper .label,
+.paper-box.is-live .paper figure img,
+.paper-box.is-live .label-handle,
+.paper-box.is-live .label-frame {
+  transition: none;
 }
 
 /* ---------- 도구 띠와 작은 판 ---------- */

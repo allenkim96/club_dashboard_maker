@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Command } from '../../src/core/commands';
@@ -7,7 +7,7 @@ import type { AssetInfo } from '../../src/core/library';
 import type { AssetRef, Label, LayoutKind, PhotoItem, Story } from '../../src/core/types';
 import { assetKey, type RenderCtx } from '../../src/render/StoryView';
 import { focusAfterDrag } from '../../src/web/FocusDrag';
-import { clampLabelCenter, LabelLayer } from '../../src/web/LabelLayer';
+import { clampLabelCenter, LabelLayer, resizedLabel, rotatedLabel } from '../../src/web/LabelLayer';
 import { StoryPane, type Selection } from '../../src/web/StoryPane';
 
 const ref = (p: string): AssetRef => ({ root: 'activity', path: p });
@@ -233,5 +233,91 @@ describe('overlays on the paper', () => {
     // 세로 사진이 넓은 칸에: 세로로 넘친다. 위로 끌면 아래가 더 보인다.
     // 600×300 칸, 1:2 사진: 세로 1200px로 그려져 900px 넘친다.
     expect(focusAfterDrag({ x: 0.5, y: 0.5 }, 0, -90, 600, 300, 0.5)).toEqual({ x: 0.5, y: 0.6 });
+  });
+
+  test('resizedLabel scales by the distance ratio and clamps to 20..96', () => {
+    expect(resizedLabel({ size: 34 }, 100, 200)).toBe(68);
+    expect(resizedLabel({ size: 34 }, 100, 1000)).toBe(96);
+    expect(resizedLabel({ size: 34 }, 100, 10)).toBe(20);
+    expect(resizedLabel({ size: 34 }, 0, 50)).toBe(34); // 가운데를 잡았으면 그대로
+  });
+
+  test('rotate stops at 45', () => {
+    expect(rotatedLabel({ rotate: -12 }, 0, 90)).toBe(45);
+    expect(rotatedLabel({ rotate: -12 }, 0, -90)).toBe(-45);
+    expect(rotatedLabel({ rotate: -12 }, 10, 30)).toBe(8);
+    expect(rotatedLabel({ rotate: 0 }, 170, -170)).toBe(20); // 180도를 넘어가도 가까운 쪽으로
+  });
+
+  test('only the selected label carries the resize and rotate handles', () => {
+    renderPane(makeStory(), { blockId: 'p1', itemId: 'i1' });
+    expect(screen.queryAllByRole('button', { name: '글자 크기 바꾸기' })).toHaveLength(0);
+    cleanup();
+    renderPane(makeStory(), { blockId: 'p1', itemId: 'i1', labelId: 'L1' });
+    expect(screen.getAllByRole('button', { name: '글자 크기 바꾸기' })).toHaveLength(4);
+    expect(screen.getByRole('button', { name: '글자 기울이기' })).toBeTruthy();
+  });
+
+  test('dragging a corner handle previews, then commits one updateLabel with size', () => {
+    const { run } = renderPane(makeStory(), { blockId: 'p1', itemId: 'i1', labelId: 'L1' });
+    const layer = document.querySelector('.label-layer') as HTMLElement;
+    layer.getBoundingClientRect = () => rectOf(400, 800); // 글자 가운데는 (200, 400)
+    const grip = screen.getAllByRole('button', { name: '글자 크기 바꾸기' })[3]!;
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 230, clientY: 440 }); // 가운데에서 50
+    fireEvent.pointerMove(grip, { pointerId: 1, clientX: 260, clientY: 480 }); // 100: 두 배
+    const drawn = document.querySelector('.paper .label[data-label-id="L1"]') as HTMLElement;
+    expect(drawn.style.fontSize).toBe('68px');
+    expect(run).not.toHaveBeenCalled();
+    fireEvent.pointerUp(grip, { pointerId: 1, clientX: 260, clientY: 480 });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith({ type: 'updateLabel', blockId: 'p1', itemId: 'i1', labelId: 'L1', patch: { size: 68 } });
+  });
+
+  test('a corner press without movement sends nothing', () => {
+    const { run } = renderPane(makeStory(), { blockId: 'p1', itemId: 'i1', labelId: 'L1' });
+    (document.querySelector('.label-layer') as HTMLElement).getBoundingClientRect = () => rectOf(400, 800);
+    const grip = screen.getAllByRole('button', { name: '글자 크기 바꾸기' })[0]!;
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 170, clientY: 360 });
+    fireEvent.pointerUp(grip, { pointerId: 1, clientX: 170, clientY: 360 });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  test('resize near the edge pulls the centre in', () => {
+    const onCommit = vi.fn();
+    const near = label('L1', { x: 0.9, y: 0.5, rotate: 0, size: 30 });
+    render(
+      <LabelLayer style={{}} blockId="p1" labels={[near]} sizes={{ L1: { w: 80, h: 40 } }} scale={1} selectedId="L1" onSelect={vi.fn()} onPreview={vi.fn()} onCommit={onCommit} />,
+    );
+    (document.querySelector('.label-layer') as HTMLElement).getBoundingClientRect = () => rectOf(400, 300); // 가운데는 (360, 150)
+    const grip = screen.getAllByRole('button', { name: '글자 크기 바꾸기' })[3]!;
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 390, clientY: 190 }); // 50
+    fireEvent.pointerUp(grip, { pointerId: 1, clientX: 420, clientY: 230 }); // 100: 두 배 → 60px, 상자 160×80
+    // 반쪽 폭 80px: 가운데는 320/400 = 0.8까지만
+    expect(onCommit).toHaveBeenCalledWith('L1', { size: 60, x: 0.8 });
+  });
+
+  test('dragging the rotate handle commits rotate, stopping at 45', () => {
+    const { run } = renderPane(makeStory(), { blockId: 'p1', itemId: 'i1', labelId: 'L1' });
+    (document.querySelector('.label-layer') as HTMLElement).getBoundingClientRect = () => rectOf(400, 800);
+    const turn = screen.getByRole('button', { name: '글자 기울이기' });
+    fireEvent.pointerDown(turn, { button: 0, pointerId: 1, clientX: 200, clientY: 300 }); // 바로 위(-90도)
+    fireEvent.pointerUp(turn, { pointerId: 1, clientX: 400, clientY: 400 }); // 오른쪽(0도): +90
+    expect(run).toHaveBeenCalledWith({ type: 'updateLabel', blockId: 'p1', itemId: 'i1', labelId: 'L1', patch: { rotate: 45 } });
+  });
+
+  test('] tilts the selected label by one degree and sends one updateLabel after a pause', async () => {
+    vi.useFakeTimers();
+    try {
+      const { run } = renderPane(makeStory(), { blockId: 'p1', itemId: 'i1', labelId: 'L1' });
+      fireEvent.keyDown(document, { key: ']' });
+      fireEvent.keyDown(document, { key: ']' });
+      fireEvent.keyDown(document, { key: '[' });
+      expect(run).not.toHaveBeenCalled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(run).toHaveBeenCalledWith({ type: 'updateLabel', blockId: 'p1', itemId: 'i1', labelId: 'L1', patch: { rotate: -11, x: 0.5, y: 0.5 } });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

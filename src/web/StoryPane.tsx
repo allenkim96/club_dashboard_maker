@@ -10,7 +10,7 @@ import { DropSlot, TextEntry } from './DropSlot';
 import { effectiveLayout, FocusDrag, itemAspect } from './FocusDrag';
 import { Icon } from './Icon';
 import { clampLabelCenter, LabelLayer } from './LabelLayer';
-import { barPosition } from './fields';
+import { barPosition, TILT } from './fields';
 import { EASE_OUT, flyPhoto, reducedMotion, slideFrom } from './motion';
 import { Toolbar } from './Toolbar';
 
@@ -161,6 +161,7 @@ export function StoryPane(props: {
   const [railTarget, setRailTarget] = useState<number | null>(null);
   const [near, setNear] = useState<number | null>(null);
   const [dragPreview, setDragPreview] = useState<Command | null>(null);
+  const [live, setLive] = useState(false); // 손으로 끄는 중: 종이의 글자와 사진이 늦지 않고 바로 따라온다
   const settle = useRef<{ before: Set<string>; also: string | null; items: Set<string> } | null>(null);
   const nudge = useRef<{ cmd: LabelMove; timer: ReturnType<typeof setTimeout> } | null>(null);
 
@@ -358,16 +359,21 @@ export function StoryPane(props: {
   }, [props.insertRequest]);
 
   // ---------- 키보드: 지우기, 옮기기, 글자 옮기기, 고른 것 풀기 ----------
-  function nudgeLabel(sel: NonNullable<Selection>, label: Label, dx: number, dy: number) {
+  /** 화살표: 자리를 조금, [ ]: 기울기를 1도. 쉬면 모은 것을 한 번의 명령으로 보낸다. */
+  function nudgeLabel(sel: NonNullable<Selection>, label: Label, dx: number, dy: number, turn = 0) {
     const prev = nudge.current && nudge.current.cmd.labelId === sel.labelId ? nudge.current.cmd.patch : null;
     const base = { x: prev?.x ?? label.x, y: prev?.y ?? label.y };
+    const rotate = Math.min(TILT.max, Math.max(TILT.min, (prev?.rotate ?? label.rotate) + turn));
     if (nudge.current) clearTimeout(nudge.current.timer);
     // 끌기와 같이: 잰 글자 상자가 사진 안에 머무는 자리에서 멈춘다.
     const box = geo.items[sel.itemId!];
     const size = geo.labels[label.id] ?? { w: 0, h: 0 };
     const cmd: LabelMove = {
       type: 'updateLabel', blockId: sel.blockId, itemId: sel.itemId!, labelId: sel.labelId!,
-      patch: clampLabelCenter({ x: base.x + dx, y: base.y + dy }, size, label.rotate, { w: box?.w ?? 0, h: box?.h ?? 0 }),
+      patch: {
+        ...(rotate !== label.rotate ? { rotate } : {}),
+        ...clampLabelCenter({ x: base.x + dx, y: base.y + dy }, size, rotate, { w: box?.w ?? 0, h: box?.h ?? 0 }),
+      },
     };
     setDragPreview(cmd);
     nudge.current = { cmd, timer: setTimeout(flushNudge, NUDGE_SETTLE_MS) };
@@ -405,6 +411,11 @@ export function StoryPane(props: {
         e.preventDefault();
         const step = e.shiftKey ? NUDGE_BIG : NUDGE;
         move(sel, f.label, dir[0]! * step, dir[1]! * step);
+        return;
+      }
+      if ((e.key === '[' || e.key === ']') && f?.label && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        move(sel, f.label, 0, 0, e.key === ']' ? 1 : -1);
       }
     };
     document.addEventListener('keydown', onKey);
@@ -579,7 +590,7 @@ export function StoryPane(props: {
           onDragTarget={setRailTarget}
         />
         <div
-          className={`paper-box${drop !== null ? ' is-dragging' : ''}`}
+          className={`paper-box${drop !== null ? ' is-dragging' : ''}${live ? ' is-live' : ''}`}
           style={{ width: `${paperW}px`, height: `${geo.total * s}px` }}
           onDragOver={(e) => over(e, targetAt(e))}
           onDragLeave={leave}
@@ -614,8 +625,14 @@ export function StoryPane(props: {
               scale={s}
               aspect={itemAspect(docItem, ctx.assets)}
               focus={docItem.focus}
-              onPreview={(focus) => setDragPreview(focus && { type: 'setFocus', blockId: docBlock.id, itemId: docItem.id, focus })}
-              onCommit={(focus) => commitPreview({ type: 'setFocus', blockId: docBlock.id, itemId: docItem.id, focus })}
+              onPreview={(focus) => {
+                setLive(focus !== null);
+                setDragPreview(focus && { type: 'setFocus', blockId: docBlock.id, itemId: docItem.id, focus });
+              }}
+              onCommit={(focus) => {
+                setLive(false);
+                commitPreview({ type: 'setFocus', blockId: docBlock.id, itemId: docItem.id, focus });
+              }}
             />
           )}
           {docBlock && docItem && shownItem && itemStyle && (
@@ -627,8 +644,14 @@ export function StoryPane(props: {
               scale={s}
               selectedId={selected?.labelId}
               onSelect={(labelId) => onSelect({ blockId: docBlock.id, itemId: docItem.id, labelId })}
-              onPreview={(labelId, at) => setDragPreview(at && { type: 'updateLabel', blockId: docBlock.id, itemId: docItem.id, labelId, patch: at })}
-              onCommit={(labelId, at) => commitPreview({ type: 'updateLabel', blockId: docBlock.id, itemId: docItem.id, labelId, patch: at })}
+              onPreview={(labelId, patch) => {
+                setLive(patch !== null);
+                setDragPreview(patch && { type: 'updateLabel', blockId: docBlock.id, itemId: docItem.id, labelId, patch });
+              }}
+              onCommit={(labelId, patch) => {
+                setLive(false);
+                commitPreview({ type: 'updateLabel', blockId: docBlock.id, itemId: docItem.id, labelId, patch });
+              }}
             />
           )}
 
