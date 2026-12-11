@@ -8,7 +8,7 @@ import {
 } from '../../src/core/export';
 import { computeLayout } from '../../src/core/layout';
 import { listAssets } from '../../src/core/library';
-import { outputDir, toolDir, userDir } from '../../src/core/paths';
+import { cutsDir, outputDir, toolDir, userDir } from '../../src/core/paths';
 import { StoryStore } from '../../src/core/store';
 import type { Block, PhotoItem, Story } from '../../src/core/types';
 import { makeClub } from '../helpers/fixtures';
@@ -309,6 +309,48 @@ describe('shootBlocks', () => {
     expect(files.reduce((n, f) => n + f.height, 0)).toBe(60 * one);
     expect(Date.now() - started).toBeLessThan(EXPORT_TIMEOUT_MS);
   }, 300_000);
+
+  test('export: a sequence block is shot at layout height + 24, and a missing cut is reported', async () => {
+    const c = await club({ photos: [{ name: '사진 하나.jpg', width: 800, height: 600, color: '#888888' }] });
+    const dir = cutsDir(c.roots.activityDir);
+    await fs.mkdir(dir, { recursive: true });
+    const colors = ['#C0392B', '#2471A3', '#229954', '#D4AC0D', '#7D3C98'];
+    const names = colors.map((_, i) => `스윙 영상-abc123-f${String(i * 12).padStart(5, '0')}.jpg`);
+    const rel = (n: string) => `등록/_도구/컷/${n}`;
+    // 세로 컷 다섯 개 가운데 넷째(인덱스 3)는 파일이 없다
+    for (const [i, n] of names.entries()) {
+      if (i === 3) continue;
+      await fs.writeFile(path.join(dir, n), await sharp({ create: { width: 180, height: 320, channels: 3, background: colors[i]! } }).jpeg({ quality: 95 }).toBuffer());
+    }
+    const seq: Block = {
+      id: 's1', type: 'sequence', video: { root: 'activity', path: '스윙 영상.mp4' },
+      cuts: names.map((n, i) => ({ id: `c${i}`, src: { root: 'activity', path: rel(n) }, t: (i * 12) / 30 })),
+    };
+    const s = story([textBlock('t1'), seq, { id: 'p1', type: 'photos', layout: 'auto', items: [item('i1', '없는 사진.jpg')] }]);
+    const { shots, missing } = await shootStory(s, c.roots);
+    expect(shots.map((x) => x.blockId)).toEqual(['t1', 's1', 'p1']);
+    expect(missing).toEqual([{ root: 'activity', path: rel(names[3]!) }, { root: 'activity', path: '없는 사진.jpg' }]);
+
+    const layout = computeLayout([180 / 320, 180 / 320, 180 / 320, 4 / 3, 180 / 320], 'row', 1200);
+    const x = shots[1]!;
+    const meta = await sharp(x.png).metadata();
+    expect([meta.width, meta.height]).toEqual([1200, layout.height + 24]);
+    expect(x.height).toBe(layout.height + 24);
+    expect(layout.rects.at(-1)!.x + layout.rects.at(-1)!.w).toBe(1200);
+    for (const [i, r] of layout.rects.entries()) {
+      const top = 12 + 2;
+      const bottom = 12 + r.h - 3;
+      const want = i === 3 ? [0xEE, 0xEE, 0xEE] : hexRgb(colors[i]!);
+      // 각 컷은 제 칸을 가장자리까지 채운다: 틈도, 둥근 모서리도 없다
+      for (const [px, py] of [[r.x + 1, top], [r.x + r.w - 2, top], [r.x + 1, bottom], [r.x + r.w - 2, bottom], [r.x + Math.floor(r.w / 2), 12 + Math.floor(r.h / 2)]] as const) {
+        if (i === 3 && py !== top) continue; // 빈 자리의 가운데·아래에는 글자가 있다
+        expect(near(await pixel(x.png, px, py), want), `cut ${i} at ${px},${py}`).toBe(true);
+      }
+    }
+    // 블록 위아래 여백은 흰색이다
+    expect(near(await pixel(x.png, 600, 5), [255, 255, 255], 2)).toBe(true);
+    expect(near(await pixel(x.png, 600, layout.height + 18), [255, 255, 255], 2)).toBe(true);
+  }, 60_000);
 
   test('shootBlocks with no blocks returns no shots and compose rejects', async () => {
     const c = await club();

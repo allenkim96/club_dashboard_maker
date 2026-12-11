@@ -8,8 +8,12 @@ export type PhotoItem = { id: string; src: AssetRef; focus: { x: number; y: numb
 export type LayoutKind = 'auto' | 'row' | 'column' | 'bigTop' | 'grid' | 'half';
 export type TextBlock = { id: string; type: 'text'; paragraphs: string[] };
 export type PhotosBlock = { id: string; type: 'photos'; items: PhotoItem[]; layout: LayoutKind; title?: Overlay };
+/** 영상에서 뽑은 컷 하나. src는 '등록/_도구/컷/<이름>', t는 영상 안의 시각(초, 소수 셋째 자리). */
+export type SequenceCut = { id: string; src: AssetRef; t: number };
+/** 한 영상의 컷 4~6개를 시각 순서로 틈 없이 한 줄에 놓는다. */
+export type SequenceBlock = { id: string; type: 'sequence'; video: AssetRef; cuts: SequenceCut[]; title?: Overlay };
 export type LogoBlock = { id: string; type: 'logo' };
-export type Block = TextBlock | PhotosBlock | LogoBlock;
+export type Block = TextBlock | PhotosBlock | SequenceBlock | LogoBlock;
 export type Story = { version: 1; rev: number; title: string; width: number; blocks: Block[]; exports: string[] };
 
 const AssetRefSchema = z.object({ root: z.enum(['activity', 'club']), path: z.string() });
@@ -32,6 +36,13 @@ const BlockSchema = z.discriminatedUnion('type', [
     type: z.literal('photos'),
     items: z.array(PhotoItemSchema),
     layout: z.enum(['auto', 'row', 'column', 'bigTop', 'grid', 'half']),
+    title: OverlaySchema.optional(),
+  }),
+  z.object({
+    id: z.string(),
+    type: z.literal('sequence'),
+    video: AssetRefSchema,
+    cuts: z.array(z.object({ id: z.string(), src: AssetRefSchema, t: z.number() })),
     title: OverlaySchema.optional(),
   }),
   z.object({ id: z.string(), type: z.literal('logo') }),

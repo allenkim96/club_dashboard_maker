@@ -137,12 +137,12 @@ async function renderContext(story: Story, roots: Roots): Promise<{ story: Story
   return { story: { ...story, blocks: withLogo }, ctx: { assets, urlFor: refUrl, logoUrl }, allowed };
 }
 
-/** 이야기의 사진 칸이 가리키는 경로를 순서대로(같은 것은 한 번) 모은다. */
+/** 이야기의 사진 칸과 연속 컷이 가리키는 경로를 순서대로(같은 것은 한 번) 모은다. */
 function storyPhotoRefs(story: Story): AssetRef[] {
   const seen = new Map<string, AssetRef>();
   for (const b of story.blocks) {
-    if (b.type !== 'photos') continue;
-    for (const it of b.items) if (!seen.has(assetKey(it.src))) seen.set(assetKey(it.src), it.src);
+    const refs = b.type === 'photos' ? b.items.map((it) => it.src) : b.type === 'sequence' ? b.cuts.map((c) => c.src) : [];
+    for (const r of refs) if (!seen.has(assetKey(r))) seen.set(assetKey(r), r);
   }
   return [...seen.values()];
 }
@@ -152,7 +152,7 @@ export async function shootBlocks(story: Story, roots: Roots): Promise<Shot[]> {
 }
 
 /**
- * 블록마다 한 장씩 찍는다. missing: 이야기의 사진 가운데 목록에 없거나, 읽거나 그리지 못한 것(이야기 순서).
+ * 블록마다 한 장씩 찍는다. missing: 이야기의 사진·컷 가운데 목록에 없거나, 읽거나 그리지 못한 것(이야기 순서).
  * 그런 사진은 화면과 같은 회색 칸으로 남는다. 저장 전에 알리기 위해 돌려준다.
  */
 export async function shootStory(story: Story, roots: Roots): Promise<{ shots: Shot[]; missing: AssetRef[] }> {

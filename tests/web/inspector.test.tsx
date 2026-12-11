@@ -422,3 +422,47 @@ describe('overlays on the paper', () => {
     expect(focusAfterDrag({ x: 0.5, y: 0.5 }, 0, -90, 600, 300, 0.5)).toEqual({ x: 0.5, y: 0.6 });
   });
 });
+
+describe('sequence block on screen (read-only for now)', () => {
+  const cutName = (i: number) => `등록/_도구/컷/스윙-abc123-f${String(i * 10).padStart(5, '0')}.jpg`;
+  const cutInfo = (i: number): AssetInfo => ({
+    ref: ref(cutName(i)), aliases: [], kind: 'cut', name: cutName(i), bytes: 10, width: 1080, height: 1920, takenAt: null, topLuma: 0.2,
+  });
+  const seqCtx: RenderCtx = { ...ctx, assets: new Map([...ctx.assets, ...[0, 1, 2, 3].map((i) => [assetKey(ref(cutName(i))), cutInfo(i)] as const)]) };
+  const seqStory = (): Story => ({
+    ...makeStory(),
+    blocks: [
+      ...makeStory().blocks,
+      {
+        id: 's1', type: 'sequence', video: ref('스윙.mp4'), title: { text: '1조 스윙', color: 'auto', size: 34 },
+        cuts: [0, 1, 2, 3].map((i) => ({ id: `c${i}`, src: ref(cutName(i)), t: i / 3 })),
+      },
+    ],
+  });
+
+  test('clicking a cut selects the whole sequence block, and Delete removes the block', async () => {
+    const user = userEvent.setup();
+    const run = vi.fn(async (_cmd: Command) => {});
+    const onSelect = vi.fn();
+    const { rerender } = render(<StoryPane story={seqStory()} ctx={seqCtx} selected={null} onSelect={onSelect} run={run} />);
+    expect(document.querySelectorAll('.paper section[data-block-id="s1"] figure img')).toHaveLength(4);
+    await user.click(document.querySelector('.paper figure[data-cut-id="c2"]') as HTMLElement);
+    expect(onSelect).toHaveBeenLastCalledWith({ blockId: 's1' });
+    rerender(<StoryPane story={seqStory()} ctx={seqCtx} selected={{ blockId: 's1' }} onSelect={onSelect} run={run} />);
+    expect(document.querySelector('.mark-selected')).not.toBeNull();
+    await user.keyboard('{Delete}');
+    expect(run).toHaveBeenCalledWith({ type: 'removeBlock', blockId: 's1' });
+  });
+
+  test('the inspector shows the block title fields and a delete button, and nothing for layout', async () => {
+    const user = userEvent.setup();
+    const { run } = renderInspector(seqStory(), { blockId: 's1' });
+    expect(screen.getByRole('heading', { name: '연속 컷' })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: '배치' })).toBeNull();
+    expect(screen.queryByText('글자 추가')).toBeNull();
+    await user.click(screen.getByRole('button', { name: '연속 컷 지우기' }));
+    expect(run).toHaveBeenCalledWith({ type: 'removeBlock', blockId: 's1' });
+    // 사진 묶음과 같은 회원 칸이 있다
+    expect(screen.getAllByText('Allen').length).toBeGreaterThan(0);
+  });
+});

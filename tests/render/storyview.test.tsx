@@ -2,7 +2,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { JSDOM } from 'jsdom';
 import { describe, expect, test } from 'vitest';
 import type { AssetInfo } from '../../src/core/library';
-import type { AssetRef, Block, PhotoItem, Story } from '../../src/core/types';
+import { computeLayout } from '../../src/core/layout';
+import type { AssetRef, Block, PhotoItem, SequenceBlock, Story } from '../../src/core/types';
 import { StoryView, assetKey, resolveTitleColor, type RenderCtx } from '../../src/render/StoryView';
 import { renderStoryHtml } from '../../src/render/html';
 
@@ -157,6 +158,76 @@ describe('StoryView', () => {
     expect(html).not.toContain('<b>x</b>');
   });
 
+  describe('sequence', () => {
+    const vid = ref('영상/스윙.mp4');
+    const cutPath = (i: number) => `등록/_도구/컷/스윙-abc123-f${String(i * 10).padStart(5, '0')}.jpg`;
+    const sequenceOf = (n: number, extra: Partial<SequenceBlock> = {}): SequenceBlock => ({
+      id: 's1', type: 'sequence', video: vid,
+      cuts: Array.from({ length: n }, (_, i) => ({ id: `c${i}`, src: ref(cutPath(i)), t: i / 3 })), ...extra,
+    });
+
+    test('sequence: five portrait cuts in one row, equal heights, no gaps', () => {
+      const infos = Array.from({ length: 5 }, (_, i) => info(cutPath(i), 1080, 1920));
+      const container = view(storyOf([sequenceOf(5)], 1200), ctxOf(infos));
+      const section = container.querySelector('section[data-block-id="s1"]') as HTMLElement;
+      expect(section.getAttribute('data-block-type')).toBe('sequence');
+      expect(section.classList.contains('sequence')).toBe(true);
+      const cuts = container.querySelectorAll('.sequence figure');
+      expect([...cuts].map((f) => (f as HTMLElement).style.width)).toEqual(['239px', '239px', '239px', '239px', '244px']);   // computeLayout 'row' 그대로
+      expect((container.querySelector('.sequence .photos') as HTMLElement).style.height).toBe('426px');
+      expect((container.querySelector('.sequence .photos') as HTMLElement).style.width).toBe('1200px');
+      const figs = [...cuts] as HTMLElement[];
+      expect(figs.every((f) => f.style.height === '426px' && f.style.top === '0px')).toBe(true);
+      // 틈 없이: 다음 컷은 앞 컷이 끝나는 곳에서 시작하고, 마지막 컷은 폭 끝에서 끝난다
+      const lefts = figs.map((f) => parseInt(f.style.left, 10));
+      const widths = figs.map((f) => parseInt(f.style.width, 10));
+      expect(lefts).toEqual([0, 239, 478, 717, 956]);
+      expect(lefts[4]! + widths[4]!).toBe(1200);
+      expect(figs.map((f) => f.getAttribute('data-cut-id'))).toEqual(['c0', 'c1', 'c2', 'c3', 'c4']);
+      expect(figs.map((f) => f.querySelector('img')!.getAttribute('src'))).toEqual(Array.from({ length: 5 }, (_, i) => `/img/activity/${cutPath(i)}`));
+      // 사진 칸이 아니다: 화면에서 눌러도 사진 하나가 아니라 블록 전체를 고른다
+      expect(container.querySelector('.sequence figure[data-item-id]')).toBeNull();
+    });
+
+    test('sequence title sits top-left across the cuts and picks white on dark cuts', () => {
+      const dark = Array.from({ length: 4 }, (_, i) => info(cutPath(i), 1080, 1920, 0.1));
+      const title = { text: '1조 스윙', color: 'auto', size: 34 };
+      const d = view(storyOf([sequenceOf(4, { title })], 1200), ctxOf(dark));
+      const el = d.querySelector('.sequence .title') as HTMLElement;
+      expect(el.textContent).toBe('1조 스윙');
+      expect(el.parentElement!.classList.contains('photos')).toBe(true); // 컷 하나가 아니라 줄 전체 위에 얹힌다
+      expect(el.closest('figure')).toBeNull();
+      expect(el.style.color).toBe('rgb(255, 255, 255)');
+      expect(el.style.fontSize).toBe('34px');
+      expect(el.style.maxWidth).toBe('1168px'); // 블록 폭 - 32
+      expect(el.style.textShadow).not.toBe('');
+      const bright = Array.from({ length: 4 }, (_, i) => info(cutPath(i), 1080, 1920, 0.95));
+      expect((view(storyOf([sequenceOf(4, { title })], 1200), ctxOf(bright)).querySelector('.sequence .title') as HTMLElement).style.color)
+        .toBe('rgb(17, 17, 17)');
+      const fixed = view(storyOf([sequenceOf(4, { title: { ...title, color: '#F2792B' } })], 1200), ctxOf(dark));
+      expect((fixed.querySelector('.sequence .title') as HTMLElement).style.color).toBe('rgb(242, 121, 43)');
+      expect(view(storyOf([sequenceOf(4)], 1200), ctxOf(dark)).querySelector('.sequence .title')).toBeNull();
+    });
+
+    test('missing cut draws the placeholder', () => {
+      const infos = [0, 1, 3].map((i) => info(cutPath(i), 1080, 1920));
+      const d = view(storyOf([sequenceOf(4)], 1200), ctxOf(infos));
+      const figs = [...d.querySelectorAll('.sequence figure')] as HTMLElement[];
+      expect(figs).toHaveLength(4);
+      const missing = figs[2]!;
+      expect(missing.classList.contains('missing')).toBe(true);
+      expect(missing.querySelector('img')).toBeNull();
+      expect(missing.textContent).toContain(cutPath(2).split('/').pop()!);
+      expect(missing.textContent).toContain('사진을 찾을 수 없습니다');
+      expect(figs.filter((f) => f.classList.contains('missing'))).toHaveLength(1);
+      // 빈 자리는 사진처럼 4:3 비율로 줄에 들어간다
+      const aspects = [1080 / 1920, 1080 / 1920, 4 / 3, 1080 / 1920];
+      const layout = computeLayout(aspects, 'row', 1200);
+      expect(figs.map((f) => f.style.width)).toEqual(layout.rects.map((r) => `${r.w}px`));
+      expect((d.querySelector('.sequence .photos') as HTMLElement).style.height).toBe(`${layout.height}px`);
+    });
+  });
+
   test('root has fixed width and story title is not drawn', () => {
     const story = { ...storyOf([{ id: 't1', type: 'text', paragraphs: ['a'] }], 1000), title: '출력파일이름' };
     const d = view(story, ctxOf([]));
@@ -198,6 +269,13 @@ describe('story.css wrapping rules', () => {
       expect(rule(sel), sel).toContain('word-break: keep-all');
       expect(rule(sel), sel).toContain('overflow-wrap: anywhere');
     }
+  });
+
+  test('sequence cuts have square corners and no gap', () => {
+    const cut = rule('.story .sequence figure');
+    expect(cut).toContain('border-radius: 0');
+    expect(cut).toContain('margin: 0');
+    expect(cut).toContain('border: 0');
   });
 
   test('consecutive paragraphs are one blank line apart', () => {

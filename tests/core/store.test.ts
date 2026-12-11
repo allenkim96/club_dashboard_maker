@@ -133,6 +133,52 @@ test.each([
   expect(await fs.readdir(toolDir(roots.activityDir))).toEqual(before);
 });
 
+test('a story with a sequence block loads; an unknown block type is still refused', async () => {
+  const cutRef = (f: number) => ({ root: 'activity', path: `등록/_도구/컷/스윙 1-abc123-f${String(f).padStart(5, '0')}.jpg` });
+  const sequence = {
+    id: 's1', type: 'sequence', video: { root: 'activity', path: '영상/스윙 1.mp4' },
+    cuts: [10, 20, 30, 40, 50].map((f, i) => ({ id: `c${i}`, src: cutRef(f), t: Math.round((f / 30) * 1000) / 1000 })),
+    title: { text: '1조 스윙', color: 'auto', size: 34 },
+  };
+  const doc = { version: 1, rev: 3, title: 't', width: 1200, blocks: [{ id: 't1', type: 'text', paragraphs: ['안녕'] }, sequence], exports: [] };
+  await fs.mkdir(toolDir(roots.activityDir), { recursive: true });
+  await fs.writeFile(storyFile(), JSON.stringify(doc, null, 2));
+  expect(await store.load()).toEqual(doc);
+
+  // 저장 → 되돌리기 → 다시 하기를 거쳐도 연속 컷 블록은 그대로다. 문서 version은 1이다.
+  const changed = await store.apply({ type: 'setTitle', blockId: 's1', title: { text: '바뀐 제목', color: '#FFFFFF', size: 40 } });
+  expect(changed.version).toBe(1);
+  expect(JSON.parse(await fs.readFile(storyFile(), 'utf8'))).toEqual(changed);
+  const undone = (await store.undo())!;
+  expect(undone.blocks).toEqual(doc.blocks);
+  expect(undone.version).toBe(1);
+  expect((await store.redo())!.blocks).toEqual(changed.blocks);
+  expect((await new StoryStore(roots).load()).blocks).toEqual(changed.blocks);
+
+  // 이 도구가 모르는 블록 종류(예: 다음 단계의 gif)는 여전히 열지 않는다.
+  const unknown = { ...doc, blocks: [...doc.blocks, { id: 'g1', type: 'gif', video: sequence.video }] };
+  const raw = JSON.stringify(unknown, null, 2);
+  await fs.writeFile(storyFile(), raw);
+  await expect(store.load()).rejects.toThrow(StoryVersionError);
+  expect(await fs.readFile(storyFile(), 'utf8')).toBe(raw);
+});
+
+test('a story saved before sequence blocks existed loads unchanged', async () => {
+  const old = {
+    version: 1, rev: 2, title: 't', width: 1200, exports: ['a.png'],
+    blocks: [
+      { id: 'p1', type: 'photos', layout: 'auto', items: [{ id: 'i1', src: { root: 'activity', path: 'a.jpg' }, focus: { x: 0.5, y: 0.5 }, labels: [] }], title: { text: '제목', color: 'auto', size: 34 } },
+      { id: 't1', type: 'text', paragraphs: ['안녕'] },
+      { id: 'l1', type: 'logo' },
+    ],
+  };
+  const raw = JSON.stringify(old, null, 2);
+  await fs.mkdir(toolDir(roots.activityDir), { recursive: true });
+  await fs.writeFile(storyFile(), raw);
+  expect(await store.load()).toEqual(old);
+  expect(await fs.readFile(storyFile(), 'utf8')).toBe(raw);
+});
+
 test('a story.json that is JSON but broken in a known shape is still recovered', async () => {
   await add(store, 'a');
   await add(store, 'b', 1);

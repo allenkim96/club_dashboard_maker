@@ -1,9 +1,16 @@
 import { z } from 'zod';
 import { groupPhotos, type PhotoInput } from './arrange';
-import type { Block, Label, LayoutKind, Overlay, PhotoItem, PhotosBlock, Story, TextBlock } from './types';
+import type {
+  AssetRef, Block, Label, LayoutKind, Overlay, PhotoItem, PhotosBlock, SequenceBlock, SequenceCut, Story, TextBlock,
+} from './types';
+
+/** 이미 만들어 둔 컷 파일과 그 시각. 명령은 파일을 만들거나 읽지 않는다. */
+export type CutInput = { src: AssetRef; t: number };
 
 export type Command =
   | { type: 'insertPhotos'; at: number; photos: PhotoInput[] }
+  | { type: 'insertSequence'; at: number; video: AssetRef; cuts: CutInput[] }
+  | { type: 'setSequenceCuts'; blockId: string; cuts: CutInput[] }
   | { type: 'addPhotosToBlock'; blockId: string; photos: PhotoInput[] }
   | { type: 'insertText'; at: number; text: string }
   | { type: 'updateText'; blockId: string; paragraphs: string[] }
@@ -33,10 +40,13 @@ const LabelBodyShape = {
   rotate: z.number(), color: z.string(), size: z.number(),
 };
 const LayoutSchema = z.enum(['auto', 'row', 'column', 'bigTop', 'grid', 'half']);
+const CutInputSchema = z.object({ src: AssetRefSchema, t: z.number() });
 const id = z.string();
 
 export const CommandSchema: z.ZodType<Command> = z.discriminatedUnion('type', [
   z.object({ type: z.literal('insertPhotos'), at: z.number(), photos: z.array(PhotoInputSchema) }),
+  z.object({ type: z.literal('insertSequence'), at: z.number(), video: AssetRefSchema, cuts: z.array(CutInputSchema) }),
+  z.object({ type: z.literal('setSequenceCuts'), blockId: id, cuts: z.array(CutInputSchema) }),
   z.object({ type: z.literal('addPhotosToBlock'), blockId: id, photos: z.array(PhotoInputSchema) }),
   z.object({ type: z.literal('insertText'), at: z.number(), text: z.string() }),
   z.object({ type: z.literal('updateText'), blockId: id, paragraphs: z.array(z.string()) }),
@@ -85,6 +95,19 @@ function blockIndex(story: Story, blockId: string): number {
 function photosBlock(story: Story, blockId: string): PhotosBlock {
   const b = story.blocks[blockIndex(story, blockId)]!;
   if (b.type !== 'photos') throw new CommandError('사진 블록이 아닙니다');
+  return b;
+}
+
+function sequenceBlock(story: Story, blockId: string): SequenceBlock {
+  const b = story.blocks[blockIndex(story, blockId)]!;
+  if (b.type !== 'sequence') throw new CommandError('연속 컷 블록이 아닙니다');
+  return b;
+}
+
+/** 블록 제목을 얹을 수 있는 블록: 사진 묶음과 연속 컷. */
+function titledBlock(story: Story, blockId: string): PhotosBlock | SequenceBlock {
+  const b = story.blocks[blockIndex(story, blockId)]!;
+  if (b.type !== 'photos' && b.type !== 'sequence') throw new CommandError('사진 블록이 아닙니다');
   return b;
 }
 
@@ -145,6 +168,23 @@ function requirePhotos(photos: PhotoInput[]): void {
   if (photos.length === 0) throw new CommandError('넣을 사진이 없습니다');
 }
 
+const MIN_CUTS = 4;
+const MAX_CUTS = 6;
+
+/**
+ * 컷을 시각 순서로 만든다. reuse: 같은 파일(src)의 컷이 이미 있으면 그 id를 다시 쓴다(한 번씩).
+ * 4~6개가 아니면 CommandError.
+ */
+function toCuts(cuts: CutInput[], newId: () => string, reuse: SequenceCut[] = []): SequenceCut[] {
+  if (cuts.length < MIN_CUTS || cuts.length > MAX_CUTS) throw new CommandError('연속 컷은 4~6컷이어야 합니다.');
+  const srcKey = (r: AssetRef) => `${r.root}:${r.path}`;
+  const free = new Map<string, string[]>();
+  for (const c of reuse) free.set(srcKey(c.src), [...(free.get(srcKey(c.src)) ?? []), c.id]);
+  return [...cuts]
+    .sort((a, b) => a.t - b.t)
+    .map((c) => ({ id: free.get(srcKey(c.src))?.shift() ?? newId(), src: c.src, t: c.t }));
+}
+
 function splitParagraphs(text: string): string[] {
   return text.trim().split(/\r?\n[ \t]*\r?\n\s*/).map(p => p.trim()).filter(p => p !== '');
 }
@@ -158,6 +198,17 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       requirePhotos(cmd.photos);
       const at = clampInt(cmd.at, 0, insertLimit(blocks));
       blocks.splice(at, 0, ...toBlocks(cmd.photos, newId));
+      break;
+    }
+    case 'insertSequence': {
+      const blockId = newId();
+      const block: SequenceBlock = { id: blockId, type: 'sequence', video: cmd.video, cuts: toCuts(cmd.cuts, newId) };
+      blocks.splice(clampInt(cmd.at, 0, insertLimit(blocks)), 0, block);
+      break;
+    }
+    case 'setSequenceCuts': {
+      const block = sequenceBlock(s, cmd.blockId);
+      block.cuts = toCuts(cmd.cuts, newId, block.cuts);
       break;
     }
     case 'addPhotosToBlock': {
@@ -214,8 +265,9 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       };
       break;
     case 'setTitle': {
+      // 연속 컷은 블록 제목만 있다: itemId가 있으면 photoItem이 '사진 블록이 아닙니다'로 거절한다.
       const target = cmd.itemId === undefined
-        ? photosBlock(s, cmd.blockId)
+        ? titledBlock(s, cmd.blockId)
         : photoItem(s, cmd.blockId, cmd.itemId);
       applyOverlay(target, cmd.title);
       break;
@@ -224,7 +276,7 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       const i = blockIndex(s, cmd.blockId);
       const text = textBlock(s, cmd.blockId);
       const prev = blocks[i - 1];
-      if (!prev || prev.type !== 'photos') throw new CommandError('바로 앞에 사진 블록이 없습니다');
+      if (!prev || (prev.type !== 'photos' && prev.type !== 'sequence')) throw new CommandError('바로 앞에 사진 블록이 없습니다');
       if (prev.title) throw new CommandError('앞 사진 블록에 이미 제목이 있습니다');
       const first = text.paragraphs[0];
       if (first === undefined || first.trim() === '') throw new CommandError('제목으로 옮길 글이 없습니다');
@@ -235,7 +287,7 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
     }
     case 'titleToText': {
       const i = blockIndex(s, cmd.blockId);
-      const block = photosBlock(s, cmd.blockId);
+      const block = titledBlock(s, cmd.blockId);
       if (!block.title) throw new CommandError('내릴 제목이 없습니다');
       const next = blocks[i + 1];
       if (next?.type === 'text') next.paragraphs.unshift(block.title.text);

@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import { applyCommand, CommandError, CommandSchema, type Command } from '../../src/core/commands';
-import { emptyStory, StorySchema, type PhotoItem, type PhotosBlock, type Story, type TextBlock } from '../../src/core/types';
+import {
+  emptyStory, StorySchema, type PhotoItem, type PhotosBlock, type SequenceBlock, type Story, type TextBlock,
+} from '../../src/core/types';
 
 const ids = () => { let n = 0; return () => `id${++n}`; };
 const ph = (n: number) => ({ src: { root: 'activity', path: `p${n}.jpg` } as const, takenAt: n * 1000, aspect: 1.5 });
@@ -244,6 +246,129 @@ describe('applyCommand', () => {
     const titled = applyCommand(base, { type: 'textToTitle', blockId: 't1' }, ids());
     const back = applyCommand(titled, { type: 'titleToText', blockId: 'b1' }, ids());
     expect(StorySchema.parse(back)).toEqual(back);
+  });
+});
+
+describe('sequence block', () => {
+  const vid = { root: 'activity', path: '영상/스윙 1.mp4' } as const;
+  const cut = (t: number) => ({ src: { root: 'activity', path: `등록/_도구/컷/스윙 1-abc123-f${String(Math.round(t * 30)).padStart(5, '0')}.jpg` } as const, t });
+  const withLogo = story(text('t1', '안녕'), { id: 'logo', type: 'logo' });
+  const sq = (s: Story, i: number) => s.blocks[i] as SequenceBlock;
+  const REFUSED = '연속 컷은 4~6컷이어야 합니다.';
+  const fiveCuts = [cut(0.5), cut(1.0), cut(1.5), cut(2.0), cut(2.5)];
+  /** text, sequence(cuts 0.5..2.5), logo */
+  const withSequence = () => applyCommand(withLogo, { type: 'insertSequence', at: 1, video: vid, cuts: fiveCuts }, ids());
+
+  test('insertSequence adds a sequence block with cuts in time order', () => {
+    const s = applyCommand(withLogo, { type: 'insertSequence', at: 99, video: vid, cuts: [cut(2.0), cut(0.5), cut(1.0), cut(1.5)] }, ids());
+    expect(s.blocks.map((b) => b.type)).toEqual(['text', 'sequence', 'logo']);
+    expect((s.blocks[1] as SequenceBlock).cuts.map((c) => c.t)).toEqual([0.5, 1.0, 1.5, 2.0]);
+    expect(sq(s, 1).video).toEqual(vid);
+    expect(sq(s, 1).cuts.map((c) => c.src)).toEqual([cut(0.5).src, cut(1.0).src, cut(1.5).src, cut(2.0).src]);
+    const allIds = [sq(s, 1).id, ...sq(s, 1).cuts.map((c) => c.id)];
+    expect(new Set(allIds).size).toBe(5);
+    expect(sq(s, 1)).not.toHaveProperty('title');
+    expect(StorySchema.parse(s)).toEqual(s);
+    expect(applyCommand(withLogo, { type: 'insertSequence', at: -4, video: vid, cuts: fiveCuts }, ids()).blocks.map((b) => b.type))
+      .toEqual(['sequence', 'text', 'logo']);
+  });
+
+  test.each([3, 7])('insertSequence with %i cuts is refused', (n) => {
+    const cuts = Array.from({ length: n }, (_, i) => cut(i * 0.1));
+    expect(() => applyCommand(withLogo, { type: 'insertSequence', at: 1, video: vid, cuts }, ids())).toThrow(CommandError);
+    expect(() => applyCommand(withLogo, { type: 'insertSequence', at: 1, video: vid, cuts }, ids())).toThrow(REFUSED);
+    for (const ok of [4, 6]) {
+      const s = applyCommand(withLogo, { type: 'insertSequence', at: 1, video: vid, cuts: Array.from({ length: ok }, (_, i) => cut(i * 0.1)) }, ids());
+      expect(sq(s, 1).cuts).toHaveLength(ok);
+    }
+  });
+
+  test('setSequenceCuts keeps ids of cuts that stay, and the title', () => {
+    const base = withSequence();
+    const titled = applyCommand(base, { type: 'setTitle', blockId: sq(base, 1).id, title: overlay }, ids());
+    const before = sq(titled, 1);
+    const idOf = (t: number) => before.cuts.find((c) => c.t === t)!.id;
+    const next = [cut(3.0), cut(1.5), cut(0.5), cut(0.2), cut(2.5), cut(1.0)]; // 2.0이 빠지고 0.2, 3.0이 새로 들어온다
+    let n = 0;
+    const s = applyCommand(titled, { type: 'setSequenceCuts', blockId: before.id, cuts: next }, () => `new${++n}`);
+    const after = sq(s, 1);
+    expect(after.cuts.map((c) => c.t)).toEqual([0.2, 0.5, 1.0, 1.5, 2.5, 3.0]);
+    expect(after.cuts.map((c) => c.id)).toEqual([after.cuts[0]!.id, idOf(0.5), idOf(1.0), idOf(1.5), idOf(2.5), after.cuts[5]!.id]);
+    expect([after.cuts[0]!.id, after.cuts[5]!.id].every((id) => id.startsWith('new'))).toBe(true);
+    expect(after.title).toEqual(overlay);
+    expect(after.video).toEqual(vid);
+    expect(after.id).toBe(before.id);
+    expect(StorySchema.parse(s)).toEqual(s);
+    for (const bad of [3, 7]) {
+      const cuts = Array.from({ length: bad }, (_, i) => cut(i * 0.1));
+      expect(() => applyCommand(titled, { type: 'setSequenceCuts', blockId: before.id, cuts }, ids())).toThrow(REFUSED);
+    }
+    expect(() => applyCommand(story(photos('b1', 1)), { type: 'setSequenceCuts', blockId: 'b1', cuts: fiveCuts }, ids())).toThrow(CommandError);
+  });
+
+  test('setTitle works on a sequence block; with itemId it is refused', () => {
+    const base = withSequence();
+    const id = sq(base, 1).id;
+    const set = applyCommand(base, { type: 'setTitle', blockId: id, title: { ...overlay, size: 999 } }, ids());
+    expect(sq(set, 1).title).toEqual({ ...overlay, size: 200 });
+    const cleared = applyCommand(set, { type: 'setTitle', blockId: id, title: null }, ids());
+    expect(sq(cleared, 1)).not.toHaveProperty('title');
+    const cutId = sq(base, 1).cuts[0]!.id;
+    expect(() => applyCommand(base, { type: 'setTitle', blockId: id, itemId: cutId, title: overlay }, ids())).toThrow(CommandError);
+  });
+
+  test('textToTitle moves a paragraph onto the sequence block above', () => {
+    const base = applyCommand(withSequence(), { type: 'insertText', at: 2, text: '1조 스윙\n\n둘째 문단' }, () => 'text-below');
+    expect(base.blocks.map((b) => b.type)).toEqual(['text', 'sequence', 'text', 'logo']);
+    const s = applyCommand(base, { type: 'textToTitle', blockId: base.blocks[2]!.id }, ids());
+    expect(sq(s, 1).title).toEqual({ text: '1조 스윙', color: 'auto', size: 34 });
+    expect(tb(s, 2).paragraphs).toEqual(['둘째 문단']);
+    expect(() => applyCommand(s, { type: 'textToTitle', blockId: s.blocks[2]!.id }, ids())).toThrow(CommandError); // 이미 제목이 있다
+    const back = applyCommand(s, { type: 'titleToText', blockId: sq(s, 1).id }, ids());
+    expect(back).toEqual(base);
+  });
+
+  test('commands that reach into photo items refuse a sequence block, so its cut count cannot change', () => {
+    const base = withSequence();
+    const blockId = sq(base, 1).id;
+    const itemId = sq(base, 1).cuts[0]!.id;
+    const label = { text: 'a', x: 0.5, y: 0.5, rotate: 0, color: '#fff', size: 34 };
+    const cmds: Command[] = [
+      { type: 'removePhoto', blockId, itemId },
+      { type: 'addPhotosToBlock', blockId, photos: [ph(1)] },
+      { type: 'setLayout', blockId, layout: 'grid' },
+      { type: 'setFocus', blockId, itemId, focus: { x: 0, y: 0 } },
+      { type: 'addLabel', blockId, itemId, label },
+      { type: 'updateLabel', blockId, itemId, labelId: 'x', patch: {} },
+      { type: 'removeLabel', blockId, itemId, labelId: 'x' },
+      { type: 'updateText', blockId, paragraphs: ['a'] },
+    ];
+    for (const cmd of cmds) expect(() => applyCommand(base, cmd, ids()), cmd.type).toThrow(CommandError);
+  });
+
+  test('removeBlock and moveBlock work on a sequence block', () => {
+    const base = withSequence();
+    const id = sq(base, 1).id;
+    expect(applyCommand(base, { type: 'removeBlock', blockId: id }, ids()).blocks.map((b) => b.type)).toEqual(['text', 'logo']);
+    const moved = applyCommand(base, { type: 'moveBlock', blockId: id, to: 0 }, ids());
+    expect(moved.blocks.map((b) => b.type)).toEqual(['sequence', 'text', 'logo']);
+    expect(moved.blocks[0]).toEqual(base.blocks[1]);
+  });
+
+  test('sequence commands pass CommandSchema and do not mutate their input', () => {
+    const base = withSequence();
+    const before = structuredClone(base);
+    const cmds: Command[] = [
+      { type: 'insertSequence', at: 0, video: vid, cuts: fiveCuts },
+      { type: 'setSequenceCuts', blockId: sq(base, 1).id, cuts: [cut(4), cut(3), cut(2), cut(1)] },
+    ];
+    for (const cmd of cmds) {
+      expect(CommandSchema.parse(cmd)).toEqual(cmd);
+      const out = applyCommand(base, cmd, ids());
+      expect(StorySchema.parse(out)).toEqual(out);
+    }
+    expect(base).toEqual(before);
+    expect(CommandSchema.safeParse({ type: 'insertSequence', at: 0, video: vid, cuts: [{ src: vid }] }).success).toBe(false);
   });
 });
 

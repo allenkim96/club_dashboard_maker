@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react';
 import { computeLayout, type Rect } from '../core/layout';
 import type { AssetInfo } from '../core/library';
-import type { AssetRef, Block, Label, Overlay, PhotoItem, PhotosBlock, Story } from '../core/types';
+import type { AssetRef, Block, Label, Overlay, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
 
 export type RenderCtx = {
   assets: Map<string, AssetInfo>; // key = `${root}:${path}`
@@ -38,8 +38,8 @@ function colorLuma(color: string): number {
 
 const shadowFor = (color: string) => (colorLuma(color) < 0.62 ? LIGHT_SHADOW : DARK_SHADOW);
 
-function aspectOf(item: PhotoItem, ctx: RenderCtx): number {
-  const a = ctx.assets.get(assetKey(item.src));
+function aspectOf(src: AssetRef, ctx: RenderCtx): number {
+  const a = ctx.assets.get(assetKey(src));
   return a && a.width > 0 && a.height > 0 ? a.width / a.height : MISSING_ASPECT;
 }
 
@@ -72,9 +72,21 @@ function LabelView({ label, photoWidth }: { label: Label; photoWidth: number }) 
   );
 }
 
+/** 찾을 수 없는 사진·컷 자리의 글: 파일 이름과 안내. */
+function MissingText({ src }: { src: AssetRef }) {
+  return (
+    <>
+      <div className="missing-name">{src.path.split('/').pop() ?? src.path}</div>
+      <div>사진을 찾을 수 없습니다</div>
+    </>
+  );
+}
+
+const boxStyle = (rect: Rect): CSSProperties => ({ left: px(rect.x), top: px(rect.y), width: px(rect.w), height: px(rect.h) });
+
 function FigureView({ item, rect, ctx }: { item: PhotoItem; rect: Rect; ctx: RenderCtx }) {
   const asset = ctx.assets.get(assetKey(item.src));
-  const box: CSSProperties = { left: px(rect.x), top: px(rect.y), width: px(rect.w), height: px(rect.h) };
+  const box = boxStyle(rect);
   const title = item.title;
   const titleColor = title ? resolveTitleColor(title.color, asset?.topLuma != null ? [asset.topLuma] : []) : '';
   const overlays = (
@@ -88,11 +100,9 @@ function FigureView({ item, rect, ctx }: { item: PhotoItem; rect: Rect; ctx: Ren
     </>
   );
   if (!asset) {
-    const name = item.src.path.split('/').pop() ?? item.src.path;
     return (
       <figure className="missing" data-item-id={item.id} style={box}>
-        <div className="missing-name">{name}</div>
-        <div>사진을 찾을 수 없습니다</div>
+        <MissingText src={item.src} />
         {overlays}
       </figure>
     );
@@ -111,7 +121,7 @@ function FigureView({ item, rect, ctx }: { item: PhotoItem; rect: Rect; ctx: Ren
 }
 
 function PhotosView({ block, width, ctx }: { block: PhotosBlock; width: number; ctx: RenderCtx }) {
-  const layout = computeLayout(block.items.map((i) => aspectOf(i, ctx)), block.layout, width);
+  const layout = computeLayout(block.items.map((i) => aspectOf(i.src, ctx)), block.layout, width);
   const topLumas: number[] = [];
   block.items.forEach((item, i) => {
     const luma = ctx.assets.get(assetKey(item.src))?.topLuma;
@@ -122,6 +132,43 @@ function PhotosView({ block, width, ctx }: { block: PhotosBlock; width: number; 
     <section data-block-id={block.id} data-block-type="photos">
       <div className="photos" style={{ width: px(width), height: px(layout.height) }}>
         {block.items.map((item, i) => <FigureView key={item.id} item={item} rect={layout.rects[i]!} ctx={ctx} />)}
+        {title && (
+          <div className="title" style={overlayStyle(title, resolveTitleColor(title.color, topLumas), width - 2 * TITLE_MARGIN)}>
+            {title.text}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * 연속 컷: 컷들을 같은 높이로 틈 없이 한 줄에(사진 묶음의 '한 줄' 배치와 같은 계산). 컷은 시각 순서다.
+ * 제목은 사진 묶음의 블록 제목과 같은 자리·같은 규칙이다(자동 색은 컷들의 윗부분 밝기로).
+ * 컷에는 data-item-id를 달지 않는다: 화면에서 눌러도 컷 하나가 아니라 블록을 고른다.
+ */
+function SequenceView({ block, width, ctx }: { block: SequenceBlock; width: number; ctx: RenderCtx }) {
+  const layout = computeLayout(block.cuts.map((c) => aspectOf(c.src, ctx)), 'row', width);
+  const topLumas = block.cuts.flatMap((c) => {
+    const luma = ctx.assets.get(assetKey(c.src))?.topLuma;
+    return luma != null ? [luma] : [];
+  });
+  const title = block.title;
+  return (
+    <section className="sequence" data-block-id={block.id} data-block-type="sequence">
+      <div className="photos" style={{ width: px(width), height: px(layout.height) }}>
+        {block.cuts.map((cut, i) => {
+          const box = boxStyle(layout.rects[i]!);
+          return ctx.assets.has(assetKey(cut.src)) ? (
+            <figure key={cut.id} data-cut-id={cut.id} style={box}>
+              <img src={ctx.urlFor(cut.src)} alt="" draggable={false} />
+            </figure>
+          ) : (
+            <figure key={cut.id} className="missing" data-cut-id={cut.id} style={box}>
+              <MissingText src={cut.src} />
+            </figure>
+          );
+        })}
         {title && (
           <div className="title" style={overlayStyle(title, resolveTitleColor(title.color, topLumas), width - 2 * TITLE_MARGIN)}>
             {title.text}
@@ -149,6 +196,8 @@ export function BlockView({ block, width, ctx }: { block: Block; width: number; 
       );
     case 'photos':
       return <PhotosView block={block} width={width} ctx={ctx} />;
+    case 'sequence':
+      return <SequenceView block={block} width={width} ctx={ctx} />;
   }
 }
 

@@ -440,7 +440,26 @@ export function Inspector(props: {
     );
   }
 
-  const photos = block as PhotosBlock;
+  if (block.type === 'sequence') {
+    // 연속 컷은 아직 블록 제목과 지우기만 고친다(컷 고르기 화면은 다른 작업이다).
+    return (
+      <div className="inspector" key={key}>
+        <Section title="연속 컷" note={`컷 ${block.cuts.length}개`}>
+          <OverlayFields
+            key={`${block.id}-title`}
+            legend="묶음 제목"
+            overlay={block.title}
+            members={c.members}
+            onCommit={(title) => c.run({ type: 'setTitle', blockId: block.id, title })}
+            onPreview={(title) => c.preview(title && { type: 'setTitle', blockId: block.id, title })}
+          />
+        </Section>
+        <DeleteButton name="연속 컷 지우기" onClick={() => c.run({ type: 'removeBlock', blockId: block.id })} />
+      </div>
+    );
+  }
+
+  const photos = block;
   const grid = props.assets ? effectiveLayout(photos, props.assets) === 'grid' : photos.layout === 'grid';
 
   if (item && label) {
