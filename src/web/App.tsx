@@ -83,7 +83,7 @@ export function App(): React.JSX.Element {
     return (
       <div className="center-note">
         <p className="error-line" role="alert">{loadError}</p>
-        <button type="button" className="btn btn-quiet" onClick={load}>다시 시도</button>
+        <button type="button" className="btn btn-ghost" onClick={load}>다시 시도</button>
       </div>
     );
   }
@@ -295,9 +295,11 @@ export function Editor(props: {
           </button>
         </div>
       </header>
-      {exporting && (
+      {exporting && story && (
         <ExportDialog
           activity={activity}
+          story={story}
+          ctx={ctx}
           onClose={() => {
             setExporting(false);
             saveButton.current?.focus();

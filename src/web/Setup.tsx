@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, explain, type ConfigView, type DirListing } from './api';
+import { Icon } from './Icon';
 
 type Step = 'folder' | 'members' | 'logo';
 const STEPS: { id: Step; label: string }[] = [
@@ -9,7 +10,27 @@ const STEPS: { id: Step; label: string }[] = [
 ];
 
 const baseName = (p: string) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
-const parseMembers = (text: string) => [...new Set(text.split(/\r?\n/).map((m) => m.trim()).filter((m) => m !== ''))];
+/** 경로를 누를 수 있는 조각으로 나눈다: 'C:\\동호회\\골프' → C: / 동호회 / 골프. 조각마다 그 폴더까지의 경로가 붙는다. */
+export function pathCrumbs(p: string): { label: string; path: string }[] {
+  const sep = p.includes('\\') ? '\\' : '/';
+  const parts = p.split(/[\\/]+/).filter((x) => x !== '');
+  const crumbs: { label: string; path: string }[] = [];
+  let at = p.startsWith('/') ? '' : null;
+  if (p.startsWith('/')) crumbs.push({ label: '/', path: '/' });
+  for (const part of parts) {
+    at = at === null ? part : `${at}${sep}${part}`;
+    // 드라이브(C:)는 뿌리 경로(C:\)로 연다
+    crumbs.push({ label: part, path: /^[A-Za-z]:$/.test(at) ? `${at}${sep}` : at });
+  }
+  return crumbs;
+}
+
+/** 적거나 붙여 넣은 이름(줄·쉼표로 나눔)을 목록 끝에 더한다. 이미 있는 이름은 더하지 않는다. */
+export function addMembers(current: string[], typed: string): string[] {
+  const out = [...current];
+  for (const name of typed.split(/[\r\n,]+/).map((m) => m.trim())) if (name !== '' && !out.includes(name)) out.push(name);
+  return out;
+}
 
 /**
  * 처음 설정(spec 4.8). 동호회 폴더 → 회원 이름 → 로고. 폴더만 건너뛸 수 없다.
@@ -35,12 +56,13 @@ export function Setup(props: {
   const club = config.club;
 
   return (
-    <div className="setup">
+    <div className="setup page">
+      <div className="setup-card">
       <header className="setup-head">
-        <h1 className="display setup-title">{firstRun ? '처음 설정' : '설정'}</h1>
+        <h1 className="setup-title">{firstRun ? '처음 설정' : '설정'}</h1>
         {!firstRun && (
-          <button type="button" className="btn btn-quiet" onClick={onClose}>
-            닫기
+          <button type="button" className="icon-btn" aria-label="닫기" title="닫기" onClick={onClose}>
+            <Icon name="close" />
           </button>
         )}
       </header>
@@ -65,10 +87,8 @@ export function Setup(props: {
                     disabled={!reachable}
                     onClick={() => setStep(s.id)}
                   >
-                    <span className="tee-dot" aria-hidden="true" />
-                    <span className="tee-step-label">
-                      <span className="num">{i + 1}</span> {s.label}
-                    </span>
+                    <span className="tee-step-num num" aria-hidden="true">{i + 1}</span>
+                    <span className="tee-step-label">{s.label}</span>
                     <span className="tee-step-value">{summary}</span>
                   </button>
                 </li>
@@ -76,7 +96,7 @@ export function Setup(props: {
             })}
           </ol>
         </nav>
-        <main className="setup-main">
+        <main className="setup-main" key={step}>
           {step === 'folder' && (
             <FolderStep
               headingRef={heading}
@@ -113,6 +133,7 @@ export function Setup(props: {
             />
           )}
         </main>
+      </div>
       </div>
     </div>
   );
@@ -183,15 +204,28 @@ function FolderStep(props: { headingRef: HeadingRef; current: string | null; onP
         <label className="sr-only" htmlFor="folder-path">폴더 경로</label>
         <input
           id="folder-path"
-          className="input path-input"
+          className="field path-input"
           value={typed}
           placeholder="경로를 붙여 넣고 Enter"
           onChange={(e) => setTyped(e.target.value)}
           spellCheck={false}
         />
-        <button type="submit" className="btn btn-quiet">열기</button>
+        <button type="submit" className="btn btn-ghost">열기</button>
       </form>
 
+      {listing !== null && !atDrives && (
+        <nav className="crumbs" aria-label="지금 폴더">
+          <button type="button" className="crumb" onClick={() => void open('')}>내 PC</button>
+          {pathCrumbs(listing.path).map((c, i, all) => (
+            <span key={c.path} className="crumb-part">
+              <Icon name="chevron" size={12} />
+              <button type="button" className="crumb" aria-current={i === all.length - 1 ? 'location' : undefined} onClick={() => void open(c.path)}>
+                {c.label}
+              </button>
+            </span>
+          ))}
+        </nav>
+      )}
       <div className="folder-list" role="group" aria-label={atDrives ? '드라이브' : `${listing?.path ?? ''} 안의 폴더`}>
         {listing === null ? (
           <p className="folder-empty">폴더를 읽는 중입니다.</p>
@@ -200,6 +234,7 @@ function FolderStep(props: { headingRef: HeadingRef; current: string | null; onP
             {listing.parent !== null && (
               <li>
                 <button type="button" className="folder-row folder-up" onClick={() => void open(listing.parent!)}>
+                  <Icon name="back" size={16} />
                   {listing.parent === '' ? '드라이브 목록으로' : '한 단계 위로'}
                 </button>
               </li>
@@ -210,7 +245,7 @@ function FolderStep(props: { headingRef: HeadingRef; current: string | null; onP
               return (
                 <li key={d}>
                   <button type="button" className="folder-row" onClick={() => void open(target)}>
-                    <span className="folder-icon" aria-hidden="true" />
+                    <Icon name="folder" size={16} />
                     {d}
                   </button>
                 </li>
@@ -223,7 +258,7 @@ function FolderStep(props: { headingRef: HeadingRef; current: string | null; onP
 
       <ErrorLine text={error} />
       <div className="step-actions">
-        <button type="button" className="btn btn-primary" disabled={!listing || atDrives || busy} onClick={() => void pick()}>
+        <button type="button" className="btn btn-go" disabled={!listing || atDrives || busy} onClick={() => void pick()}>
           이 폴더로 정하기
         </button>
         {chosen && <span className="step-done">지금 정해 둔 폴더입니다.</span>}
@@ -235,16 +270,25 @@ function FolderStep(props: { headingRef: HeadingRef; current: string | null; onP
 function MembersStep(props: {
   headingRef: HeadingRef; members: string[]; firstRun: boolean; onSaved(m: string[]): void; onSkip(): void;
 }): React.JSX.Element {
-  const [text, setText] = useState(props.members.join('\n'));
+  const [list, setList] = useState(props.members);
+  const [typed, setTyped] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const count = parseMembers(text).length;
+  const field = useRef<HTMLInputElement>(null);
+  const count = list.length;
+
+  function add(text: string) {
+    setList((prev) => addMembers(prev, text));
+    setTyped('');
+    setSaved(false);
+  }
 
   async function save() {
     setError(null);
     try {
-      const club = await api.setMembers(parseMembers(text));
-      setText(club.members.join('\n'));
+      const club = await api.setMembers(addMembers(list, typed)); // 아직 Enter를 누르지 않은 이름도 함께
+      setList(club.members);
+      setTyped('');
       setSaved(true);
       props.onSaved(club.members);
     } catch (e) {
@@ -255,27 +299,64 @@ function MembersStep(props: {
   return (
     <section className="step">
       <StepHeading headingRef={props.headingRef}>회원 이름</StepHeading>
-      <p className="step-lead">한 줄에 한 명씩 적습니다. 사진에 이름을 붙일 때 이 목록에서 고릅니다.</p>
-      <label className="sr-only" htmlFor="members">회원 이름 목록</label>
-      <textarea
-        id="members"
-        className="input members-input"
-        rows={10}
-        value={text}
-        placeholder={'Theo\nEaton\n김민수'}
-        onChange={(e) => {
-          setText(e.target.value);
-          setSaved(false);
-        }}
-      />
+      <p className="step-lead">이름을 적고 Enter를 누릅니다. 여러 줄을 붙여 넣으면 줄마다 한 명이 됩니다. 사진 제목에 이름을 붙일 때 여기에서 고릅니다.</p>
+      <div className="member-box" onClick={() => field.current?.focus()}>
+        <ul className="member-list" aria-label="회원 이름 목록">
+          {list.map((m) => (
+            <li key={m} className="member-chip">
+              {m}
+              <button
+                type="button"
+                className="member-remove"
+                aria-label={`${m} 빼기`}
+                title="빼기"
+                onClick={() => {
+                  setList((prev) => prev.filter((x) => x !== m));
+                  setSaved(false);
+                }}
+              >
+                <Icon name="close" size={12} />
+              </button>
+            </li>
+          ))}
+        </ul>
+        <input
+          ref={field}
+          className="member-input"
+          type="text"
+          aria-label="회원 이름 더하기"
+          value={typed}
+          placeholder={list.length === 0 ? '이름을 적고 Enter (예: Theo)' : '이름 더하기'}
+          onChange={(e) => {
+            // 여러 줄을 붙여 넣으면 줄마다 한 명
+            if (/[\r\n,]/.test(e.target.value)) add(e.target.value);
+            else setTyped(e.target.value);
+          }}
+          onPaste={(e) => {
+            const text = e.clipboardData.getData('text');
+            if (!/[\r\n,]/.test(text)) return;
+            e.preventDefault();
+            add(text);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              if (typed.trim() !== '') add(typed);
+            } else if (e.key === 'Backspace' && typed === '' && list.length > 0) {
+              setList((prev) => prev.slice(0, -1));
+              setSaved(false);
+            }
+          }}
+        />
+      </div>
       <p className="step-note num">{count}명</p>
       <ErrorLine text={error} />
       <div className="step-actions">
-        <button type="button" className="btn btn-primary" onClick={() => void save()}>
+        <button type="button" className="btn btn-go" onClick={() => void save()}>
           {props.firstRun ? '저장하고 다음' : '저장'}
         </button>
         {props.firstRun && (
-          <button type="button" className="btn btn-quiet" onClick={props.onSkip}>건너뛰기</button>
+          <button type="button" className="btn btn-ghost" onClick={props.onSkip}>건너뛰기</button>
         )}
         {saved && !props.firstRun && <span className="step-done" role="status">저장했습니다.</span>}
       </div>
@@ -308,16 +389,23 @@ function LogoStep(props: {
     <section className="step">
       <StepHeading headingRef={props.headingRef}>로고</StepHeading>
       <p className="step-lead">긴 이미지의 맨 끝에 붙습니다. 배경이 투명한 PNG가 가장 잘 어울립니다.</p>
-      <div className="logo-box">
-        {props.hasLogo ? (
-          <img className="logo-preview" src={api.logoUrl(props.logoVersion)} alt="지금 등록된 로고" />
-        ) : (
-          <span className="logo-none">등록된 로고가 없습니다.</span>
-        )}
-      </div>
+      {props.hasLogo ? (
+        <div className="logo-pair">
+          <figure className="logo-box is-light">
+            <img className="logo-preview" src={api.logoUrl(props.logoVersion)} alt="지금 등록된 로고" />
+            <figcaption>밝은 사진 위</figcaption>
+          </figure>
+          <figure className="logo-box is-dark">
+            <img className="logo-preview" src={api.logoUrl(props.logoVersion)} alt="" />
+            <figcaption>어두운 사진 위</figcaption>
+          </figure>
+        </div>
+      ) : (
+        <p className="logo-none">등록된 로고가 없습니다.</p>
+      )}
       <ErrorLine text={error} />
       <div className="step-actions">
-        <label className="btn btn-quiet file-btn">
+        <label className="btn btn-ghost file-btn">
           {props.hasLogo ? '다른 이미지로 바꾸기' : '로고 이미지 고르기'}
           <input
             ref={input}
@@ -327,7 +415,7 @@ function LogoStep(props: {
             onChange={(e) => void upload(e.target.files?.[0])}
           />
         </label>
-        <button type="button" className="btn btn-primary" onClick={props.onDone}>
+        <button type="button" className="btn btn-go" onClick={props.onDone}>
           {props.firstRun ? '마치기' : '닫기'}
         </button>
         {done && <span className="step-done" role="status">로고를 등록했습니다.</span>}

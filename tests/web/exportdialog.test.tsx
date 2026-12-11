@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Story } from '../../src/core/types';
 import { Editor } from '../../src/web/App';
 import { api, ApiError, type ExportPlan } from '../../src/web/api';
-import { ExportDialog } from '../../src/web/ExportDialog';
+import type { RenderCtx } from '../../src/render/StoryView';
+import { ExportDialog, folderOf } from '../../src/web/ExportDialog';
 
 const ACTIVITY = '20260524 베르힐 영종 CC';
 const MB = 1024 * 1024;
@@ -33,10 +34,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const STORY: Story = {
+  version: 1, rev: 1, title: ACTIVITY, width: 1200, exports: [],
+  blocks: [{ id: 't1', type: 'text', paragraphs: ['저장될 글'] }],
+};
+const CTX: RenderCtx = { urlFor: () => 'x.jpg', assets: new Map(), logoUrl: null };
+
 const dialog = () => document.querySelector('dialog') as HTMLDialogElement;
 
 function open(onClose = vi.fn()) {
-  render(<ExportDialog activity={ACTIVITY} onClose={onClose} />);
+  render(<ExportDialog activity={ACTIVITY} story={STORY} ctx={CTX} onClose={onClose} />);
   return onClose;
 }
 
@@ -51,12 +58,14 @@ describe('ExportDialog', () => {
     expect(screen.queryByRole('button', { name: '저장' })).toBeNull();
 
     await act(async () => finish(plan()));
-    expect(screen.getByText('1200 × 8400')).toBeTruthy();
+    expect(screen.getByText('1200 × 8,400')).toBeTruthy();
     expect(screen.getByText('PNG 12.3MB')).toBeTruthy();
     expect(screen.getByText('JPG 2.1MB')).toBeTruthy();
     expect(screen.queryByText('이미지를 만드는 중입니다')).toBeNull();
     // PNG 기본, 나누기 꺼짐
-    expect((screen.getByRole('radio', { name: 'PNG 12.3MB' }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole('button', { name: 'PNG 12.3MB' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'JPG 2.1MB' }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.queryByRole('radio')).toBeNull(); // 형식은 눌린 상태가 있는 두 단추다
     expect((screen.getByRole('checkbox', { name: '여러 장으로 나누기' }) as HTMLInputElement).checked).toBe(false);
     expect(screen.queryByRole('textbox', { name: /최대 세로 길이/ })).toBeNull();
   });
@@ -81,7 +90,7 @@ describe('ExportDialog', () => {
   test('no warning when every photo was read', async () => {
     vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan());
     open();
-    await screen.findByText('1200 × 8400');
+    await screen.findByText('1200 × 8,400');
     expect(screen.queryByText(/읽지 못했습니다/)).toBeNull();
     expect(screen.queryByRole('list', { name: '읽지 못한 사진' })).toBeNull();
   });
@@ -98,7 +107,7 @@ describe('ExportDialog', () => {
     const user = userEvent.setup();
     vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan({ height: 70_000 }));
     open();
-    const jpg = await screen.findByRole('radio', { name: /^JPG/ });
+    const jpg = await screen.findByRole('button', { name: /^JPG/ });
     const notice = 'JPG는 자동으로 여러 장으로 나뉩니다';
     expect(screen.queryByText(notice)).toBeNull(); // PNG에서는 알리지 않는다
     await user.click(jpg);
@@ -106,7 +115,7 @@ describe('ExportDialog', () => {
     await user.click(screen.getByRole('checkbox', { name: '여러 장으로 나누기' }));
     expect(screen.queryByText(notice)).toBeNull(); // 직접 나누면 알릴 필요가 없다
     await user.click(screen.getByRole('checkbox', { name: '여러 장으로 나누기' }));
-    await user.click(screen.getByRole('radio', { name: /^PNG/ }));
+    await user.click(screen.getByRole('button', { name: /^PNG/ }));
     expect(screen.queryByText(notice)).toBeNull();
   });
 
@@ -114,7 +123,7 @@ describe('ExportDialog', () => {
     const user = userEvent.setup();
     vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan({ height: 65_535 }));
     open();
-    await user.click(await screen.findByRole('radio', { name: /^JPG/ }));
+    await user.click(await screen.findByRole('button', { name: /^JPG/ }));
     expect(screen.queryByText('JPG는 자동으로 여러 장으로 나뉩니다')).toBeNull();
   });
 
@@ -139,7 +148,7 @@ describe('ExportDialog', () => {
     const files = [1, 2, 3].map((n) => `${OUT}\\${ACTIVITY}-${n}.jpg`);
     const commit = vi.spyOn(api, 'exportCommit').mockResolvedValue({ files });
     open();
-    await user.click(await screen.findByRole('radio', { name: /^JPG/ }));
+    await user.click(await screen.findByRole('button', { name: /^JPG/ }));
     await user.click(screen.getByRole('checkbox', { name: '여러 장으로 나누기' }));
     const field = screen.getByRole('textbox', { name: /최대 세로 길이/ }) as HTMLInputElement;
     expect(field.value).toBe('10000');
@@ -195,7 +204,7 @@ describe('ExportDialog', () => {
     open();
     expect((await screen.findByRole('alert')).textContent).toBe('Chrome 또는 Edge가 필요합니다');
     await user.click(screen.getByRole('button', { name: '다시 시도' }));
-    expect(await screen.findByText('1200 × 8400')).toBeTruthy();
+    expect(await screen.findByText('1200 × 8,400')).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(prepare).toHaveBeenCalledTimes(2);
   });
@@ -259,9 +268,34 @@ describe('Editor save button', () => {
     await waitFor(() => expect(button.disabled).toBe(false));
     await user.click(button);
     expect(await screen.findByRole('dialog', { name: '긴 이미지로 저장' })).toBeTruthy();
-    await screen.findByText('1200 × 8400');
+    await screen.findByText('1200 × 8,400');
     await user.click(screen.getByRole('button', { name: '닫기' }));
     expect(document.querySelector('dialog')).toBeNull();
     expect(document.activeElement).toBe(button);
+  });
+  test('the preview draws the story at 300px wide', async () => {
+    vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan());
+    open();
+    const preview = screen.getByLabelText('저장될 모습');
+    expect(within(preview).getByText('저장될 글')).toBeTruthy(); // 준비하는 동안에도 보인다
+    const paper = preview.querySelector('.export-preview-paper') as HTMLElement;
+    expect(paper.style.zoom).toBe('0.25');
+    expect((paper.querySelector('.story') as HTMLElement).style.width).toBe('1200px');
+    expect(paper.hasAttribute('inert')).toBe(true);
+    await screen.findByText('1200 × 8,400');
+  });
+
+  test('경로 복사 writes the folder of the saved file to the clipboard', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan());
+    vi.spyOn(api, 'exportCommit').mockResolvedValue({ files: [`${OUT}\\${ACTIVITY}-1.png`, `${OUT}\\${ACTIVITY}-2.png`] });
+    open();
+    await user.click(await screen.findByRole('button', { name: '저장' }));
+    await user.click(await screen.findByRole('button', { name: '경로 복사' }));
+    expect(writeText).toHaveBeenCalledWith(OUT);
+    expect(await screen.findByRole('button', { name: '복사했습니다' })).toBeTruthy();
+    expect(folderOf('/home/club/_도구/out/a.png')).toBe('/home/club/_도구/out');
   });
 });

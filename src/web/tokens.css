@@ -66,21 +66,8 @@
   --radius-control: 8px;
   --radius-float: 12px;
   --radius-thumb: 5px;
-
-  /* 옛 화면의 변수: 화면을 하나씩 옮기는 동안만 남긴다(계획 Task 11에서 지운다) */
-  --fog: #e9eee8;
-  --ink: #1d2b24;
-  --line: rgba(29, 43, 36, 0.12);
-  --ink-soft: rgba(29, 43, 36, 0.66);
-  --ink-wash: rgba(29, 43, 36, 0.05);
-  --fairway: #2f7d4f;
-  --fairway-deep: #266842;
-  --blue-tee: #2b5fd9;
-  --blue-tee-wash: rgba(43, 95, 217, 0.1);
-  --red-tee: #d4352b;
-  --font-display: var(--font);
-  --font-body: var(--font);
-  --fs-18: 18px;
-  --fs-24: 24px;
-  --fs-32: 32px;
+  /* 밝은 작업 면 위의 글자 */
+  --on-canvas: #1d2b24;
+  --on-canvas-dim: rgba(29, 43, 36, 0.66);
+  --fs-12: 12px;
 }
