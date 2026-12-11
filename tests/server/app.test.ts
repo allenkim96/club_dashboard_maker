@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import sharp from 'sharp';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { readUserConfig, writeUserConfig } from '../../src/core/config';
 import { StoryStore } from '../../src/core/store';
 import { buildApp } from '../../src/server/app';
@@ -167,11 +167,14 @@ describe('activities', () => {
   test('bad activity names are 404', async () => {
     const { c, app } = await setup();
     await fs.mkdir(path.join(c.roots.clubRoot, '_숨김'));
-    for (const name of ['%EC%97%86%EC%9D%8C', '..', '%2E%2E', 'a%2F..%2F..', '%5C..', '_%EC%88%A8%EA%B9%80', '..%2F']) {
+    for (const name of ['%EC%97%86%EC%9D%8C', '.', '%2E', '..', '%2E%2E', 'x.', '%20', 'a%2F..%2F..', '%5C..', '_%EC%88%A8%EA%B9%80', '..%2F']) {
       const res = await app.inject({ url: `/api/activities/${name}/story` });
       expect(res.statusCode, name).toBe(404);
       expect(res.json()).toEqual({ error: expect.any(String) });
     }
+    const dot = await app.inject({ method: 'POST', url: '/api/activities/%2E/commands', payload: insertText('x') });
+    expect(dot.statusCode).toBe(404);
+    expect(await fs.access(path.join(c.roots.clubRoot, '등록')).then(() => true, () => false)).toBe(false);
   });
 
   test('command flow: insertText → story has block → undo → empty', async () => {
@@ -291,6 +294,80 @@ describe('events', () => {
     await new StoryStore(c.roots).apply({ type: 'insertText', at: 0, text: '다른 곳에서 씀' });
     await waitFor('data: {"rev":1}', 3000);
     ctl.abort();
+  });
+});
+
+describe('events cleanup', () => {
+  /** setInterval/clearInterval을 감시해 주어진 간격으로 만든 타이머가 모두 지워졌는지 본다. */
+  function watchTimers(delays: number[]) {
+    const made: NodeJS.Timeout[] = [];
+    const cleared = new Set<unknown>();
+    const realSet = globalThis.setInterval;
+    const realClear = globalThis.clearInterval;
+    const set = vi.spyOn(globalThis, 'setInterval').mockImplementation(((fn: () => void, ms?: number, ...a: unknown[]) => {
+      const h = (realSet as unknown as (...x: unknown[]) => NodeJS.Timeout)(fn, ms, ...a);
+      if (ms !== undefined && delays.includes(ms)) made.push(h);
+      return h;
+    }) as typeof setInterval);
+    const clear = vi.spyOn(globalThis, 'clearInterval').mockImplementation(((h: NodeJS.Timeout) => {
+      cleared.add(h);
+      return realClear(h);
+    }) as typeof clearInterval);
+    return { made, allCleared: () => made.length > 0 && made.every((h) => cleared.has(h)), restore: () => { set.mockRestore(); clear.mockRestore(); } };
+  }
+  const until = async (cond: () => boolean, ms: number) => {
+    const end = Date.now() + ms;
+    while (!cond() && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
+    return cond();
+  };
+  async function open(app: FastifyInstance, url: string) {
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const port = (app.server.address() as net.AddressInfo).port;
+    const ctl = new AbortController();
+    const res = await fetch(`http://127.0.0.1:${port}${url}`, { signal: ctl.signal });
+    return { ctl, reader: res.body!.getReader() };
+  }
+
+  test('sends heartbeat comments and stops both timers when the client disconnects', async () => {
+    const c = await club();
+    await writeUserConfig({ clubRoot: c.roots.clubRoot });
+    const w = watchTimers([37, 211]);
+    try {
+      const app = await newApp({ pollMs: 37, heartbeatMs: 211 });
+      const url = `/api/activities/${encodeURIComponent(path.basename(c.roots.activityDir))}/events`;
+      const { ctl, reader } = await open(app, url);
+      const dec = new TextDecoder();
+      let seen = '';
+      const end = Date.now() + 3000;
+      while (!seen.includes(': ping') && Date.now() < end) seen += dec.decode((await reader.read()).value);
+      expect(seen).toContain('data: {"rev":0}');
+      expect(seen).toContain(': ping');
+      expect(w.made).toHaveLength(2);
+      expect(w.allCleared()).toBe(false);
+      ctl.abort();
+      expect(await until(w.allCleared, 3000)).toBe(true);
+    } finally {
+      w.restore();
+    }
+  });
+
+  test('app.close() ends the stream and stops both timers', async () => {
+    const c = await club();
+    await writeUserConfig({ clubRoot: c.roots.clubRoot });
+    const w = watchTimers([41, 223]);
+    try {
+      const app = await newApp({ pollMs: 41, heartbeatMs: 223 });
+      const url = `/api/activities/${encodeURIComponent(path.basename(c.roots.activityDir))}/events`;
+      const { reader } = await open(app, url);
+      await reader.read();
+      expect(w.made).toHaveLength(2);
+      await app.close();
+      expect(w.allCleared()).toBe(true);
+      const tail = await reader.read().catch(() => ({ done: true }));
+      expect(tail.done).toBe(true);
+    } finally {
+      w.restore();
+    }
   });
 });
 

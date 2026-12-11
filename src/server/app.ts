@@ -15,8 +15,8 @@ import type { AssetRef } from '../core/types';
 
 const LOGO_LIMIT = 10 * 1024 * 1024;
 const PHOTO_EXT = new Set(['.jpg', '.jpeg', '.png', '.gif']);
-const SSE_POLL_MS = 1000;
-const SSE_HEARTBEAT_MS = 15_000;
+const DEFAULT_POLL_MS = 1000;
+const DEFAULT_HEARTBEAT_MS = 15_000;
 const TOKEN_TTL_MS = 10 * 60 * 1000;
 const MAX_TOKENS = 3;
 const ALLOWED_HOSTNAMES = new Set(['127.0.0.1', 'localhost']);
@@ -70,13 +70,15 @@ function safeBaseName(title: string, fallback: string): string {
   return name;
 }
 
-export type BuildOptions = { webRoot?: string };
+export type BuildOptions = { webRoot?: string; pollMs?: number; heartbeatMs?: number };
 
 export async function buildApp(options: BuildOptions = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: 'error' }, forceCloseConnections: true });
   const stores = new Map<string, StoryStore>();
   const prepared = new Map<string, Prepared>();
   const closers = new Set<() => void>();
+  const pollMs = options.pollMs ?? DEFAULT_POLL_MS;
+  const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
 
   app.addHook('onClose', async () => {
     for (const close of [...closers]) close();
@@ -125,6 +127,12 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     const name = (req.params as { a: string }).a;
     if (!name || /[/\\]|\.\./.test(name) || name.startsWith('_')) throw new HttpError(404, '활동 폴더를 찾을 수 없습니다');
     const activityDir = path.join(clubRoot, name);
+    // '.'이나 끝에 점/공백이 붙은 이름처럼 Windows가 바꿔 읽는 이름을 막는다: 동호회 폴더 바로 아래의 같은 이름이어야 한다.
+    const sameFolder = (a: string, b: string) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+    const resolved = path.resolve(activityDir);
+    if (!sameFolder(path.dirname(resolved), path.resolve(clubRoot)) || !sameFolder(path.basename(resolved), name)) {
+      throw new HttpError(404, '활동 폴더를 찾을 수 없습니다');
+    }
     if (!(await isDir(activityDir))) throw new HttpError(404, '활동 폴더를 찾을 수 없습니다');
     return { clubRoot, activityDir };
   }
@@ -254,32 +262,45 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
 
   // ---------- 변경 알림 (SSE) ----------
   app.get('/api/activities/:a/events', async (req, reply) => {
+    let closed = false;
+    let cleanup = () => { closed = true; };
+    req.raw.on('close', () => cleanup());
     const store = storeFor(await activityRoots(req));
     const first = await store.rev();
     reply.hijack();
     const res = reply.raw;
+    if (closed || req.raw.destroyed) return; // 기다리는 사이 연결이 끊겼다
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
     let last = first;
-    let closed = false;
-    res.write(`data: ${JSON.stringify({ rev: first })}\n\n`);
-    const poll = setInterval(() => {
-      store.rev().then((rev) => {
-        if (closed || rev === last) return;
-        last = rev;
-        res.write(`data: ${JSON.stringify({ rev })}\n\n`);
-      }, () => undefined);
-    }, SSE_POLL_MS);
-    const beat = setInterval(() => res.write(': ping\n\n'), SSE_HEARTBEAT_MS);
+    let poll: NodeJS.Timeout | undefined;
+    let beat: NodeJS.Timeout | undefined;
     const close = () => {
-      if (closed) return;
       closed = true;
       clearInterval(poll);
       clearInterval(beat);
       closers.delete(close);
       res.end();
     };
+    const send = (text: string) => {
+      if (closed) return;
+      try {
+        res.write(text);
+      } catch {
+        close();
+      }
+    };
+    cleanup = () => { if (!closed) close(); };
+    res.on('error', cleanup);
     closers.add(close);
-    req.raw.on('close', close);
+    send(`data: ${JSON.stringify({ rev: first })}\n\n`);
+    poll = setInterval(() => {
+      store.rev().then((rev) => {
+        if (closed || rev === last) return;
+        last = rev;
+        send(`data: ${JSON.stringify({ rev })}\n\n`);
+      }, () => undefined);
+    }, pollMs);
+    beat = setInterval(() => send(': ping\n\n'), heartbeatMs);
   });
 
   // ---------- 내보내기 ----------
