@@ -46,8 +46,15 @@ export async function writeClub(clubRoot: string, d: ClubData): Promise<void> {
   await writeJson(path.join(clubToolDir(clubRoot), 'club.json'), clubRoots(clubRoot), { members: d.members, logo: d.logo });
 }
 
+/** 로고는 EXIF 방향대로 세우고, 긴 변이 이보다 크면 줄여 둔다(키우지 않는다). */
+const LOGO_MAX_SIDE = 1200;
+
 export async function saveLogo(clubRoot: string, image: Buffer): Promise<ClubData> {
-  const png = await sharp(image).png().toBuffer();
+  const png = await sharp(image)
+    .rotate()
+    .resize({ width: LOGO_MAX_SIDE, height: LOGO_MAX_SIDE, fit: 'inside', withoutEnlargement: true })
+    .png()
+    .toBuffer();
   const file = path.join(clubToolDir(clubRoot), LOGO_FILE);
   assertWritable(file, clubRoots(clubRoot));
   await fs.mkdir(path.dirname(file), { recursive: true });

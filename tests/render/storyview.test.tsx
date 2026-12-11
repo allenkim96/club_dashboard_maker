@@ -89,6 +89,19 @@ describe('StoryView', () => {
     expect(el.style.fontSize).toBe('34px');
     expect(el.style.color).toBe('rgb(242, 121, 43)');
     expect(el.closest('figure')?.getAttribute('data-item-id')).toBe('i1');
+    expect(el.style.maxWidth).toBe('1184px'); // 사진 폭(1200) - 16
+  });
+
+  test('label may wrap: its max width is its own photo width minus 16px', () => {
+    const infos = ['a', 'b', 'c', 'd'].map((n) => info(`${n}.jpg`, 400, 300));
+    const label = { id: 'l1', text: '아주 긴 글자를 사진 위에 씁니다', x: 0.9, y: 0.5, rotate: 0, color: '#F2792B', size: 34 };
+    const items = ['a', 'b', 'c', 'd'].map((n, i) => item(`i${i}`, `${n}.jpg`, i === 1 ? { labels: [label] } : {}));
+    const d = view(storyOf([{ id: 'b1', type: 'photos', layout: 'row', items }]), ctxOf(infos));
+    const fig = d.querySelector('figure[data-item-id="i1"]') as HTMLElement;
+    expect(fig.style.width).toBe('300px');
+    const el = fig.querySelector('span.label') as HTMLElement;
+    expect(el.style.maxWidth).toBe('284px');
+    expect(el.style.whiteSpace).toBe('');
   });
 
   test('text block renders paragraphs with line breaks kept', () => {
@@ -168,5 +181,33 @@ describe('renderStoryHtml', () => {
     expect(d.querySelector('script')).toBeNull();
     expect(d.querySelector('link')).toBeNull();
     expect(d.querySelector('div.story section[data-block-id="t1"]')?.textContent).toBe('안녕');
+  });
+});
+
+describe('story.css wrapping rules', () => {
+  const css = renderStoryHtml(storyOf([]), ctxOf([]));
+  /** 선택자 하나의 규칙 본문(공백 정리) */
+  const rule = (selector: string) => {
+    const at = css.indexOf(`${selector} {`);
+    expect(at, selector).toBeGreaterThanOrEqual(0);
+    return css.slice(at, css.indexOf('}', at)).replace(/\s+/g, ' ');
+  };
+
+  test('paragraphs, titles and labels wrap Korean at word boundaries', () => {
+    for (const sel of ['.story .text-block p', '.story .title, .story .item-title', '.story .label']) {
+      expect(rule(sel), sel).toContain('word-break: keep-all');
+      expect(rule(sel), sel).toContain('overflow-wrap: anywhere');
+    }
+  });
+
+  test('consecutive paragraphs are one blank line apart', () => {
+    expect(rule('.story .text-block p + p')).toContain('margin-top: 1.7em');
+  });
+
+  test('labels are centred, may wrap, and are not narrowed by their position', () => {
+    const label = rule('.story .label');
+    expect(label).not.toContain('nowrap');
+    expect(label).toContain('text-align: center');
+    expect(label).toContain('width: max-content');
   });
 });

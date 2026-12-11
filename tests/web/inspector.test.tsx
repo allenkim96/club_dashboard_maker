@@ -8,6 +8,7 @@ import type { AssetRef, Label, LayoutKind, PhotoItem, Story } from '../../src/co
 import { assetKey, type RenderCtx } from '../../src/render/StoryView';
 import { focusAfterDrag } from '../../src/web/FocusDrag';
 import { Inspector, withMember } from '../../src/web/Inspector';
+import { clampLabelCenter, LabelLayer } from '../../src/web/LabelLayer';
 import { StoryPane, type Selection } from '../../src/web/StoryPane';
 
 const ref = (p: string): AssetRef => ({ root: 'activity', path: p });
@@ -295,6 +296,67 @@ describe('overlays on the paper', () => {
     expect(run).toHaveBeenLastCalledWith({
       type: 'updateLabel', blockId: 'p1', itemId: 'i1', labelId: 'L1', patch: { x: 1, y: 0 },
     });
+  });
+
+  test('clampLabelCenter keeps the measured, rotated box inside the photo', () => {
+    const photo = { w: 400, h: 300 };
+    expect(clampLabelCenter({ x: 0.98, y: 0.5 }, { w: 200, h: 40 }, 0, photo)).toEqual({ x: 0.75, y: 0.5 });
+    expect(clampLabelCenter({ x: 0.01, y: 0.01 }, { w: 200, h: 40 }, 0, photo)).toEqual({ x: 0.25, y: 0.0667 });
+    // 90도: 폭과 높이가 바뀐다
+    expect(clampLabelCenter({ x: 1, y: 1 }, { w: 200, h: 40 }, 90, photo)).toEqual({ x: 0.95, y: 0.6667 });
+    // 45도: 기울인 상자의 바깥 상자 (200+40)/√2
+    const half = (240 / Math.SQRT2) / 2;
+    expect(clampLabelCenter({ x: 1, y: 0 }, { w: 200, h: 40 }, -45, photo)).toEqual({
+      x: Math.round((1 - half / 400) * 10000) / 10000, y: Math.round((half / 300) * 10000) / 10000,
+    });
+    // 사진보다 크면 가운데
+    expect(clampLabelCenter({ x: 0.9, y: 0.2 }, { w: 500, h: 40 }, 0, photo)).toEqual({ x: 0.5, y: 0.2 });
+    // 재지 못했으면(0) 0..1만
+    expect(clampLabelCenter({ x: 1.2, y: -1 }, { w: 0, h: 0 }, 0, photo)).toEqual({ x: 1, y: 0 });
+  });
+
+  test('dragging a measured label to the edge commits a position that keeps it inside the photo', () => {
+    const run = { preview: vi.fn(), commit: vi.fn() };
+    const labels = [label('L1', { rotate: 0 })];
+    render(
+      <LabelLayer
+        style={{}} blockId="p1" labels={labels} sizes={{ L1: { w: 200, h: 40 } }} scale={0.5}
+        selectedId="L1" onSelect={vi.fn()} onPreview={run.preview} onCommit={run.commit}
+      />,
+    );
+    (document.querySelector('.label-layer') as HTMLElement).getBoundingClientRect = () => rectOf(200, 150); // 400×300 사진을 반으로 줄여 그렸다
+    const handle = screen.getByRole('button', { name: /예스~/ });
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 100, clientY: 75 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 400, clientY: 75 });
+    expect(run.preview).toHaveBeenLastCalledWith('L1', { x: 0.75, y: 0.5 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 400, clientY: 80 });
+    expect(run.commit).toHaveBeenCalledWith('L1', { x: 0.75, y: 0.5333 });
+  });
+
+  test('arrow nudges stop where the measured label meets the photo edge', async () => {
+    // jsdom은 글자를 재지 못한다: 그려진 자유 글자를 200×40으로 잰 것처럼 둔다.
+    const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')!;
+    const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+      configurable: true, get(this: HTMLElement) { return this.classList.contains('label') ? 200 : width.get!.call(this); },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true, get(this: HTMLElement) { return this.classList.contains('label') ? 40 : height.get!.call(this); },
+    });
+    try {
+      const user = userEvent.setup();
+      const story = makeStory({ items: [item('i1', '가로.jpg', [label('L1', { x: 0.7, rotate: 0 })]), item('i2', '세로.jpg')] });
+      const { run } = renderPane(story, { blockId: 'p1', itemId: 'i1', labelId: 'L1' });
+      const photoW = parseFloat((document.querySelector('figure[data-item-id="i1"]') as HTMLElement).style.width);
+      await user.keyboard('{Shift>}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{/Shift}');
+      await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+      expect(run).toHaveBeenCalledWith({
+        type: 'updateLabel', blockId: 'p1', itemId: 'i1', labelId: 'L1', patch: { x: Math.round((1 - 100 / photoW) * 10000) / 10000, y: 0.5 },
+      });
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, 'offsetWidth', width);
+      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', height);
+    }
   });
 
   test('clicking a label in the story selects it; Delete then runs removeLabel', async () => {

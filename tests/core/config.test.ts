@@ -46,3 +46,20 @@ test('saveLogo converts to png and keeps members', async () => {
   expect(meta.format).toBe('png');
   expect(meta.width).toBe(40);
 });
+
+test('saveLogo applies EXIF orientation and shrinks to 1200 px on the long side', async () => {
+  const c = await makeClub();
+  cleanups.push(c.cleanup);
+  const { clubRoot } = c.roots;
+  // 가로 3000×1000으로 저장하고 EXIF 방향 6(시계 90도): 보이는 모습은 세로 1000×3000
+  const rotated = await sharp({ create: { width: 3000, height: 1000, channels: 3, background: '#336699' } })
+    .withMetadata({ orientation: 6 }).jpeg().toBuffer();
+  await saveLogo(clubRoot, rotated);
+  const meta = await sharp(path.join(clubToolDir(clubRoot), 'logo.png')).metadata();
+  expect([meta.format, meta.width, meta.height]).toEqual(['png', 400, 1200]);
+  expect(meta.orientation ?? 1).toBe(1);
+  // 작은 로고는 키우지 않는다
+  await saveLogo(clubRoot, await sharp({ create: { width: 300, height: 100, channels: 4, background: '#ff880080' } }).png().toBuffer());
+  const small = await sharp(path.join(clubToolDir(clubRoot), 'logo.png')).metadata();
+  expect([small.width, small.height, small.hasAlpha]).toEqual([300, 100, true]);
+});

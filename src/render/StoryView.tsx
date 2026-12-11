@@ -49,7 +49,10 @@ function overlayStyle(o: Overlay, color: string, maxWidth: number): CSSPropertie
   return { fontSize: px(o.size), color, textShadow: shadowFor(color), maxWidth: px(maxWidth) };
 }
 
-function LabelView({ label }: { label: Label }) {
+/** 자유 글자는 사진 폭에서 이만큼 뺀 폭까지 쓰고, 넘으면 줄을 바꾼다. */
+const LABEL_INSET = 16;
+
+function LabelView({ label, photoWidth }: { label: Label; photoWidth: number }) {
   return (
     <span
       className="label"
@@ -61,6 +64,7 @@ function LabelView({ label }: { label: Label }) {
         fontSize: px(label.size),
         color: label.color,
         textShadow: shadowFor(label.color),
+        maxWidth: px(Math.max(0, photoWidth - LABEL_INSET)),
       }}
     >
       {label.text}
@@ -80,7 +84,7 @@ function FigureView({ item, rect, ctx }: { item: PhotoItem; rect: Rect; ctx: Ren
           {title.text}
         </div>
       )}
-      {item.labels.map((l) => <LabelView key={l.id} label={l} />)}
+      {item.labels.map((l) => <LabelView key={l.id} label={l} photoWidth={rect.w} />)}
     </>
   );
   if (!asset) {

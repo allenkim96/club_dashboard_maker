@@ -7,7 +7,7 @@ import { assetKey, StoryView, type RenderCtx } from '../render/StoryView';
 import { DRAG_TYPE } from './AssetPane';
 import { DropSlot, TextEntry } from './DropSlot';
 import { effectiveLayout, FocusDrag, itemAspect } from './FocusDrag';
-import { LabelLayer } from './LabelLayer';
+import { clampLabelCenter, LabelLayer } from './LabelLayer';
 import { YardRail } from './YardRail';
 
 export type Selection = { blockId: string; itemId?: string; labelId?: string } | null;
@@ -54,9 +54,6 @@ type Entry = { kind: 'insert'; at: number } | { kind: 'edit'; blockId: string };
 type LabelMove = Extract<Command, { type: 'updateLabel' }>;
 
 const EMPTY_GEO: Geometry = { blocks: {}, items: {}, labels: {}, total: 0 };
-
-const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
-const round4 = (v: number) => Math.round(v * 10000) / 10000;
 
 /** 글을 빈 줄에서 문단으로 나눈다. 한 줄 바꿈은 문단 안에 남는다. */
 export function splitParagraphs(text: string): string[] {
@@ -275,9 +272,12 @@ export function StoryPane(props: {
     const prev = nudge.current && nudge.current.cmd.labelId === sel.labelId ? nudge.current.cmd.patch : null;
     const base = { x: prev?.x ?? label.x, y: prev?.y ?? label.y };
     if (nudge.current) clearTimeout(nudge.current.timer);
+    // 끌기와 같이: 잰 글자 상자가 사진 안에 머무는 자리에서 멈춘다.
+    const box = geo.items[sel.itemId!];
+    const size = geo.labels[label.id] ?? { w: 0, h: 0 };
     const cmd: LabelMove = {
       type: 'updateLabel', blockId: sel.blockId, itemId: sel.itemId!, labelId: sel.labelId!,
-      patch: { x: round4(clamp01(base.x + dx)), y: round4(clamp01(base.y + dy)) },
+      patch: clampLabelCenter({ x: base.x + dx, y: base.y + dy }, size, label.rotate, { w: box?.w ?? 0, h: box?.h ?? 0 }),
     };
     setDragPreview(cmd);
     nudge.current = { cmd, timer: setTimeout(flushNudge, NUDGE_SETTLE_MS) };
