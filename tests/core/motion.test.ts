@@ -89,6 +89,17 @@ describe('findBursts', () => {
     const spike = pulse(120, 40, 55, 40).map((v, i) => (i === 100 ? 40 : v));
     expect(findBursts(spike, 30)).toHaveLength(1);
   });
+  test('a lone glitch that clears the threshold after the swing is not a burst', () => {
+    const s = pulse(200, 60, 75, 40).map((v, i) => (i === 150 ? 50 : v));
+    const b = findBursts(s, 30);
+    expect(b).toHaveLength(1);
+    expect(b[0]!.peak).toBeGreaterThanOrEqual(58);
+    expect(b[0]!.end).toBeLessThanOrEqual(80);
+    const c = pickCandidates(s, 30);
+    expect(c[2]).toBeGreaterThanOrEqual(58);
+    expect(c[2]).toBeLessThanOrEqual(77);
+    expect(c[4]).toBeLessThan(100);
+  });
   test('scores below the noise floor give no burst, also when empty', () => {
     expect(findBursts([], 30)).toEqual([]);
     expect(findBursts(new Array(100).fill(0), 30)).toEqual([]);

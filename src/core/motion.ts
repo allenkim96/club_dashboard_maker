@@ -91,7 +91,12 @@ export function findBursts(scores: number[], fps: number): Burst[] {
     }
   }
   const minFrames = Math.round(MIN_SECONDS * fps);
-  return merged.filter((b) => b.end - b.start + 1 >= minFrames);
+  // 길이는 평활 전 값으로 잰다: 평활하면 한 프레임짜리 튐도 다섯 프레임으로 퍼진다.
+  return merged.filter((b) => {
+    let raw = 0;
+    for (let i = b.start; i <= b.end; i++) if (scores[i]! >= threshold) raw++;
+    return raw >= minFrames;
+  });
 }
 
 /** 프레임 번호 `count`개(기본 5): 모두 다르고 오름차순. 프레임이 `count`보다 적으면 있는 프레임 모두. */
