@@ -32,14 +32,19 @@ const running = new Set<Running>();
 
 /** ffmpeg을 셸 없이, stdin을 닫고 실행한다. 0이 아닌 종료, 시간 초과, 중단은 VideoError. */
 export function runFfmpeg(args: string[], opts: RunOptions = {}): Promise<void> {
-  const file = ffmpegPath();
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const child = spawn(file, ['-hide_banner', '-nostdin', '-loglevel', 'error', ...args], {
-    stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
-  });
 
   return new Promise<void>((resolve, reject) => {
+    let child: ChildProcess;
+    try {
+      child = spawn(ffmpegPath(), ['-hide_banner', '-nostdin', '-loglevel', 'error', ...args], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
+    } catch (e) {
+      reject(e instanceof VideoError ? e : new VideoError(FAILED, { cause: e }));
+      return;
+    }
     let stderr = '';
     let reason: string | undefined;
     let settle!: () => void;

@@ -71,6 +71,13 @@ test('missing binary', () => {
   expect(() => ffmpegPath()).toThrow(VideoError);
 });
 
+test('runFfmpeg with a missing binary rejects instead of throwing', async () => {
+  process.env.CLUB_POST_MAKER_FFMPEG = path.join(os.tmpdir(), '없는 폴더', 'ffmpeg.exe');
+  let promise: Promise<void> | undefined;
+  expect(() => { promise = runFfmpeg(['-version']); }).not.toThrow();
+  await expect(promise).rejects.toThrow(FFMPEG_MISSING);
+});
+
 test('CLUB_POST_MAKER_FFMPEG overrides the bundled binary', async () => {
   const bundled = ffmpegPath();
   process.env.CLUB_POST_MAKER_FFMPEG = bundled;
@@ -97,6 +104,7 @@ test('stopAllFfmpeg ends running work', async () => {
   const b = runFfmpeg(args).catch((e) => e).finally(() => settled++);
   await new Promise((r) => setTimeout(r, 1000));
   expect(settled).toBe(0); // -re 로 끝없이 도는 작업이므로 스스로 끝나지 않는다
+  expect(await ffmpegProcessesUsing('stopall.mp4')).toHaveLength(2); // 확인 도구가 실행 중인 ffmpeg을 실제로 본다
   await stopAllFfmpeg();
   expect(settled).toBe(2); // 풀리는 시점에 두 작업 모두 끝나 있다
   expect(await ffmpegProcessesUsing('stopall.mp4')).toEqual([]);
