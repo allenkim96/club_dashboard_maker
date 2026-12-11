@@ -1,0 +1,399 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { Command } from '../../src/core/commands';
+import type { AssetInfo } from '../../src/core/library';
+import type { AssetRef, Label, LayoutKind, PhotoItem, Story } from '../../src/core/types';
+import { assetKey, type RenderCtx } from '../../src/render/StoryView';
+import { barPosition, withMember } from '../../src/web/fields';
+import { Toolbar } from '../../src/web/Toolbar';
+import { StoryPane, type Selection } from '../../src/web/StoryPane';
+
+const ref = (p: string): AssetRef => ({ root: 'activity', path: p });
+const photo = (name: string, w: number, h: number): AssetInfo => ({
+  ref: ref(name), aliases: [], kind: 'photo', name, bytes: 10, width: w, height: h, takenAt: null, topLuma: 0.5,
+});
+const assets = [photo('가로.jpg', 1600, 1200), photo('세로.jpg', 900, 1600)];
+const ctx: RenderCtx = {
+  assets: new Map(assets.map((a) => [assetKey(a.ref), a])),
+  urlFor: (r) => `/img/${encodeURIComponent(r.path)}`,
+  logoUrl: null,
+};
+const MEMBERS = ['Allen', 'Theo', 'Lucas'];
+
+const label = (id: string, over: Partial<Label> = {}): Label => ({
+  id, text: '예스~', x: 0.5, y: 0.5, rotate: -12, color: '#F2792B', size: 34, ...over,
+});
+const item = (id: string, path: string, labels: Label[] = []): PhotoItem => ({
+  id, src: ref(path), focus: { x: 0.5, y: 0.5 }, labels,
+});
+
+function makeStory(opts: { layout?: LayoutKind; bundleTitle?: string; items?: PhotoItem[] } = {}): Story {
+  return {
+    version: 1, rev: 3, title: '활동', width: 1200, exports: [],
+    blocks: [
+      {
+        id: 'p1', type: 'photos', layout: opts.layout ?? 'auto',
+        items: opts.items ?? [item('i1', '가로.jpg', [label('L1')]), item('i2', '세로.jpg')],
+        ...(opts.bundleTitle !== undefined ? { title: { text: opts.bundleTitle, color: 'auto', size: 34 } } : {}),
+      },
+      { id: 't1', type: 'text', paragraphs: ['베르힐 첫 홀'] },
+      { id: 't2', type: 'text', paragraphs: ['둘째 글'] },
+    ],
+  };
+}
+
+function renderBar(story: Story, selected: Selection, extra: { onSelect?: (s: Selection) => void; members?: string[] } = {}) {
+  const run = vi.fn(async (_cmd: Command) => {});
+  const view = render(<Toolbar story={story} selected={selected} members={extra.members ?? MEMBERS} run={run} onSelect={extra.onSelect} assets={ctx.assets} />);
+  return { run, ...view };
+}
+
+afterEach(cleanup);
+
+describe('Toolbar', () => {
+  test('picking a member prefixes the title once', async () => {
+    const user = userEvent.setup();
+    const { run, rerender } = renderBar(makeStory({ bundleTitle: '300야드 젠틀맨' }), { blockId: 'p1' });
+    await user.click(screen.getByRole('button', { name: '회원' }));
+    const chips = () => within(screen.getByRole('group', { name: '회원 이름 붙이기' }));
+    expect(document.activeElement).toBe(chips().getAllByRole('button')[0]); // 회원은 딱지에 초점을 두고 연다
+    await user.click(chips().getByRole('button', { name: 'Theo' }));
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenLastCalledWith({
+      type: 'setTitle', blockId: 'p1', title: { text: 'Theo : 300야드 젠틀맨', color: 'auto', size: 34 },
+    });
+
+    rerender(<Toolbar story={makeStory({ bundleTitle: 'Theo : 300야드 젠틀맨' })} selected={{ blockId: 'p1' }} members={MEMBERS} run={run} />);
+    expect((screen.getByRole('textbox', { name: '묶음 제목' }) as HTMLInputElement).value).toBe('Theo : 300야드 젠틀맨');
+    await user.click(chips().getByRole('button', { name: 'Lucas' }));
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenLastCalledWith({
+      type: 'setTitle', blockId: 'p1', title: { text: 'Lucas : 300야드 젠틀맨', color: 'auto', size: 34 },
+    });
+
+    // 규칙 자체: 회원 이름이 아닌 앞말은 남긴다.
+    expect(withMember('Theo : 굿샷', 'Allen', MEMBERS)).toBe('Allen : 굿샷');
+    expect(withMember('Bob : 굿샷', 'Allen', MEMBERS)).toBe('Allen : Bob : 굿샷');
+    expect(withMember('', 'Allen', MEMBERS)).toBe('Allen : ');
+  });
+
+  test('without members the panel says where to add them', async () => {
+    const user = userEvent.setup();
+    renderBar(makeStory(), { blockId: 'p1' }, { members: [] });
+    await user.click(screen.getByRole('button', { name: '회원' }));
+    expect(screen.getByText('설정에서 회원 이름을 넣으면 여기에서 골라 붙입니다.')).toBeTruthy();
+  });
+
+  test('layout buttons run setLayout', async () => {
+    const user = userEvent.setup();
+    const { run } = renderBar(makeStory({ layout: 'row' }), { blockId: 'p1' });
+    expect(screen.getByRole('toolbar', { name: '사진 묶음 도구' })).toBeTruthy();
+    const group = screen.getByRole('group', { name: '배치' });
+    const names = within(group).getAllByRole('button').map((b) => b.getAttribute('aria-label'));
+    expect(names).toEqual(['자동', '한 줄', '쌓기', '큰 사진+아래', '격자', '절반']);
+    expect(within(group).getByRole('button', { name: '한 줄' }).getAttribute('aria-pressed')).toBe('true');
+    await user.click(within(group).getByRole('button', { name: '격자' }));
+    expect(run).toHaveBeenCalledWith({ type: 'setLayout', blockId: 'p1', layout: 'grid' });
+    // 지금 배치를 다시 눌러도 명령을 보내지 않는다.
+    await user.click(within(group).getByRole('button', { name: '한 줄' }));
+    expect(run).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    // 사진 하나를 고르면 '묶음'으로 그 묶음의 띠로 간다.
+    const onSelect = vi.fn();
+    renderBar(makeStory(), { blockId: 'p1', itemId: 'i2' }, { onSelect });
+    expect(screen.getByRole('toolbar', { name: '사진 도구' })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: '배치' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '묶음' }));
+    expect(onSelect).toHaveBeenCalledWith({ blockId: 'p1' });
+  });
+
+  test('auto layout marks the resolved layout button', () => {
+    renderBar(makeStory(), { blockId: 'p1' });
+    const marked = within(screen.getByRole('group', { name: '배치' })).getAllByRole('button').filter((b) => b.dataset.resolved === 'true');
+    expect(marked).toHaveLength(1);
+    expect(marked[0]!.getAttribute('aria-label')).not.toBe('자동');
+    cleanup();
+    renderBar(makeStory({ layout: 'grid' }), { blockId: 'p1' });
+    expect(document.querySelector('[data-resolved]')).toBeNull();
+  });
+
+  test('"사진 위에 얹기" is offered only when previous block is photos', async () => {
+    const user = userEvent.setup();
+    const { run, rerender } = renderBar(makeStory(), { blockId: 't1' });
+    await user.click(screen.getByRole('button', { name: '사진 위에 얹기' }));
+    expect(run).toHaveBeenCalledWith({ type: 'textToTitle', blockId: 't1' });
+
+    // 바로 앞이 글이면 없다.
+    rerender(<Toolbar story={makeStory()} selected={{ blockId: 't2' }} members={MEMBERS} run={run} />);
+    expect(screen.queryByRole('button', { name: '사진 위에 얹기' })).toBeNull();
+    // 앞 묶음에 이미 제목이 있어도 없다.
+    rerender(<Toolbar story={makeStory({ bundleTitle: '야경' })} selected={{ blockId: 't1' }} members={MEMBERS} run={run} />);
+    expect(screen.queryByRole('button', { name: '사진 위에 얹기' })).toBeNull();
+
+    // 제목이 있는 묶음은 판에서 "글로 내리기"를 준다. 제목이 없으면 주지 않는다.
+    rerender(<Toolbar story={makeStory({ bundleTitle: '야경' })} selected={{ blockId: 'p1' }} members={MEMBERS} run={run} />);
+    await user.click(screen.getByRole('button', { name: '제목' }));
+    await user.click(screen.getByRole('button', { name: '글로 내리기' }));
+    expect(run).toHaveBeenLastCalledWith({ type: 'titleToText', blockId: 'p1' });
+    cleanup();
+    renderBar(makeStory(), { blockId: 'p1' });
+    await user.click(screen.getByRole('button', { name: '제목' }));
+    expect(screen.queryByRole('button', { name: '글로 내리기' })).toBeNull();
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  test('clearing the title text runs setTitle null', async () => {
+    const user = userEvent.setup();
+    const { run } = renderBar(makeStory({ bundleTitle: '야경' }), { blockId: 'p1' });
+    await user.click(screen.getByRole('button', { name: '제목' }));
+    const field = screen.getByRole('textbox', { name: '묶음 제목' });
+    expect(document.activeElement).toBe(field);
+    await user.clear(field);
+    expect(run).not.toHaveBeenCalled(); // 누를 때마다 보내지 않는다
+    await user.tab();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith({ type: 'setTitle', blockId: 'p1', title: null });
+  });
+
+  test('a photo title commits once on Enter with the itemId; colour and size keep the rest', async () => {
+    const user = userEvent.setup();
+    const { run, rerender } = renderBar(makeStory(), { blockId: 'p1', itemId: 'i1' });
+    await user.click(screen.getByRole('button', { name: '제목' }));
+    const field = screen.getByRole('textbox', { name: '사진 제목' });
+    await user.type(field, '300야드');
+    expect(run).not.toHaveBeenCalled();
+    await user.keyboard('{Enter}');
+    await user.tab(); // 이미 보낸 글은 다시 보내지 않는다
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith({
+      type: 'setTitle', blockId: 'p1', itemId: 'i1', title: { text: '300야드', color: 'auto', size: 34 },
+    });
+
+    const withTitle = makeStory();
+    (withTitle.blocks[0] as { items: PhotoItem[] }).items[0]!.title = { text: '300야드', color: 'auto', size: 34 };
+    rerender(<Toolbar story={withTitle} selected={{ blockId: 'p1', itemId: 'i1' }} members={MEMBERS} run={run} />);
+    const photoTitle = screen.getByRole('group', { name: '사진 제목 설정' });
+    await user.click(within(photoTitle).getByRole('button', { name: '주황' }));
+    expect(run).toHaveBeenLastCalledWith({
+      type: 'setTitle', blockId: 'p1', itemId: 'i1', title: { text: '300야드', color: '#F2792B', size: 34 },
+    });
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  test('size steps 작게 보통 크게 send 26, 34, 48; the number field clamps to 20..80 for titles', async () => {
+    const user = userEvent.setup();
+    const { run } = renderBar(makeStory({ bundleTitle: '야경' }), { blockId: 'p1' });
+    await user.click(screen.getByRole('button', { name: '제목' }));
+    const title = (size: number) => ({ type: 'setTitle', blockId: 'p1', title: { text: '야경', color: 'auto', size } });
+    expect(screen.getByRole('button', { name: '보통' }).getAttribute('aria-pressed')).toBe('true');
+    await user.click(screen.getByRole('button', { name: '크게' }));
+    expect(run).toHaveBeenLastCalledWith(title(48));
+    await user.click(screen.getByRole('button', { name: '작게' }));
+    expect(run).toHaveBeenLastCalledWith(title(26));
+    await user.click(screen.getByRole('button', { name: '보통' })); // 지금 값이면 보내지 않는다
+    expect(run).toHaveBeenCalledTimes(2);
+
+    const number = screen.getByRole('spinbutton', { name: '크기 숫자' }) as HTMLInputElement;
+    expect([number.min, number.max]).toEqual(['20', '80']);
+    await user.clear(number);
+    await user.type(number, '200{Enter}');
+    expect(run).toHaveBeenLastCalledWith(title(80));
+    await user.clear(number);
+    await user.type(number, '3');
+    await user.tab();
+    expect(run).toHaveBeenLastCalledWith(title(20));
+    await user.clear(number); // 빈 칸은 보내지 않고 되돌린다
+    await user.tab();
+    expect(run).toHaveBeenCalledTimes(4);
+  });
+
+  test('"글자 추가" adds the default label at the centre, then selects it with its text ready to type over', async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const { run, rerender } = renderBar(makeStory(), { blockId: 'p1', itemId: 'i2' }, { onSelect });
+    await user.click(screen.getByRole('button', { name: '글자 추가' }));
+    expect(run).toHaveBeenCalledWith({
+      type: 'addLabel', blockId: 'p1', itemId: 'i2',
+      label: { text: '글자', x: 0.5, y: 0.5, rotate: -12, color: '#F2792B', size: 34 },
+    });
+
+    const after = makeStory();
+    (after.blocks[0] as { items: PhotoItem[] }).items[1]!.labels.push(label('L9', { text: '글자' }));
+    rerender(<Toolbar story={after} selected={{ blockId: 'p1', itemId: 'i2' }} members={MEMBERS} run={run} onSelect={onSelect} />);
+    expect(onSelect).toHaveBeenCalledWith({ blockId: 'p1', itemId: 'i2', labelId: 'L9' });
+
+    rerender(<Toolbar story={after} selected={{ blockId: 'p1', itemId: 'i2', labelId: 'L9' }} members={MEMBERS} run={run} onSelect={onSelect} />);
+    const text = screen.getByRole('textbox', { name: '글자 내용' }) as HTMLInputElement;
+    expect(document.activeElement).toBe(text);
+    expect([text.selectionStart, text.selectionEnd]).toEqual([0, 2]);
+  });
+
+  test('label settings: text on Enter, colour and size steps, 지우기', async () => {
+    const user = userEvent.setup();
+    const { run } = renderBar(makeStory(), { blockId: 'p1', itemId: 'i1', labelId: 'L1' });
+    expect(screen.getByRole('toolbar', { name: '글자 도구' })).toBeTruthy();
+    const ids = { blockId: 'p1', itemId: 'i1', labelId: 'L1' };
+    const text = screen.getByRole('textbox', { name: '글자 내용' });
+    await user.clear(text);
+    await user.type(text, '요기 볼~{Enter}');
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenLastCalledWith({ type: 'updateLabel', ...ids, patch: { text: '요기 볼~' } });
+
+    const colours = within(screen.getByRole('group', { name: '글자 색' })).getAllByRole('button').map((b) => b.getAttribute('aria-label'));
+    expect(colours).toEqual(['주황', '흰색', '검정']);
+    await user.click(screen.getByRole('button', { name: '흰색' }));
+    expect(run).toHaveBeenLastCalledWith({ type: 'updateLabel', ...ids, patch: { color: '#FFFFFF' } });
+
+    await user.click(within(screen.getByRole('group', { name: '글자 크기' })).getByRole('button', { name: '크게' }));
+    expect(run).toHaveBeenLastCalledWith({ type: 'updateLabel', ...ids, patch: { size: 48 } });
+
+    await user.click(screen.getByRole('button', { name: '글자 지우기' }));
+    expect(run).toHaveBeenLastCalledWith({ type: 'removeLabel', ...ids });
+    expect(run).toHaveBeenCalledTimes(4);
+  });
+
+  test('an emptied label text is not sent', async () => {
+    const user = userEvent.setup();
+    const { run } = renderBar(makeStory(), { blockId: 'p1', itemId: 'i1', labelId: 'L1' });
+    const text = screen.getByRole('textbox', { name: '글자 내용' }) as HTMLInputElement;
+    await user.clear(text);
+    await user.tab();
+    expect(run).not.toHaveBeenCalled();
+    expect(text.value).toBe('예스~');
+  });
+
+  test('지우기 removes the selected block or photo; nothing selected shows no bar', async () => {
+    const user = userEvent.setup();
+    const { run, rerender } = renderBar(makeStory(), { blockId: 't1' });
+    expect(screen.getByRole('toolbar', { name: '글 도구' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: '글 지우기' }));
+    expect(run).toHaveBeenLastCalledWith({ type: 'removeBlock', blockId: 't1' });
+    rerender(<Toolbar story={makeStory()} selected={{ blockId: 'p1', itemId: 'i2' }} members={MEMBERS} run={run} />);
+    await user.click(screen.getByRole('button', { name: '사진 지우기' }));
+    expect(run).toHaveBeenLastCalledWith({ type: 'removePhoto', blockId: 'p1', itemId: 'i2' });
+    rerender(<Toolbar story={makeStory()} selected={{ blockId: 'p1' }} members={MEMBERS} run={run} />);
+    await user.click(screen.getByRole('button', { name: '묶음 지우기' }));
+    expect(run).toHaveBeenLastCalledWith({ type: 'removeBlock', blockId: 'p1' });
+    rerender(<Toolbar story={makeStory()} selected={null} members={MEMBERS} run={run} />);
+    expect(screen.queryByRole('toolbar')).toBeNull();
+  });
+
+  test('Escape closes the panel first', async () => {
+    const user = userEvent.setup();
+    const outer = vi.fn();
+    document.addEventListener('keydown', outer);
+    try {
+      const { run } = renderBar(makeStory({ bundleTitle: '야경' }), { blockId: 'p1' });
+      await user.click(screen.getByRole('button', { name: '제목' }));
+      await user.type(screen.getByRole('textbox', { name: '묶음 제목' }), ' 더');
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(run).not.toHaveBeenCalled(); // 쓰던 글은 버린다
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: '제목' }));
+      // 이 Esc는 바깥(고른 것 풀기)에 처리된 것으로 전해진다.
+      expect(outer.mock.calls.filter(([e]) => (e as KeyboardEvent).key === 'Escape' && !(e as KeyboardEvent).defaultPrevented)).toHaveLength(0);
+    } finally {
+      document.removeEventListener('keydown', outer);
+    }
+  });
+
+  test('picking another thing closes the panel', async () => {
+    const user = userEvent.setup();
+    const { run, rerender } = renderBar(makeStory(), { blockId: 'p1' });
+    await user.click(screen.getByRole('button', { name: '제목' }));
+    expect(screen.getByRole('dialog', { name: '묶음 제목' })).toBeTruthy();
+    rerender(<Toolbar story={makeStory()} selected={{ blockId: 'p1', itemId: 'i1' }} members={MEMBERS} run={run} />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  test('picking a colour or size right after typing keeps the typed title', async () => {
+    const user = userEvent.setup();
+    const { run } = renderBar(makeStory({ bundleTitle: '야경' }), { blockId: 'p1' });
+    await user.click(screen.getByRole('button', { name: '제목' }));
+    await user.type(screen.getByRole('textbox', { name: '묶음 제목' }), ' 라운드');
+    // Enter 없이 바로 색을 누른다. 답이 아직 오지 않아 문서의 제목은 그대로 '야경'이다.
+    await user.click(screen.getByRole('button', { name: '주황' }));
+    expect(run).toHaveBeenLastCalledWith({ type: 'setTitle', blockId: 'p1', title: { text: '야경 라운드', color: '#F2792B', size: 34 } });
+    await user.click(screen.getByRole('button', { name: '크게' }));
+    expect(run).toHaveBeenLastCalledWith({ type: 'setTitle', blockId: 'p1', title: { text: '야경 라운드', color: 'auto', size: 48 } });
+  });
+});
+
+describe('Toolbar for a sequence block', () => {
+  const seqStory = (title?: string): Story => ({
+    ...makeStory(),
+    blocks: [
+      ...makeStory().blocks,
+      {
+        id: 's1', type: 'sequence', video: ref('스윙.mp4'),
+        cuts: [0, 1, 2, 3].map((i) => ({ id: `c${i}`, src: ref(`등록/_도구/컷/스윙-abc123-f0000${i}.jpg`), t: i / 30 })),
+        ...(title !== undefined ? { title: { text: title, color: 'auto' as const, size: 34 } } : {}),
+      },
+    ],
+  });
+
+  test('offers 제목, 회원 and 연속 컷 지우기, and nothing meant for photo bundles', async () => {
+    const user = userEvent.setup();
+    const { run } = renderBar(seqStory(), { blockId: 's1' });
+    const bar = within(screen.getByRole('toolbar', { name: '연속 컷 도구' }));
+    expect(bar.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['제목', '회원', '연속 컷 지우기']);
+    expect(screen.queryByRole('group', { name: '배치' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '글자 추가' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '묶음' })).toBeNull();
+    await user.click(bar.getByRole('button', { name: '연속 컷 지우기' }));
+    expect(run).toHaveBeenCalledWith({ type: 'removeBlock', blockId: 's1' });
+  });
+
+  test('the title panel sets the block title with a member name, and 글로 내리기 lowers it', async () => {
+    const user = userEvent.setup();
+    const { run, rerender } = renderBar(seqStory(), { blockId: 's1' });
+    await user.click(screen.getByRole('button', { name: '제목' }));
+    expect(screen.queryByRole('button', { name: '글로 내리기' })).toBeNull(); // 제목이 아직 없다
+    await user.type(screen.getByRole('textbox', { name: '묶음 제목' }), '1조 스윙{Enter}');
+    expect(run).toHaveBeenLastCalledWith({ type: 'setTitle', blockId: 's1', title: { text: '1조 스윙', color: 'auto', size: 34 } });
+
+    rerender(<Toolbar story={seqStory('1조 스윙')} selected={{ blockId: 's1' }} members={MEMBERS} run={run} />);
+    await user.click(within(screen.getByRole('group', { name: '회원 이름 붙이기' })).getByRole('button', { name: 'Allen' }));
+    expect(run).toHaveBeenLastCalledWith({ type: 'setTitle', blockId: 's1', title: { text: 'Allen : 1조 스윙', color: 'auto', size: 34 } });
+    await user.click(within(screen.getByRole('group', { name: '묶음 제목 색' })).getByRole('button', { name: '주황' }));
+    expect(run).toHaveBeenLastCalledWith({ type: 'setTitle', blockId: 's1', title: { text: 'Allen : 1조 스윙', color: '#F2792B', size: 34 } });
+    await user.click(screen.getByRole('button', { name: '글로 내리기' }));
+    expect(run).toHaveBeenLastCalledWith({ type: 'titleToText', blockId: 's1' });
+  });
+});
+
+describe('barPosition', () => {
+  const stage = { width: 900, scrollTop: 0, height: 700 };
+  const bar = { width: 380, height: 44 };
+
+  test('sits 8px above the selection, centred', () => {
+    expect(barPosition({ left: 100, top: 200, width: 400, height: 300 }, bar, stage)).toEqual({ left: 110, top: 148, below: false });
+  });
+
+  test('bar flips below when there is no room above', () => {
+    expect(barPosition({ left: 100, top: 10, width: 400, height: 300 }, bar, stage)).toMatchObject({ below: true, top: 318 });
+    // 굴려서 고른 것의 위가 화면 밖으로 나갔을 때도
+    expect(barPosition({ left: 100, top: 520, width: 400, height: 100 }, bar, { ...stage, scrollTop: 500 })).toMatchObject({ below: true, top: 628 });
+  });
+
+  test('a block taller than the screen keeps the bar inside the visible part', () => {
+    const p = barPosition({ left: 100, top: 480, width: 400, height: 2000 }, bar, { ...stage, scrollTop: 500 });
+    expect(p.below).toBe(false);
+    expect(p.top).toBe(508);
+  });
+
+  test('bar stays inside the stage', () => {
+    expect(barPosition({ left: -200, top: 200, width: 100, height: 100 }, bar, stage).left).toBe(8);
+    expect(barPosition({ left: 850, top: 200, width: 100, height: 100 }, bar, stage).left).toBe(900 - 380 - 8);
+  });
+
+  test('on a stage scrolled sideways the bar stays inside the visible part', () => {
+    const scrolled = { ...stage, scrollLeft: 400 };
+    expect(barPosition({ left: 300, top: 200, width: 100, height: 100 }, bar, scrolled).left).toBe(408);
+    expect(barPosition({ left: 1250, top: 200, width: 100, height: 100 }, bar, scrolled).left).toBe(400 + 900 - 380 - 8);
+    expect(barPosition({ left: 700, top: 200, width: 400, height: 100 }, bar, scrolled).left).toBe(710);
+  });
+});

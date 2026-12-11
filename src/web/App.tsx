@@ -1,17 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { indexAssets } from '../core/assetIndex';
 import type { AssetInfo } from '../core/library';
-import type { Command } from '../core/commands';
 import type { AssetRef } from '../core/types';
 import { assetKey, type RenderCtx } from '../render/StoryView';
-import { ActivityPicker } from './ActivityPicker';
+import { ActivityPicker, splitActivityName } from './ActivityPicker';
 import { api, explain, type ConfigView } from './api';
 import { AssetPane, DRAG_TYPE } from './AssetPane';
 import { ExportDialog } from './ExportDialog';
-import { Inspector } from './Inspector';
+import { Icon } from './Icon';
+import { StageMinimap } from './Minimap';
 import { Setup } from './Setup';
-import { findSelection, isTextField, StoryPane, type Selection } from './StoryPane';
+import { findSelection, isTextField, StoryPane, withEndLogo, type Selection } from './StoryPane';
 import { useStory } from './useStory';
+import { useZoom } from './useZoom';
+import { ZoomBar } from './ZoomBar';
 
 /** 지금 활동은 주소의 # 뒤에 둔다: 새로 고쳐도 그 자리에 머문다. */
 function readHash(): string | null {
@@ -81,7 +83,7 @@ export function App(): React.JSX.Element {
     return (
       <div className="center-note">
         <p className="error-line" role="alert">{loadError}</p>
-        <button type="button" className="btn btn-quiet" onClick={load}>다시 시도</button>
+        <button type="button" className="btn btn-ghost" onClick={load}>다시 시도</button>
       </div>
     );
   }
@@ -119,8 +121,9 @@ export function App(): React.JSX.Element {
 }
 
 const NO_MEMBERS: string[] = [];
+const STAGE_PAD = 32; // app.css의 .stage 위 여백과 같다
 
-/** 편집 화면의 틀: 위에 활동 이름과 저장, 아래에 자료 | 이야기 | 설정 세 칸. */
+/** 편집 화면의 틀: 위에 머리줄(활동 이름, 저장 상태, 되돌리기, 저장), 아래에 아이콘 띠 | 자료 칸 | 작업 면. */
 export function Editor(props: {
   activity: string;
   hasLogo: boolean;
@@ -132,11 +135,34 @@ export function Editor(props: {
   const members = props.members ?? NO_MEMBERS;
   const [assets, setAssets] = useState<AssetInfo[] | null>(null);
   const [assetError, setAssetError] = useState<string | null>(null);
-  const { story, run, undo, redo, error } = useStory(activity);
+  const { story, run, undo, redo, error, busy } = useStory(activity);
+  const [assetsOpen, setAssetsOpen] = useState(true);
+  const [writeKey, setWriteKey] = useState(0);
+  const { date, place } = splitActivityName(activity);
+  const stage = useRef<HTMLElement>(null);
+  const [stageWidth, setStageWidth] = useState(0);
+  const [insertRequest, setInsertRequest] = useState<{ key: number; refs: AssetRef[] } | null>(null);
+  const zoom = useZoom(activity, stageWidth, story?.width ?? 1200);
+  const ready = story !== null && assets !== null;
+  const [total, setTotal] = useState(0);
+  const onGeometry = useCallback((g: { total: number }) => setTotal(g.total), []);
+
+  // 작업 면의 폭: 처음 배율(폭에 맞추기)을 정하는 데 쓴다.
+  useLayoutEffect(() => {
+    const el = stage.current;
+    if (!el) return;
+    const read = () => {
+      setStageWidth(el.clientWidth);
+    };
+    read();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ready]);
   const [selected, setSelected] = useState<Selection>(null);
   const [pending, setPending] = useState<AssetRef[]>([]);
   const [clearPick, setClearPick] = useState(0);
-  const [preview, setPreview] = useState<Command | null>(null);
   const logoVersion = useRef(Date.now());
   const [exporting, setExporting] = useState(false);
   const saveButton = useRef<HTMLButtonElement>(null);
@@ -214,20 +240,48 @@ export function Editor(props: {
     logoUrl: hasLogo ? api.logoUrl(logoVersion.current) : null,
   }), [assetIndex, activity, hasLogo]);
 
+  // 자료 칸의 "묶음으로 넣기", "이야기 끝에 넣기": 종이가 받아 이야기 끝에 넣는다(사진이 날아가 앉는다).
+  const insertAtEnd = useCallback((refs: AssetRef[]) => {
+    setInsertRequest((prev) => ({ key: (prev?.key ?? 0) + 1, refs }));
+  }, []);
+
+  // 미니맵은 작은 사본으로 그린다(자료 칸이 쓰는 것과 같은 사본).
+  const miniCtx = useMemo<RenderCtx>(() => ({ ...ctx, urlFor: (ref) => api.imageUrl(activity, ref, 320) }), [ctx, activity]);
+  const miniStory = useMemo(() => (story === null ? null : withEndLogo(story, ctx)), [story, ctx]);
+  const jumpTo = useCallback((imageY: number) => {
+    const el = stage.current;
+    if (el) el.scrollTop = imageY * zoom.zoom + STAGE_PAD - el.clientHeight / 2;
+  }, [zoom.zoom]);
+
   // 처음 읽기에 실패했을 때만 편집 화면 대신 오류를 보여 준다. 그 뒤의 실패는 한 줄로 알린다.
   const fatal = assetError ?? (story === null ? error : null);
 
   return (
     <div className="editor">
-      <header className="editor-head">
-        <button type="button" className="btn btn-quiet" onClick={props.onBack}>활동 목록</button>
-        <h1 className="display editor-title">{activity}</h1>
-        <div className="editor-actions">
-          <button type="button" className="btn btn-quiet" onClick={props.onOpenSetup}>설정</button>
+      <header className="bar">
+        <button type="button" className="icon-btn" aria-label="활동 목록" title="활동 목록" onClick={props.onBack}>
+          <Icon name="back" size={20} />
+        </button>
+        <h1 className="bar-title" aria-label={activity} title={activity}>
+          {date !== null && <span className="bar-date num">{date}</span>}
+          <span className="bar-place">{place}</span>
+        </h1>
+        {!fatal && (
+          <p className={`save-state${error ? ' is-error' : busy ? ' is-busy' : ''}`} role={error ? 'alert' : 'status'}>
+            {error ?? (busy ? '저장하는 중' : '모두 저장됨')}
+          </p>
+        )}
+        <div className="bar-actions">
+          <button type="button" className="icon-btn" aria-label="되돌리기" title="되돌리기 (Ctrl+Z)" disabled={story === null} onClick={undo}>
+            <Icon name="undo" />
+          </button>
+          <button type="button" className="icon-btn" aria-label="다시 하기" title="다시 하기 (Ctrl+Y)" disabled={story === null} onClick={redo}>
+            <Icon name="redo" />
+          </button>
           <button
             ref={saveButton}
             type="button"
-            className="btn btn-primary"
+            className="btn btn-go"
             disabled={story === null || story.blocks.length === 0}
             onClick={() => setExporting(true)}
           >
@@ -235,9 +289,11 @@ export function Editor(props: {
           </button>
         </div>
       </header>
-      {exporting && (
+      {exporting && story && (
         <ExportDialog
           activity={activity}
+          story={story}
+          ctx={ctx}
           onClose={() => {
             setExporting(false);
             saveButton.current?.focus();
@@ -248,49 +304,60 @@ export function Editor(props: {
       {fatal ? (
         <div className="editor-error">
           <p className="error-line" role="alert">{fatal}</p>
-          <button type="button" className="btn btn-quiet" onClick={props.onBack}>활동 목록</button>
+          <button type="button" className="btn btn-ghost" onClick={props.onBack}>활동 목록으로</button>
         </div>
       ) : (
-        <div className="editor-columns">
-          <aside className="col col-assets">
-            {paneAssets === null ? (
-              <p className="pane-empty">사진을 읽는 중입니다.</p>
-            ) : (
-              <AssetPane activity={activity} assets={paneAssets} used={used} onSelectionChange={setPending} clearKey={clearPick} />
+        <div className="editor-body">
+          <nav className="tool-rail" aria-label="도구">
+            <button type="button" className="rail-btn" aria-pressed={assetsOpen} onClick={() => setAssetsOpen((v) => !v)}>
+              <Icon name="image" size={20} />
+              <span>자료</span>
+            </button>
+            <button type="button" className="rail-btn" disabled={story === null} onClick={() => setWriteKey((n) => n + 1)}>
+              <Icon name="type" size={20} />
+              <span>글</span>
+            </button>
+            <span className="rail-gap" />
+            <button type="button" className="rail-btn" onClick={props.onOpenSetup}>
+              <Icon name="gear" size={20} />
+              <span>설정</span>
+            </button>
+          </nav>
+          {assetsOpen && (
+            <aside className="assets col">
+              {paneAssets === null ? (
+                <p className="pane-empty">사진을 읽는 중입니다.</p>
+              ) : (
+                <AssetPane activity={activity} assets={paneAssets} used={used} onSelectionChange={setPending} clearKey={clearPick} onInsert={insertAtEnd} />
+              )}
+            </aside>
+          )}
+          <div className="stage-wrap">
+            <main className="stage" ref={stage} data-slot="story" aria-label="이야기">
+              {story === null || assets === null ? (
+                <p className="pane-empty" aria-busy="true">이야기를 읽는 중입니다.</p>
+              ) : (
+                <StoryPane
+                  story={story}
+                  ctx={ctx}
+                  selected={live}
+                  onSelect={setSelected}
+                  run={run}
+                  pendingAssets={pending}
+                  onPlaced={placed}
+                  members={members}
+                  writeKey={writeKey}
+                  scale={zoom.zoom}
+                  insertRequest={insertRequest}
+                  onGeometry={onGeometry}
+                />
+              )}
+            </main>
+            {ready && <ZoomBar zoom={zoom.zoom} onIn={zoom.zoomIn} onOut={zoom.zoomOut} onFit={zoom.fit} />}
+            {ready && miniStory !== null && total > 0 && (
+              <StageMinimap story={miniStory} ctx={miniCtx} total={total} stage={stage} zoom={zoom.zoom} pad={STAGE_PAD} onJump={jumpTo} />
             )}
-          </aside>
-          <main className="col col-story" data-slot="story" aria-label="이야기">
-            {error && <p className="error-line story-error" role="alert">{error}</p>}
-            {story === null || assets === null ? (
-              <p className="pane-empty" aria-busy="true">이야기를 읽는 중입니다.</p>
-            ) : (
-              <StoryPane
-                story={story}
-                ctx={ctx}
-                selected={live}
-                onSelect={setSelected}
-                run={run}
-                pendingAssets={pending}
-                onPlaced={placed}
-                preview={preview}
-              />
-            )}
-          </main>
-          <aside className="col col-settings" data-slot="settings" aria-label="블록 설정">
-            {story === null ? (
-              <p className="placeholder">블록을 고르면 여기에서 설정을 바꿉니다.</p>
-            ) : (
-              <Inspector
-                story={story}
-                selected={live}
-                members={members}
-                run={run}
-                onSelect={setSelected}
-                onPreview={setPreview}
-                assets={ctx.assets}
-              />
-            )}
-          </aside>
+          </div>
         </div>
       )}
     </div>

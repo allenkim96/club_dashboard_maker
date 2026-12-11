@@ -146,7 +146,7 @@ test('whole flow on a Korean-path club folder', async () => {
     const dialog = page.getByRole('dialog', { name: '긴 이미지로 저장' });
     await dialog.waitFor();
     const screenHeight = screen.sections.reduce((n, s) => n + s.height, 0);
-    await dialog.getByText(`1200 × ${screenHeight >= 10_000 ? screenHeight.toLocaleString('en-US') : screenHeight}`).waitFor({ timeout: 60_000 });
+    await dialog.getByText(`1200 × ${screenHeight.toLocaleString('en-US')}`).waitFor({ timeout: 60_000 });
     await dialog.getByRole('button', { name: '저장', exact: true }).click();
     await dialog.getByText('저장했습니다').waitFor({ timeout: 60_000 });
     const saved = await dialog.getByRole('list', { name: '저장한 파일' }).locator('li').allTextContents();

@@ -347,20 +347,21 @@ describe('Editor with useStory', () => {
     render(<Editor activity={ACTIVITY} hasLogo={false} members={['Theo']} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await screen.findByText('첫 문단');
     await user.click(document.querySelector('figure[data-item-id="i2"]') as HTMLElement);
+    await user.click(screen.getByRole('button', { name: '회원' }));
     expect(screen.getByRole('textbox', { name: '사진 제목' })).toBeTruthy();
-    expect(screen.getAllByRole('option', { name: 'Theo' }).length).toBeGreaterThan(0); // 회원 이름이 설정 칸에 온다
+    expect(screen.getByRole('button', { name: 'Theo' })).toBeTruthy(); // 회원 이름이 도구 띠의 판에 온다
 
     const without: Story = { ...story(5), blocks: story(5).blocks.slice(0, 1) };
     storyFn.mockResolvedValue(without);
     act(() => fireRev(5));
     await waitFor(() => expect(document.querySelector('section[data-block-id="p1"]')).toBeNull());
-    expect(screen.getByText('블록을 고르면 여기에서 설정을 바꿉니다.')).toBeTruthy();
+    expect(screen.queryByRole('toolbar')).toBeNull();
 
     // 되돌려서 묶음이 다시 생겨도 예전 고른 것이 살아나지 않는다.
     storyFn.mockResolvedValue(story(6));
     act(() => fireRev(6));
     await waitFor(() => expect(document.querySelector('section[data-block-id="p1"]')).toBeTruthy());
-    expect(screen.getByText('블록을 고르면 여기에서 설정을 바꿉니다.')).toBeTruthy();
+    expect(screen.queryByRole('toolbar')).toBeNull();
     expect(document.querySelector('.mark-selected')).toBeNull();
   });
 
@@ -376,4 +377,104 @@ describe('Editor with useStory', () => {
     await waitFor(() => expect(screen.queryByText('첫 문단')).toBeNull());
     expect(screen.queryByRole('alert')).toBeNull();
   });
+});
+
+describe('StoryPane on the zoomable stage', () => {
+  test('the paper is scaled by the zoom and keeps the story width', () => {
+    render(<StoryPane story={story(3)} ctx={ctx} selected={null} onSelect={vi.fn()} run={vi.fn(async () => {})} scale={0.45} />);
+    const paper = document.querySelector('.paper') as HTMLElement;
+    expect(paper.style.width).toBe('1200px');
+    expect(paper.style.transform).toBe('scale(0.45)');
+    expect((document.querySelector('.paper-box') as HTMLElement).style.width).toBe('540px');
+  });
+
+  test('⊕ under the selected block opens a text entry below it', async () => {
+    const user = userEvent.setup();
+    const run = vi.fn(async (_cmd: Command) => {});
+    render(<StoryPane story={story(3)} ctx={ctx} selected={{ blockId: 't1' }} onSelect={vi.fn()} run={run} />);
+    await user.click(screen.getByRole('button', { name: '아래에 글 넣기' }));
+    await user.type(screen.getByRole('textbox', { name: '넣을 글' }), '사이 글{Control>}{Enter}{/Control}');
+    expect(run).toHaveBeenCalledWith({ type: 'insertText', at: 1, text: '사이 글' });
+  });
+
+  test('an insert request from the asset panel places the photos at the end of the story once', () => {
+    const run = vi.fn(async (_cmd: Command) => {});
+    const props = { story: story(3), ctx, selected: null, onSelect: vi.fn(), run };
+    const { rerender } = render(<StoryPane {...props} insertRequest={null} />);
+    rerender(<StoryPane {...props} insertRequest={{ key: 1, refs: [ref('사진 3.jpg')] }} />);
+    rerender(<StoryPane {...props} insertRequest={{ key: 1, refs: [ref('사진 3.jpg')] }} />);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith({ type: 'insertPhotos', at: 2, photos: [{ src: ref('사진 3.jpg'), takenAt: null, aspect: 1 }] });
+  });
+
+  test('reports the measured height and block tops for the minimap', () => {
+    const onGeometry = vi.fn();
+    render(<StoryPane story={story(3)} ctx={ctx} selected={null} onSelect={vi.fn()} run={vi.fn(async () => {})} onGeometry={onGeometry} />);
+    expect(onGeometry).toHaveBeenCalledWith({ total: 0, blockTops: [0, 0] }); // jsdom은 높이를 재지 못한다
+  });
+});
+
+describe('toolbar on the paper', () => {
+  test('selecting a block shows its toolbar; Delete inside the title field does not remove the block', async () => {
+    const user = userEvent.setup();
+    const run = vi.fn(async (_cmd: Command) => {});
+    render(<StoryPane story={story(3)} ctx={ctx} selected={{ blockId: 'p1' }} onSelect={vi.fn()} run={run} members={['Theo']} />);
+    expect(screen.getByRole('toolbar', { name: '사진 묶음 도구' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: '제목' }));
+    await user.type(screen.getByRole('textbox', { name: '묶음 제목' }), '야경{Delete}');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  test('clicking in the toolbar keeps the selection', async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    render(<StoryPane story={story(3)} ctx={ctx} selected={{ blockId: 'p1' }} onSelect={onSelect} run={vi.fn(async () => {})} />);
+    await user.click(screen.getByRole('button', { name: '제목' }));
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  test('글 고치기 on a text block opens it for editing', async () => {
+    const user = userEvent.setup();
+    render(<StoryPane story={story(3)} ctx={ctx} selected={{ blockId: 't1' }} onSelect={vi.fn()} run={vi.fn(async () => {})} />);
+    await user.click(screen.getByRole('button', { name: '글 고치기' }));
+    expect((screen.getByRole('textbox', { name: '글 고치기' }) as HTMLTextAreaElement).value).toBe('첫 문단');
+    expect(screen.queryByRole('toolbar')).toBeNull(); // 쓰는 동안에는 띠를 치운다
+  });
+
+describe('going to a block inserted off screen', () => {
+  test('the stage itself is scrolled to the measured block; the clipped paper is never scrolled', async () => {
+    const into = vi.fn();
+    const proto = Element.prototype as unknown as { scrollIntoView?: unknown };
+    const had = proto.scrollIntoView;
+    proto.scrollIntoView = into;
+    const rect = (top: number, height: number) => ({ left: 0, top, width: 400, height, right: 400, bottom: top + height, x: 0, y: top, toJSON: () => ({}) });
+    const real = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      if (this.classList.contains('stage')) return rect(0, 500);
+      if (this.matches('section[data-block-id="p9"]')) return rect(900, 200);
+      return rect(0, 0);
+    };
+    try {
+      const run = vi.fn(async (_cmd: Command) => {});
+      const base = story(3);
+      const props = { ctx, selected: null, onSelect: vi.fn(), run };
+      const stage = document.createElement('main');
+      stage.className = 'stage';
+      document.body.append(stage);
+      const { rerender } = render(<StoryPane {...props} story={base} insertRequest={null} />, { container: stage });
+      rerender(<StoryPane {...props} story={base} insertRequest={{ key: 1, refs: [ref('사진 3.jpg')] }} />);
+      const grown: Story = {
+        ...base, rev: 4,
+        blocks: [...base.blocks, { id: 'p9', type: 'photos', layout: 'auto', items: [{ id: 'i9', src: ref('사진 3.jpg'), focus: { x: 0.5, y: 0.5 }, labels: [] }] }],
+      };
+      rerender(<StoryPane {...props} story={grown} insertRequest={{ key: 1, refs: [ref('사진 3.jpg')] }} />);
+      await waitFor(() => expect(stage.scrollTop).toBe(750)); // 블록 가운데(1000)를 작업 면 가운데(250)로
+      expect(into).not.toHaveBeenCalled();
+      stage.remove();
+    } finally {
+      Element.prototype.getBoundingClientRect = real;
+      proto.scrollIntoView = had;
+    }
+  });
+});
 });

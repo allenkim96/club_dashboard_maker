@@ -55,15 +55,15 @@ describe('AssetPane', () => {
     for (const i of imgs) expect(new URL(i.src).searchParams.get('size')).toBe('320');
   });
 
-  test('videos are listed but disabled with "다음 단계에서 지원"', async () => {
+  test('a video tile tells that cuts come in the next stage when pressed', async () => {
     const user = userEvent.setup();
     render(<AssetPane activity={ACTIVITY} assets={assets} used={new Set()} />);
     const v = screen.getByText('스윙 1.mp4').closest('[data-kind="video"]') as HTMLElement;
     expect(v).toBeTruthy();
-    expect(within(v).getByText('다음 단계에서 지원')).toBeTruthy();
-    expect(v.getAttribute('aria-disabled')).toBe('true');
     expect(v.getAttribute('draggable')).not.toBe('true');
+    expect(screen.queryByRole('status')).toBeNull();
     await user.click(v);
+    expect(screen.getByRole('status').textContent).toBe('영상 컷은 다음 단계에서 넣을 수 있습니다');
     expect(v.getAttribute('aria-pressed')).not.toBe('true');
     expect(dragFrom(v)).toBeNull();
   });
@@ -125,5 +125,56 @@ describe('AssetPane', () => {
     tile('b 2.jpg').focus();
     await user.keyboard('{Control>} {/Control}');
     expect(tile('b 2.jpg').getAttribute('aria-pressed')).toBe('false');
+  });
+
+  test('photos keep their own aspect ratio', () => {
+    const wide: AssetInfo = { ...photo('wide.jpg', 1), width: 1600, height: 900 };
+    render(<AssetPane activity={ACTIVITY} assets={[wide]} used={new Set()} />);
+    expect(tile('wide.jpg').style.aspectRatio.replace(/\s/g, '')).toBe('1600/900');
+  });
+
+  test('used photos carry a check and still read as 사용됨', () => {
+    render(<AssetPane activity={ACTIVITY} assets={assets} used={new Set([assetKey(ref('b 2.jpg'))])} />);
+    expect(tile('b 2.jpg').getAttribute('aria-label')).toBe('b 2.jpg, 사용됨');
+    expect(tile('b 2.jpg').querySelector('.asset-used svg')).not.toBeNull();
+  });
+
+  test('filters: 안 쓴 것 hides used photos; 영상 shows only videos', async () => {
+    const user = userEvent.setup();
+    render(<AssetPane activity={ACTIVITY} assets={assets} used={new Set([assetKey(ref('b 2.jpg'))])} />);
+    await user.click(screen.getByRole('button', { name: '안 쓴 것' }));
+    expect(screen.queryByRole('button', { name: /b 2\.jpg/ })).toBeNull();
+    expect(document.querySelectorAll('[data-kind="photo"]')).toHaveLength(3);
+    expect(document.querySelectorAll('[data-kind="video"]')).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: '영상' }));
+    expect(document.querySelectorAll('[data-kind="photo"]')).toHaveLength(0);
+    expect(document.querySelectorAll('[data-kind="video"]')).toHaveLength(1);
+  });
+
+  test('묶음으로 넣기 sends the unused photos of that group and is disabled when none are left', async () => {
+    const user = userEvent.setup();
+    const HOUR = 3600_000;
+    const two = [photo('a 1.jpg', HOUR), photo('b 2.jpg', HOUR + 1000), video('스윙 1.mp4', HOUR + 2000), photo('c 3.jpg', 5 * HOUR)];
+    const onInsert = vi.fn();
+    render(<AssetPane activity={ACTIVITY} assets={two} used={new Set([assetKey(ref('a 1.jpg')), assetKey(ref('c 3.jpg'))])} onInsert={onInsert} />);
+    const adds = screen.getAllByRole('button', { name: /묶음으로 넣기$/ });
+    expect(adds).toHaveLength(2);
+    await user.click(adds[0]!);
+    expect(onInsert).toHaveBeenCalledWith([ref('b 2.jpg')]);
+    expect((adds[1] as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  test('picking photos shows "2장 골랐습니다" with 이야기 끝에 넣기', async () => {
+    const user = userEvent.setup();
+    const onInsert = vi.fn();
+    render(<AssetPane activity={ACTIVITY} assets={assets} used={new Set()} onInsert={onInsert} />);
+    expect(screen.queryByText(/골랐습니다/)).toBeNull();
+    await user.click(tile('d 4.jpg'));
+    await user.keyboard('{Control>}');
+    await user.click(tile('a 1.jpg'));
+    await user.keyboard('{/Control}');
+    expect(screen.getByText('2장 골랐습니다')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: '이야기 끝에 넣기' }));
+    expect(onInsert).toHaveBeenCalledWith([ref('a 1.jpg'), ref('d 4.jpg')]);
   });
 });

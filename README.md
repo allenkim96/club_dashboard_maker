@@ -93,5 +93,5 @@ OS 임시 폴더에 활동 폴더 두 개와 번호를 그린 사진을 만들�
 
 ## 글꼴
 
-- 편집 화면 글꼴 SUIT를 저장소에 넣어 두었습니다(`src/web/fonts`). SIL Open Font License 1.1이며 사용 조건은 `src/web/fonts/SUIT-LICENSE.txt`에 있습니다.
+- 편집 화면 글꼴 Pretendard를 저장소에 넣어 두었습니다(`src/web/fonts`). SIL Open Font License 1.1이며 사용 조건은 `src/web/fonts/Pretendard-LICENSE.txt`에 있습니다. Pretendard를 읽지 못할 때를 위해 SUIT도 함께 들어 있습니다(`SUIT-LICENSE.txt`).
 - 활동 이름과 대화 상자 제목, 저장되는 이미지의 글자는 Windows에 들어 있는 맑은 고딕을 씁니다.

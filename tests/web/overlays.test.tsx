@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Command } from '../../src/core/commands';
@@ -7,8 +7,7 @@ import type { AssetInfo } from '../../src/core/library';
 import type { AssetRef, Label, LayoutKind, PhotoItem, Story } from '../../src/core/types';
 import { assetKey, type RenderCtx } from '../../src/render/StoryView';
 import { focusAfterDrag } from '../../src/web/FocusDrag';
-import { Inspector, withMember } from '../../src/web/Inspector';
-import { clampLabelCenter, LabelLayer } from '../../src/web/LabelLayer';
+import { clampLabelCenter, LabelLayer, resizedLabel, rotatedLabel } from '../../src/web/LabelLayer';
 import { StoryPane, type Selection } from '../../src/web/StoryPane';
 
 const ref = (p: string): AssetRef => ({ root: 'activity', path: p });
@@ -45,12 +44,6 @@ function makeStory(opts: { layout?: LayoutKind; bundleTitle?: string; items?: Ph
   };
 }
 
-function renderInspector(story: Story, selected: Selection, extra: { onSelect?: (s: Selection) => void } = {}) {
-  const run = vi.fn(async (_cmd: Command) => {});
-  const view = render(<Inspector story={story} selected={selected} members={MEMBERS} run={run} {...extra} />);
-  return { run, ...view };
-}
-
 /** jsdom은 배치를 하지 않는다: 인라인 style의 left/top/width/height를 offset 값으로 돌려준다. */
 let restoreLayout: (() => void) | null = null;
 function fakeLayout() {
@@ -79,186 +72,6 @@ afterEach(() => {
   cleanup();
   restoreLayout?.();
   vi.restoreAllMocks();
-});
-
-describe('Inspector', () => {
-  test('picking a member prefixes the title once', async () => {
-    const user = userEvent.setup();
-    const { run, rerender } = renderInspector(makeStory({ bundleTitle: '300야드 젠틀맨' }), { blockId: 'p1' });
-    await user.selectOptions(screen.getByRole('combobox', { name: '회원 이름 붙이기' }), 'Theo');
-    expect(run).toHaveBeenCalledTimes(1);
-    expect(run).toHaveBeenLastCalledWith({
-      type: 'setTitle', blockId: 'p1', title: { text: 'Theo : 300야드 젠틀맨', color: 'auto', size: 34 },
-    });
-
-    rerender(<Inspector story={makeStory({ bundleTitle: 'Theo : 300야드 젠틀맨' })} selected={{ blockId: 'p1' }} members={MEMBERS} run={run} />);
-    expect((screen.getByRole('textbox', { name: '묶음 제목' }) as HTMLInputElement).value).toBe('Theo : 300야드 젠틀맨');
-    await user.selectOptions(screen.getByRole('combobox', { name: '회원 이름 붙이기' }), 'Lucas');
-    expect(run).toHaveBeenCalledTimes(2);
-    expect(run).toHaveBeenLastCalledWith({
-      type: 'setTitle', blockId: 'p1', title: { text: 'Lucas : 300야드 젠틀맨', color: 'auto', size: 34 },
-    });
-
-    // 규칙 자체: 회원 이름이 아닌 앞말은 남긴다.
-    expect(withMember('Theo : 굿샷', 'Allen', MEMBERS)).toBe('Allen : 굿샷');
-    expect(withMember('Bob : 굿샷', 'Allen', MEMBERS)).toBe('Allen : Bob : 굿샷');
-    expect(withMember('', 'Allen', MEMBERS)).toBe('Allen : ');
-  });
-
-  test('layout buttons run setLayout', async () => {
-    const user = userEvent.setup();
-    const { run } = renderInspector(makeStory({ layout: 'row' }), { blockId: 'p1' });
-    const group = screen.getByRole('group', { name: '배치' });
-    const names = within(group).getAllByRole('button').map((b) => b.textContent);
-    expect(names).toEqual(['자동', '한 줄', '쌓기', '큰 사진+아래', '격자', '절반']);
-    expect(within(group).getByRole('button', { name: '한 줄' }).getAttribute('aria-pressed')).toBe('true');
-    await user.click(within(group).getByRole('button', { name: '격자' }));
-    expect(run).toHaveBeenCalledWith({ type: 'setLayout', blockId: 'p1', layout: 'grid' });
-    // 지금 배치를 다시 눌러도 명령을 보내지 않는다.
-    await user.click(within(group).getByRole('button', { name: '한 줄' }));
-    expect(run).toHaveBeenCalledTimes(1);
-    cleanup();
-
-    // 사진 하나를 고르면 그 사진의 설정 아래에 묶음의 배치도 있다.
-    const second = renderInspector(makeStory(), { blockId: 'p1', itemId: 'i2' });
-    expect(screen.getByRole('textbox', { name: '사진 제목' })).toBeTruthy();
-    await user.click(within(screen.getByRole('group', { name: '배치' })).getByRole('button', { name: '쌓기' }));
-    expect(second.run).toHaveBeenCalledWith({ type: 'setLayout', blockId: 'p1', layout: 'column' });
-  });
-
-  test('"사진 위에 얹기" is offered only when previous block is photos', async () => {
-    const user = userEvent.setup();
-    const { run, rerender } = renderInspector(makeStory(), { blockId: 't1' });
-    await user.click(screen.getByRole('button', { name: '사진 위에 얹기' }));
-    expect(run).toHaveBeenCalledWith({ type: 'textToTitle', blockId: 't1' });
-
-    // 바로 앞이 글이면 없다.
-    rerender(<Inspector story={makeStory()} selected={{ blockId: 't2' }} members={MEMBERS} run={run} />);
-    expect(screen.queryByRole('button', { name: '사진 위에 얹기' })).toBeNull();
-    // 앞 묶음에 이미 제목이 있어도 없다.
-    rerender(<Inspector story={makeStory({ bundleTitle: '야경' })} selected={{ blockId: 't1' }} members={MEMBERS} run={run} />);
-    expect(screen.queryByRole('button', { name: '사진 위에 얹기' })).toBeNull();
-
-    // 제목이 있는 묶음은 "글로 내리기"를 준다. 제목이 없으면 주지 않는다.
-    rerender(<Inspector story={makeStory({ bundleTitle: '야경' })} selected={{ blockId: 'p1' }} members={MEMBERS} run={run} />);
-    await user.click(screen.getByRole('button', { name: '글로 내리기' }));
-    expect(run).toHaveBeenLastCalledWith({ type: 'titleToText', blockId: 'p1' });
-    rerender(<Inspector story={makeStory()} selected={{ blockId: 'p1' }} members={MEMBERS} run={run} />);
-    expect(screen.queryByRole('button', { name: '글로 내리기' })).toBeNull();
-    expect(run).toHaveBeenCalledTimes(2);
-  });
-
-  test('clearing the title text runs setTitle null', async () => {
-    const user = userEvent.setup();
-    const { run } = renderInspector(makeStory({ bundleTitle: '야경' }), { blockId: 'p1' });
-    const field = screen.getByRole('textbox', { name: '묶음 제목' });
-    await user.clear(field);
-    expect(run).not.toHaveBeenCalled(); // 누를 때마다 보내지 않는다
-    await user.tab();
-    expect(run).toHaveBeenCalledTimes(1);
-    expect(run).toHaveBeenCalledWith({ type: 'setTitle', blockId: 'p1', title: null });
-  });
-
-  test('a photo title commits once on Enter with the itemId; colour and size keep the rest', async () => {
-    const user = userEvent.setup();
-    const { run, rerender } = renderInspector(makeStory(), { blockId: 'p1', itemId: 'i1' });
-    const field = screen.getByRole('textbox', { name: '사진 제목' });
-    await user.type(field, '300야드');
-    expect(run).not.toHaveBeenCalled();
-    await user.keyboard('{Enter}');
-    await user.tab(); // 이미 보낸 글은 다시 보내지 않는다
-    expect(run).toHaveBeenCalledTimes(1);
-    expect(run).toHaveBeenCalledWith({
-      type: 'setTitle', blockId: 'p1', itemId: 'i1', title: { text: '300야드', color: 'auto', size: 34 },
-    });
-
-    const withTitle = makeStory();
-    (withTitle.blocks[0] as { items: PhotoItem[] }).items[0]!.title = { text: '300야드', color: 'auto', size: 34 };
-    rerender(<Inspector story={withTitle} selected={{ blockId: 'p1', itemId: 'i1' }} members={MEMBERS} run={run} />);
-    const photoTitle = screen.getByRole('group', { name: '사진 제목 설정' });
-    await user.click(within(photoTitle).getByRole('button', { name: '주황' }));
-    expect(run).toHaveBeenLastCalledWith({
-      type: 'setTitle', blockId: 'p1', itemId: 'i1', title: { text: '300야드', color: '#F2792B', size: 34 },
-    });
-    const size = within(photoTitle).getByRole('slider', { name: '크기' }) as HTMLInputElement;
-    expect([size.min, size.max]).toEqual(['20', '80']);
-    fireEvent.change(size, { target: { value: '60' } });
-    expect(run).toHaveBeenCalledTimes(2); // 끄는 동안에는 보내지 않는다
-    fireEvent.pointerUp(size);
-    expect(run).toHaveBeenLastCalledWith({
-      type: 'setTitle', blockId: 'p1', itemId: 'i1', title: { text: '300야드', color: 'auto', size: 60 },
-    });
-    expect(run).toHaveBeenCalledTimes(3);
-  });
-
-  test('"글자 추가" adds the default label at the centre, then selects it with its text ready to type over', async () => {
-    const user = userEvent.setup();
-    const onSelect = vi.fn();
-    const { run, rerender } = renderInspector(makeStory(), { blockId: 'p1', itemId: 'i2' }, { onSelect });
-    await user.click(screen.getByRole('button', { name: '글자 추가' }));
-    expect(run).toHaveBeenCalledWith({
-      type: 'addLabel', blockId: 'p1', itemId: 'i2',
-      label: { text: '글자', x: 0.5, y: 0.5, rotate: -12, color: '#F2792B', size: 34 },
-    });
-
-    const after = makeStory();
-    (after.blocks[0] as { items: PhotoItem[] }).items[1]!.labels.push(label('L9', { text: '글자' }));
-    rerender(<Inspector story={after} selected={{ blockId: 'p1', itemId: 'i2' }} members={MEMBERS} run={run} onSelect={onSelect} />);
-    expect(onSelect).toHaveBeenCalledWith({ blockId: 'p1', itemId: 'i2', labelId: 'L9' });
-
-    rerender(<Inspector story={after} selected={{ blockId: 'p1', itemId: 'i2', labelId: 'L9' }} members={MEMBERS} run={run} onSelect={onSelect} />);
-    const text = screen.getByRole('textbox', { name: '글자 내용' }) as HTMLInputElement;
-    expect(document.activeElement).toBe(text);
-    expect([text.selectionStart, text.selectionEnd]).toEqual([0, 2]);
-  });
-
-  test('label settings: text on Enter, colour, size and tilt on release, 지우기', async () => {
-    const user = userEvent.setup();
-    const { run } = renderInspector(makeStory(), { blockId: 'p1', itemId: 'i1', labelId: 'L1' });
-    const ids = { blockId: 'p1', itemId: 'i1', labelId: 'L1' };
-    const text = screen.getByRole('textbox', { name: '글자 내용' });
-    await user.clear(text);
-    await user.type(text, '요기 볼~{Enter}');
-    expect(run).toHaveBeenCalledTimes(1);
-    expect(run).toHaveBeenLastCalledWith({ type: 'updateLabel', ...ids, patch: { text: '요기 볼~' } });
-
-    const colours = within(screen.getByRole('group', { name: '글자 색' })).getAllByRole('button').map((b) => b.textContent);
-    expect(colours).toEqual(['주황', '흰색', '검정']);
-    await user.click(screen.getByRole('button', { name: '흰색' }));
-    expect(run).toHaveBeenLastCalledWith({ type: 'updateLabel', ...ids, patch: { color: '#FFFFFF' } });
-
-    const size = screen.getByRole('slider', { name: '크기' }) as HTMLInputElement;
-    expect([size.min, size.max]).toEqual(['20', '96']);
-    const tilt = screen.getByRole('slider', { name: '기울기' }) as HTMLInputElement;
-    expect([tilt.min, tilt.max]).toEqual(['-45', '45']);
-    fireEvent.change(tilt, { target: { value: '20' } });
-    fireEvent.change(tilt, { target: { value: '25' } });
-    expect(run).toHaveBeenCalledTimes(2);
-    fireEvent.pointerUp(tilt);
-    expect(run).toHaveBeenLastCalledWith({ type: 'updateLabel', ...ids, patch: { rotate: 25 } });
-    fireEvent.change(size, { target: { value: '80' } });
-    fireEvent.keyUp(size, { key: 'ArrowRight' });
-    expect(run).toHaveBeenLastCalledWith({ type: 'updateLabel', ...ids, patch: { size: 80 } });
-
-    await user.click(screen.getByRole('button', { name: '글자 지우기' }));
-    expect(run).toHaveBeenLastCalledWith({ type: 'removeLabel', ...ids });
-    expect(run).toHaveBeenCalledTimes(5);
-  });
-
-  test('지우기 removes the selected block or photo; nothing selected keeps the quiet hint', async () => {
-    const user = userEvent.setup();
-    const { run, rerender } = renderInspector(makeStory(), { blockId: 't1' });
-    await user.click(screen.getByRole('button', { name: '글 지우기' }));
-    expect(run).toHaveBeenLastCalledWith({ type: 'removeBlock', blockId: 't1' });
-    rerender(<Inspector story={makeStory()} selected={{ blockId: 'p1', itemId: 'i2' }} members={MEMBERS} run={run} />);
-    await user.click(screen.getByRole('button', { name: '사진 지우기' }));
-    expect(run).toHaveBeenLastCalledWith({ type: 'removePhoto', blockId: 'p1', itemId: 'i2' });
-    rerender(<Inspector story={makeStory()} selected={{ blockId: 'p1' }} members={MEMBERS} run={run} />);
-    await user.click(screen.getByRole('button', { name: '묶음 지우기' }));
-    expect(run).toHaveBeenLastCalledWith({ type: 'removeBlock', blockId: 'p1' });
-    rerender(<Inspector story={makeStory()} selected={null} members={MEMBERS} run={run} />);
-    expect(screen.getByText('블록을 고르면 여기에서 설정을 바꿉니다.')).toBeTruthy();
-  });
 });
 
 describe('overlays on the paper', () => {
@@ -421,9 +234,110 @@ describe('overlays on the paper', () => {
     // 600×300 칸, 1:2 사진: 세로 1200px로 그려져 900px 넘친다.
     expect(focusAfterDrag({ x: 0.5, y: 0.5 }, 0, -90, 600, 300, 0.5)).toEqual({ x: 0.5, y: 0.6 });
   });
+
+  test('resizedLabel scales by the distance ratio and clamps to 20..96', () => {
+    expect(resizedLabel({ size: 34 }, 100, 200)).toBe(68);
+    expect(resizedLabel({ size: 34 }, 100, 1000)).toBe(96);
+    expect(resizedLabel({ size: 34 }, 100, 10)).toBe(20);
+    expect(resizedLabel({ size: 34 }, 0, 50)).toBe(34); // 가운데를 잡았으면 그대로
+  });
+
+  test('rotate stops at 45', () => {
+    expect(rotatedLabel({ rotate: -12 }, 0, 90)).toBe(45);
+    expect(rotatedLabel({ rotate: -12 }, 0, -90)).toBe(-45);
+    expect(rotatedLabel({ rotate: -12 }, 10, 30)).toBe(8);
+    expect(rotatedLabel({ rotate: 0 }, 170, -170)).toBe(20); // 180도를 넘어가도 가까운 쪽으로
+  });
+
+  test('only the selected label carries the resize and rotate handles', () => {
+    renderPane(makeStory(), { blockId: 'p1', itemId: 'i1' });
+    expect(screen.queryAllByRole('button', { name: '글자 크기 바꾸기' })).toHaveLength(0);
+    cleanup();
+    renderPane(makeStory(), { blockId: 'p1', itemId: 'i1', labelId: 'L1' });
+    expect(screen.getAllByRole('button', { name: '글자 크기 바꾸기' })).toHaveLength(4);
+    expect(screen.getByRole('button', { name: '글자 기울이기' })).toBeTruthy();
+  });
+
+  test('dragging a corner handle previews, then commits one updateLabel with size', () => {
+    const { run } = renderPane(makeStory(), { blockId: 'p1', itemId: 'i1', labelId: 'L1' });
+    const layer = document.querySelector('.label-layer') as HTMLElement;
+    layer.getBoundingClientRect = () => rectOf(400, 800); // 글자 가운데는 (200, 400)
+    const grip = screen.getAllByRole('button', { name: '글자 크기 바꾸기' })[3]!;
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 230, clientY: 440 }); // 가운데에서 50
+    fireEvent.pointerMove(grip, { pointerId: 1, clientX: 260, clientY: 480 }); // 100: 두 배
+    const drawn = document.querySelector('.paper .label[data-label-id="L1"]') as HTMLElement;
+    expect(drawn.style.fontSize).toBe('68px');
+    expect(run).not.toHaveBeenCalled();
+    fireEvent.pointerUp(grip, { pointerId: 1, clientX: 260, clientY: 480 });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith({ type: 'updateLabel', blockId: 'p1', itemId: 'i1', labelId: 'L1', patch: { size: 68 } });
+  });
+
+  test('a corner press without movement sends nothing', () => {
+    const { run } = renderPane(makeStory(), { blockId: 'p1', itemId: 'i1', labelId: 'L1' });
+    (document.querySelector('.label-layer') as HTMLElement).getBoundingClientRect = () => rectOf(400, 800);
+    const grip = screen.getAllByRole('button', { name: '글자 크기 바꾸기' })[0]!;
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 170, clientY: 360 });
+    fireEvent.pointerUp(grip, { pointerId: 1, clientX: 170, clientY: 360 });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  test('resize near the edge pulls the centre in', () => {
+    const onCommit = vi.fn();
+    const near = label('L1', { x: 0.9, y: 0.5, rotate: 0, size: 30 });
+    render(
+      <LabelLayer style={{}} blockId="p1" labels={[near]} sizes={{ L1: { w: 80, h: 40 } }} scale={1} selectedId="L1" onSelect={vi.fn()} onPreview={vi.fn()} onCommit={onCommit} />,
+    );
+    (document.querySelector('.label-layer') as HTMLElement).getBoundingClientRect = () => rectOf(400, 300); // 가운데는 (360, 150)
+    const grip = screen.getAllByRole('button', { name: '글자 크기 바꾸기' })[3]!;
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 390, clientY: 190 }); // 50
+    fireEvent.pointerUp(grip, { pointerId: 1, clientX: 420, clientY: 230 }); // 100: 두 배 → 60px, 상자 160×80
+    // 반쪽 폭 80px: 가운데는 320/400 = 0.8까지만
+    expect(onCommit).toHaveBeenCalledWith('L1', { size: 60, x: 0.8 });
+  });
+
+  test('dragging the rotate handle commits rotate, stopping at 45', () => {
+    const { run } = renderPane(makeStory(), { blockId: 'p1', itemId: 'i1', labelId: 'L1' });
+    (document.querySelector('.label-layer') as HTMLElement).getBoundingClientRect = () => rectOf(400, 800);
+    const turn = screen.getByRole('button', { name: '글자 기울이기' });
+    fireEvent.pointerDown(turn, { button: 0, pointerId: 1, clientX: 200, clientY: 300 }); // 바로 위(-90도)
+    fireEvent.pointerUp(turn, { pointerId: 1, clientX: 400, clientY: 400 }); // 오른쪽(0도): +90
+    expect(run).toHaveBeenCalledWith({ type: 'updateLabel', blockId: 'p1', itemId: 'i1', labelId: 'L1', patch: { rotate: 45 } });
+  });
+
+  test('] tilts the selected label by one degree and sends one updateLabel after a pause', async () => {
+    vi.useFakeTimers();
+    try {
+      const { run } = renderPane(makeStory(), { blockId: 'p1', itemId: 'i1', labelId: 'L1' });
+      fireEvent.keyDown(document, { key: ']' });
+      fireEvent.keyDown(document, { key: ']' });
+      fireEvent.keyDown(document, { key: '[' });
+      expect(run).not.toHaveBeenCalled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(run).toHaveBeenCalledWith({ type: 'updateLabel', blockId: 'p1', itemId: 'i1', labelId: 'L1', patch: { rotate: -11, x: 0.5, y: 0.5 } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('a drag cut short by losing the selection leaves the paper as the document says', () => {
+    const { rerender, run, onSelect } = renderPane(makeStory(), { blockId: 'p1', itemId: 'i1', labelId: 'L1' });
+    (document.querySelector('.label-layer') as HTMLElement).getBoundingClientRect = () => rectOf(400, 800);
+    const grip = screen.getAllByRole('button', { name: '글자 크기 바꾸기' })[3]!;
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 230, clientY: 440 });
+    fireEvent.pointerMove(grip, { pointerId: 1, clientX: 260, clientY: 480 });
+    const drawn = () => document.querySelector('.paper .label[data-label-id="L1"]') as HTMLElement;
+    expect(drawn().style.fontSize).toBe('68px');
+    // Esc: 고른 것이 풀리며 손잡이가 사라진다(pointerup은 오지 않는다)
+    rerender(<StoryPane story={makeStory()} ctx={ctx} selected={null} onSelect={onSelect} run={run} />);
+    expect(drawn().style.fontSize).toBe('34px');
+    expect(document.querySelector('.paper-box')!.classList.contains('is-live')).toBe(false);
+    expect(run).not.toHaveBeenCalled();
+  });
 });
 
-describe('sequence block on screen (read-only for now)', () => {
+describe('sequence block on screen', () => {
   const cutName = (i: number) => `등록/_도구/컷/스윙-abc123-f${String(i * 10).padStart(5, '0')}.jpg`;
   const cutInfo = (i: number): AssetInfo => ({
     ref: ref(cutName(i)), aliases: [], kind: 'cut', name: cutName(i), bytes: 10, width: 1080, height: 1920, takenAt: null, topLuma: 0.2,
@@ -454,15 +368,16 @@ describe('sequence block on screen (read-only for now)', () => {
     expect(run).toHaveBeenCalledWith({ type: 'removeBlock', blockId: 's1' });
   });
 
-  test('the inspector shows the block title fields and a delete button, and nothing for layout', async () => {
+  test('a selected sequence block has its handle, moves with Alt+Arrow and shows the sequence toolbar', async () => {
     const user = userEvent.setup();
-    const { run } = renderInspector(seqStory(), { blockId: 's1' });
-    expect(screen.getByRole('heading', { name: '연속 컷' })).toBeTruthy();
-    expect(screen.queryByRole('group', { name: '배치' })).toBeNull();
-    expect(screen.queryByText('글자 추가')).toBeNull();
-    await user.click(screen.getByRole('button', { name: '연속 컷 지우기' }));
-    expect(run).toHaveBeenCalledWith({ type: 'removeBlock', blockId: 's1' });
-    // 사진 묶음과 같은 회원 칸이 있다
-    expect(screen.getAllByText('Allen').length).toBeGreaterThan(0);
+    const run = vi.fn(async (_cmd: Command) => {});
+    render(<StoryPane story={seqStory()} ctx={seqCtx} selected={{ blockId: 's1' }} onSelect={vi.fn()} run={run} members={MEMBERS} />);
+    // 네 블록(묶음, 글, 글, 연속 컷)마다 손잡이가 있고, 고른 연속 컷의 손잡이가 눌려 있다.
+    const handles = screen.getAllByRole('button', { name: /번째 블록, 끌어서 순서 바꾸기$/ });
+    expect(handles).toHaveLength(4);
+    expect(handles[3]!.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('toolbar', { name: '연속 컷 도구' })).toBeTruthy();
+    await user.keyboard('{Alt>}{ArrowUp}{/Alt}');
+    expect(run).toHaveBeenLastCalledWith({ type: 'moveBlock', blockId: 's1', to: 2 });
   });
 });
