@@ -1,0 +1,102 @@
+import type { Command } from '../core/commands';
+import type { ClubData, UserConfig } from '../core/config';
+import type { Activity, AssetInfo } from '../core/library';
+import type { AssetRef, Story } from '../core/types';
+
+export type ConfigView = UserConfig & { club: ClubData | null };
+/** parent: null이면 지금 드라이브 목록을 보는 중, ''이면 한 단계 위가 드라이브 목록이다. */
+export type DirListing = { path: string; parent: string | null; dirs: string[] };
+export type ExportPlan = { token: string; width: number; height: number; bytes: { png: number; jpg: number } };
+export type ExportOptions = { format: 'png' | 'jpg'; maxHeight: number | null };
+
+export const NETWORK_MESSAGE = '서버에 연결할 수 없습니다. 도구가 실행 중인지 확인하세요.';
+const UNKNOWN_MESSAGE = '알 수 없는 오류가 발생했습니다';
+
+/** 서버가 거절한 요청. message는 서버가 보낸 한국어 문장 그대로다. */
+export class ApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+/** 화면에 띄울 한 문장: 무엇이 잘못됐는지(서버 문장) + 어떻게 하면 되는지(todo). */
+export function explain(e: unknown, todo: string): string {
+  if (e instanceof ApiError) return e.status === 0 ? e.message : `${e.message}. ${todo}`;
+  return `${UNKNOWN_MESSAGE}. ${todo}`;
+}
+
+const activityPath =(a: string) => `/api/activities/${encodeURIComponent(a)}`;
+
+async function send(url: string, init?: RequestInit): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(url, init);
+  } catch {
+    throw new ApiError(0, NETWORK_MESSAGE);
+  }
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+    throw new ApiError(res.status, typeof body?.error === 'string' ? body.error : UNKNOWN_MESSAGE);
+  }
+  return res;
+}
+
+const get = async <T>(url: string): Promise<T> => (await send(url)).json() as Promise<T>;
+
+const withJson = async <T>(method: 'POST' | 'PUT', url: string, body?: unknown): Promise<T> => {
+  const res = await send(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+  });
+  return res.json() as Promise<T>;
+};
+
+async function step(a: string, kind: 'undo' | 'redo'): Promise<Story | null> {
+  const res = await send(`${activityPath(a)}/${kind}`, { method: 'POST' });
+  return res.status === 204 ? null : ((await res.json()) as Story);
+}
+
+export const api = {
+  config: () => get<ConfigView>('/api/config'),
+  setClubRoot: (p: string) => withJson<ConfigView>('PUT', '/api/config', { clubRoot: p }),
+  dirs: (p: string) => get<DirListing>(`/api/dirs?path=${encodeURIComponent(p)}`),
+  setMembers: (m: string[]) => withJson<ClubData>('PUT', '/api/club', { members: m }),
+  async uploadLogo(f: Blob): Promise<ClubData> {
+    const res = await send('/api/club/logo', {
+      method: 'POST',
+      headers: { 'Content-Type': f.type || 'application/octet-stream' },
+      body: f,
+    });
+    return res.json() as Promise<ClubData>;
+  },
+  /** 로고 주소. 바꾼 뒤 새로 읽히도록 version을 붙인다. */
+  logoUrl: (version = 0) => `/api/club/logo?v=${version}`,
+  activities: () => get<Activity[]>('/api/activities'),
+  assets: (a: string) => get<AssetInfo[]>(`${activityPath(a)}/assets`),
+  imageUrl(a: string, ref: AssetRef, size: 320 | 1600): string {
+    const q = new URLSearchParams({ root: ref.root, path: ref.path, size: String(size) });
+    return `${activityPath(a)}/image?${q.toString()}`;
+  },
+  story: (a: string) => get<Story>(`${activityPath(a)}/story`),
+  command: (a: string, cmd: Command) => withJson<Story>('POST', `${activityPath(a)}/commands`, cmd),
+  undo: (a: string) => step(a, 'undo'),
+  redo: (a: string) => step(a, 'redo'),
+  /** 이야기가 바뀔 때마다 rev를 알려 준다. 돌려받은 함수를 부르면 듣기를 멈춘다. */
+  onRev(a: string, cb: (rev: number) => void): () => void {
+    const source = new EventSource(`${activityPath(a)}/events`);
+    source.onmessage = (e: MessageEvent<string>) => {
+      try {
+        const { rev } = JSON.parse(e.data) as { rev?: unknown };
+        if (typeof rev === 'number') cb(rev);
+      } catch {
+        // 알 수 없는 알림은 무시한다
+      }
+    };
+    return () => source.close();
+  },
+  exportPrepare: (a: string) => withJson<ExportPlan>('POST', `${activityPath(a)}/export/prepare`),
+  exportCommit: (a: string, token: string, opts: ExportOptions) =>
+    withJson<{ files: string[] }>('POST', `${activityPath(a)}/export/commit`, { token, ...opts }),
+};

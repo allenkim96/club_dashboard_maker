@@ -1,0 +1,50 @@
+/* 화면 디자인 방향의 색·글꼴·크기. 저장될 이미지(이야기 종이)의 모습은 src/render/story.css가 정한다. */
+
+/* SUIT — SIL Open Font License 1.1, fonts/SUIT-LICENSE.txt (npm @sun-typeface/suit 2.0.5에서 복사) */
+@font-face {
+  font-family: 'SUIT';
+  font-weight: 400;
+  font-display: swap;
+  src: url('./fonts/SUIT-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'SUIT';
+  font-weight: 600;
+  font-display: swap;
+  src: url('./fonts/SUIT-SemiBold.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'SUIT';
+  font-weight: 700;
+  font-display: swap;
+  src: url('./fonts/SUIT-Bold.woff2') format('woff2');
+}
+
+:root {
+  /* 색: 골프장의 티 마커와 스코어카드 */
+  --fog: #e9eee8; /* 안개: 작업 공간 바탕 */
+  --paper: #ffffff; /* 종이: 이야기(저장될 이미지) */
+  --ink: #1d2b24; /* 솔잎: 글자, 선 */
+  --line: rgba(29, 43, 36, 0.12); /* 솔잎 12%: 구분선 */
+  --ink-soft: rgba(29, 43, 36, 0.66); /* 덜 중요한 글자 */
+  --ink-wash: rgba(29, 43, 36, 0.05); /* 누르기 전 살짝 드러내기 */
+  --fairway: #2f7d4f; /* 페어웨이: 눈금자, 주요 버튼 */
+  --fairway-deep: #266842;
+  --blue-tee: #2b5fd9; /* 블루 티: 고른 것, 키보드 초점, 끌어 놓을 자리 */
+  --blue-tee-wash: rgba(43, 95, 217, 0.1);
+  --red-tee: #d4352b; /* 레드 티: 지우기, 오류 */
+
+  /* 글꼴: Gmarket Sans는 재배포 조건이 분명한 npm 패키지가 없어 맑은 고딕 굵게로 대신한다. */
+  --font-display: 'Gmarket Sans', 'Malgun Gothic', sans-serif;
+  --font-body: 'SUIT', 'Malgun Gothic', sans-serif;
+
+  /* 크기는 다섯 단계만 */
+  --fs-13: 13px;
+  --fs-15: 15px;
+  --fs-18: 18px;
+  --fs-24: 24px;
+  --fs-32: 32px;
+
+  --radius-control: 6px;
+  --radius-thumb: 2px;
+}
