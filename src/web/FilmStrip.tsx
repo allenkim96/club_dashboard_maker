@@ -5,7 +5,7 @@ import type { CutFile, VideoSheet } from '../core/video';
 import { api, ApiError } from './api';
 import { formatBytes } from './ExportDialog';
 import {
-  MAX_MARKERS, addMarker, clockLabel, frameAtX, initialRange as startRange, moveMarker, moveRange, removeMarker, secondsLabel, xOfFrame,
+  MAX_MARKERS, addMarker, clockLabel, frameAtX, initialRange as startRange, moveMarker, moveRange, removeMarker, secondsLabel, spreadBadges, xOfFrame,
   type Range,
 } from './filmstripRules';
 import { Icon } from './Icon';
@@ -15,8 +15,10 @@ const MIN_CUTS = 4;
 const CUT_RULE = '연속 컷은 4~6컷입니다.';
 /** 필름 띠 한 칸의 높이(app.css의 .film-frames와 같다). 칸의 폭은 영상 비율을 따른다. */
 const FRAME_HEIGHT = 72;
-/** 컷 표시 틀의 가장 큰 폭: 가로 영상에서도 이웃 표시를 덜 가린다. */
-const MARKER_MAX_WIDTH = 72;
+/** 띠 위 컷 번호표(끌 손잡이)의 폭. 가까운 컷의 번호표는 이만큼씩 벌려 놓고 가는 선으로 제자리를 가리킨다. */
+const BADGE_SIZE = 26;
+/** 번호표 아래 끝에서 띠 위 컷 표시까지 잇는 선의 높이(app.css의 .film-leaders와 같다). */
+const LEADER_HEIGHT = 15;
 /** 폭을 아직 잴 수 없을 때(처음 그릴 때) 늘어놓는 칸 수. */
 const FALLBACK_THUMBS = 24;
 /** 고른 표시(손잡이) 앞뒤로 미리 불러 둘 프레임 수. */
@@ -82,6 +84,8 @@ export function FilmStrip(props: {
   const [range, setRange] = useState<Range>({ from: 0, to: 0 });
   const [speed, setSpeed] = useState<GifSpeed>(props.initialRange?.speed ?? 1);
   const [busy, setBusy] = useState<'cuts' | 'photo' | 'gif' | null>(null);
+  // 닫기 이벤트는 그리기와 상관없이 온다: 일이 도는 중인지는 ref로도 들고 있는다.
+  const busyNow = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [hover, setHover] = useState<number | null>(null);
   const [peek, setPeek] = useState<number | null>(null);
@@ -118,7 +122,9 @@ export function FilmStrip(props: {
   // 띠의 폭: 몇 칸을 늘어놓을지 정한다. 표시와 손잡이의 자리는 폭에 대한 비율이라 폭을 몰라도 맞다.
   useLayoutEffect(() => {
     const el = frames.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
+    if (!el) return;
+    setStripWidth(el.getBoundingClientRect().width);
+    if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver((entries) => setStripWidth(entries[0]?.contentRect.width ?? 0));
     ro.observe(el);
     return () => ro.disconnect();
@@ -212,13 +218,19 @@ export function FilmStrip(props: {
       const from = d.handle === 'to' ? d.start.to : d.start.from;
       setRange(moveRange(d.start, d.handle, from + delta, fc, fps));
     }
-    setHover(at);
+  }
+
+  // 끌기를 마치면 미리 보기는 옮긴 컷(손잡이)으로 돌아간다: 손이 띠 위에 남아 있어도 가리킨 프레임을 보이지 않는다.
+  function grabCut(index: number, frame: number, e: PointerEvent<HTMLElement>) {
+    setChosen(index);
+    startDrag(e, { kind: 'marker', index, start: frame, pointerId: e.pointerId, startFrame: pointerFrame(e.clientX) });
   }
 
   function endDrag(e: PointerEvent<HTMLElement>) {
     if (drag.current?.pointerId !== e.pointerId) return;
     drag.current = null;
     setDragging(null);
+    setHover(null);
   }
 
   // ---------- 키보드 ----------
@@ -232,6 +244,7 @@ export function FilmStrip(props: {
     const step = stepOf(e);
     if (step === null || working) return;
     e.preventDefault();
+    setHover(null); // 키로 옮긴 컷이 바로 보이게
     setMarkers((m) => moveMarker(m, index, m[index]! + step, fc));
   }
 
@@ -240,6 +253,7 @@ export function FilmStrip(props: {
     if (step === null || working) return;
     e.preventDefault();
     const next = moveRange(range, handle, (handle === 'to' ? range.to : range.from) + step, fc, fps);
+    setHover(null);
     setRange(next);
     setPeek(handle === 'to' ? next.to : next.from);
   }
@@ -262,45 +276,56 @@ export function FilmStrip(props: {
 
   // ---------- 넣기 ----------
 
+  /** 일을 시작한다. 누른 단추가 꺼지며 초점을 잃으므로 화면이 초점을 받는다(Esc를 이 화면이 받아 막는다). */
+  function begin(kind: 'cuts' | 'photo' | 'gif') {
+    busyNow.current = true;
+    setBusy(kind);
+    setError(null);
+    dialog.current?.focus();
+  }
+
+  function finish() {
+    busyNow.current = false;
+    if (alive.current) setBusy(null);
+  }
+
   async function submit() {
     if (working || sheet === null) return;
-    setError(null);
     if (mode === 'cuts') {
       if (markers.length < MIN_CUTS) return;
-      setBusy('cuts');
+      begin('cuts');
       try {
         const cuts = await api.extractCuts(activity, video.ref, markers);
         if (alive.current) props.onSequence(cuts);
       } catch (e) {
         if (alive.current) setError(sentence(e, '컷을 뽑지 못했습니다. 다시 시도하세요.'));
       } finally {
-        if (alive.current) setBusy(null);
+        finish();
       }
       return;
     }
-    setBusy('gif');
+    begin('gif');
     try {
       const gif = await api.makeGif(activity, video.ref, { from: range.from, to: range.to, speed });
       if (alive.current) props.onGif(gif);
     } catch (e) {
       if (alive.current) setError(sentence(e, '움짤을 만들지 못했습니다. 다시 시도하세요.'));
     } finally {
-      if (alive.current) setBusy(null);
+      finish();
     }
   }
 
   async function submitPhoto() {
     const frame = markers[chosen];
     if (working || frame === undefined || !props.onSinglePhoto) return;
-    setError(null);
-    setBusy('photo');
+    begin('photo');
     try {
       const [cut] = await api.extractCuts(activity, video.ref, [frame]);
       if (alive.current && cut) props.onSinglePhoto(cut);
     } catch (e) {
       if (alive.current) setError(sentence(e, '컷을 뽑지 못했습니다. 다시 시도하세요.'));
     } finally {
-      if (alive.current) setBusy(null);
+      finish();
     }
   }
 
@@ -311,6 +336,11 @@ export function FilmStrip(props: {
   const thumbs = sheet === null ? 0 : Math.max(1, Math.min(fc, stripWidth > 0 ? Math.ceil(stripWidth / thumbWidth) : FALLBACK_THUMBS));
   const pct = (frame: number) => `${(xOfFrame(frame, 100, fc)).toFixed(4)}%`;
   const centerPct = (frame: number) => `${(xOfFrame(frame + 0.5, 100, fc)).toFixed(4)}%`;
+
+  // 번호표의 가운데(px): 띠 폭을 알면 겹치지 않게 벌린다.
+  const badgeX = mode === 'cuts' && stripWidth > 0 && fc > 0
+    ? spreadBadges(markers.map((f) => xOfFrame(f + 0.5, stripWidth, fc)), stripWidth, BADGE_SIZE)
+    : null;
 
   let shown: number | null = null;
   if (sheet !== null) {
@@ -343,7 +373,15 @@ export function FilmStrip(props: {
       onKeyDown={(e) => {
         if (e.key === 'Escape' && working) e.preventDefault();
       }}
-      onClose={props.onClose}
+      onClose={() => {
+        // 일이 도는 동안 브라우저가 닫아 버렸으면(크롬은 두 번째 Esc를 cancel 없이 닫을 수 있다) 다시 연다: 결과는 꼭 전한다.
+        if (busyNow.current) {
+          dialog.current?.showModal();
+          dialog.current?.focus();
+          return;
+        }
+        props.onClose();
+      }}
     >
       <header className="film-head">
         <h2 id="film-title" className="film-title">
@@ -392,18 +430,15 @@ export function FilmStrip(props: {
               </ol>
             ) : (
               <div className="film-gif" key="gif">
-                <button
-                  type="button"
-                  className="icon-btn film-play"
-                  aria-label={playing ? '멈춤' : '재생'}
-                  title={playing ? '멈춤' : '재생'}
-                  onClick={() => setPlaying((v) => !v)}
-                >
-                  <Icon name={playing ? 'pause' : 'play'} size={18} />
-                </button>
-                <p className="film-gif-length num">{`${(rangeFrames / fps).toFixed(1)}초`}</p>
-                <p className="film-gif-size num" title="실제 크기는 영상에 따라 다릅니다">{`약 ${formatBytes(estimate)}`}</p>
-                <div className="seg" role="group" aria-label="속도">
+                <div className="film-loop" role="group" aria-label="되풀이 미리 보기">
+                  <button type="button" className="film-play" onClick={() => setPlaying((v) => !v)}>
+                    <Icon name={playing ? 'pause' : 'play'} size={16} />
+                    {playing ? '멈춤' : '재생'}
+                  </button>
+                  <p className="film-gif-length num">{`${(rangeFrames / fps).toFixed(1)}초`}</p>
+                  <p className="film-gif-size num" title="실제 크기는 영상에 따라 다릅니다">{`약 ${formatBytes(estimate)}`}</p>
+                </div>
+                <div className="seg film-speed" role="group" aria-label="속도">
                   <button type="button" aria-pressed={speed === 1} disabled={working} onClick={() => setSpeed(1)}>보통 속도</button>
                   <button type="button" aria-pressed={speed === 0.5} disabled={working} onClick={() => setSpeed(0.5)}>느리게</button>
                 </div>
@@ -411,7 +446,7 @@ export function FilmStrip(props: {
             )}
           </div>
 
-          <div className="film-track" style={{ '--marker-w': `${Math.min(thumbWidth, MARKER_MAX_WIDTH)}px` } as React.CSSProperties}>
+          <div className={`film-track is-${mode}`}>
             <div className="film-band">
               <div
                 ref={frames}
@@ -430,31 +465,55 @@ export function FilmStrip(props: {
                   ))}
                 </div>
 
-                {mode === 'cuts' &&
-                  markers.map((f, k) => (
-                    <div
-                      key={k}
-                      className={`film-marker${k === chosen ? ' is-chosen' : ''}`}
-                      style={{ left: centerPct(f) }}
-                      role="slider"
-                      tabIndex={0}
-                      aria-label={`컷 ${k + 1}, ${secondsLabel(f, fps)}`}
-                      aria-valuemin={0}
-                      aria-valuemax={fc - 1}
-                      aria-valuenow={f}
-                      aria-valuetext={secondsLabel(f, fps)}
-                      aria-current={k === chosen ? 'true' : undefined}
-                      onFocus={() => setChosen(k)}
-                      onKeyDown={(e) => onMarkerKey(k, e)}
-                      onPointerDown={(e) => {
-                        setChosen(k);
-                        startDrag(e, { kind: 'marker', index: k, start: f, pointerId: e.pointerId, startFrame: pointerFrame(e.clientX) });
-                      }}
-                    >
-                      <img src={frameUrl(f)} alt="" draggable={false} />
-                      <span className="film-marker-no num" aria-hidden="true">{k + 1}</span>
-                    </div>
-                  ))}
+                {mode === 'cuts' && (
+                  <>
+                    {badgeX !== null && (
+                      <svg className="film-leaders" viewBox={`0 0 ${stripWidth} ${LEADER_HEIGHT}`} preserveAspectRatio="none" aria-hidden="true">
+                        {markers.map((f, k) => (
+                          <line
+                            key={k}
+                            className={k === chosen ? 'is-chosen' : undefined}
+                            x1={badgeX[k]}
+                            y1={0}
+                            x2={xOfFrame(f + 0.5, stripWidth, fc)}
+                            y2={LEADER_HEIGHT}
+                          />
+                        ))}
+                      </svg>
+                    )}
+                    {markers.map((f, k) => (
+                      // 띠 위의 컷 표시: 그 프레임 한 칸(보이도록 최소 폭)에 얹은 틀. 끌어도 된다.
+                      <div
+                        key={`cut-${k}`}
+                        className={`film-cut${k === chosen ? ' is-chosen' : ''}`}
+                        style={{ left: centerPct(f), '--cell': `${(100 / fc).toFixed(4)}%` } as React.CSSProperties}
+                        aria-hidden="true"
+                        onPointerDown={(e) => grabCut(k, f, e)}
+                      />
+                    ))}
+                    {markers.map((f, k) => (
+                      // 번호표: 끌 손잡이이자 키보드로 옮기는 자리. 가까운 컷끼리는 겹치지 않게 벌어진다.
+                      <div
+                        key={`badge-${k}`}
+                        className={`film-badge num${k === chosen ? ' is-chosen' : ''}`}
+                        style={{ left: badgeX !== null ? `${badgeX[k]!.toFixed(2)}px` : centerPct(f) }}
+                        role="slider"
+                        tabIndex={0}
+                        aria-label={`컷 ${k + 1}, ${secondsLabel(f, fps)}`}
+                        aria-valuemin={0}
+                        aria-valuemax={fc - 1}
+                        aria-valuenow={f}
+                        aria-valuetext={secondsLabel(f, fps)}
+                        aria-current={k === chosen ? 'true' : undefined}
+                        onFocus={() => setChosen(k)}
+                        onKeyDown={(e) => onMarkerKey(k, e)}
+                        onPointerDown={(e) => grabCut(k, f, e)}
+                      >
+                        {k + 1}
+                      </div>
+                    ))}
+                  </>
+                )}
 
                 {mode === 'gif' && (
                   <>

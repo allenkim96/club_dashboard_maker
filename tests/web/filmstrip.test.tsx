@@ -7,7 +7,7 @@ import type { AssetInfo } from '../../src/core/library';
 import type { CutFile, VideoSheet } from '../../src/core/video';
 import { api, ApiError } from '../../src/web/api';
 import { FilmStrip } from '../../src/web/FilmStrip';
-import { addMarker, frameAtX, initialRange, moveMarker, moveRange, removeMarker } from '../../src/web/filmstripRules';
+import { addMarker, frameAtX, initialRange, moveMarker, moveRange, removeMarker, spreadBadges, xOfFrame } from '../../src/web/filmstripRules';
 
 const ACTIVITY = '20260524 베르힐 영종 CC';
 const VIDEO: AssetInfo = {
@@ -63,6 +63,31 @@ describe('filmstrip rules', () => {
     expect(moveRange({ from: 30, to: 90 }, 'to', 10, 600, 30)).toEqual({ from: 30, to: 44 });
     expect(moveRange({ from: 400, to: 590 }, 'to', 700, 600, 30)).toEqual({ from: 400, to: 599 });
     expect(moveRange({ from: 30, to: 90 }, 'both', -5, 600, 30)).toEqual({ from: 0, to: 60 });
+  });
+
+  test('spreadBadges keeps close badges apart, in order and inside the strip', () => {
+    const width = 1392;
+    const centers = [600, 606, 612, 618, 624].map((f) => xOfFrame(f + 0.5, width, 1200)); // 7px apart
+    const out = spreadBadges(centers, width, 26);
+    expect(out).toHaveLength(5);
+    for (let k = 1; k < out.length; k++) expect(out[k]! - out[k - 1]!).toBeGreaterThanOrEqual(30 - 1e-9); // 26 + 4 gap
+    for (const x of out) {
+      expect(x).toBeGreaterThanOrEqual(13);
+      expect(x).toBeLessThanOrEqual(width - 13);
+    }
+    // 무리의 가운데는 제자리에 남는다
+    expect((out[0]! + out[4]!) / 2).toBeCloseTo((centers[0]! + centers[4]!) / 2, 6);
+    // 끝에 몰린 것은 띠 안으로 밀린다
+    const atStart = spreadBadges([0.5, 1.7, 2.9], width, 26);
+    expect(atStart).toEqual([13, 43, 73]);
+    const atEnd = spreadBadges([width - 2, width - 1], width, 26);
+    expect(atEnd).toEqual([width - 43, width - 13]);
+  });
+
+  test('spreadBadges leaves badges that are far apart exactly over their frames', () => {
+    const centers = [100, 300, 500, 700, 900].map((f) => xOfFrame(f + 0.5, 1392, 1200));
+    expect(spreadBadges(centers, 1392, 26)).toEqual(centers);
+    expect(spreadBadges([], 1392, 26)).toEqual([]);
   });
 
   test('initialRange wraps the candidates and respects the limits', () => {
@@ -189,6 +214,55 @@ describe('FilmStrip', () => {
     expect(frameOf(preview())).toBe(150);
     fireEvent.pointerLeave(strip, { pointerId: 1 });
     expect(frameOf(preview())).toBe(60);
+  });
+
+  test('after hovering or dragging, the arrow keys show the moved cut in the preview', async () => {
+    const user = userEvent.setup();
+    await open();
+    const strip = document.querySelector('.film-frames') as HTMLElement;
+    fireEvent.pointerMove(strip, { pointerId: 1, clientX: 500 });
+    expect(frameOf(preview())).toBe(150);
+    act(() => marker('컷 2, 3.0초').focus());
+    await user.keyboard('{ArrowRight}');
+    expect(frameOf(preview())).toBe(91);
+    // 끌기를 끝낸 뒤 손이 띠 위에 남아 있어도 미리 보기는 컷이다
+    const third = marker('컷 3, 4.0초');
+    fireEvent.pointerDown(third, { pointerId: 3, button: 0, clientX: 401.7 });
+    fireEvent.pointerMove(third, { pointerId: 3, clientX: 900 });
+    fireEvent.pointerUp(third, { pointerId: 3, clientX: 900 });
+    expect(markers()).toEqual([60, 91, 149, 150, 180]);
+    expect(frameOf(preview())).toBe(149);
+    act(() => marker('컷 3, 5.0초').focus());
+    await user.keyboard('{ArrowLeft}');
+    expect(frameOf(preview())).toBe(148);
+  });
+
+  test('close cuts on a long clip keep every badge apart, and each can be chosen and dragged', async () => {
+    const long: VideoSheet = { ...SHEET, frameCount: 1200, duration: 40, motion: new Array<number>(1200).fill(0), candidates: [600, 606, 612, 618, 624] };
+    vi.spyOn(api, 'videoSheet').mockResolvedValue(long);
+    render(<FilmStrip activity={ACTIVITY} video={VIDEO} onSequence={vi.fn()} onGif={vi.fn()} onClose={vi.fn()} />);
+    const badges = await screen.findAllByRole('slider');
+    const lefts = badges.map((b) => parseFloat(b.style.left));
+    for (let k = 1; k < lefts.length; k++) expect(lefts[k]! - lefts[k - 1]!).toBeGreaterThanOrEqual(26);
+    for (const x of lefts) expect(x >= 13 && x <= STRIP_WIDTH - 13).toBe(true);
+    // 띠 위의 표시는 그 프레임 한 칸의 가운데에 그대로 있다(폭은 한 프레임, CSS가 보이도록 최소 폭을 준다)
+    const cuts = [...document.querySelectorAll<HTMLElement>('.film-cut')];
+    expect(cuts.map((c) => parseFloat(c.style.left))).toEqual([600, 606, 612, 618, 624].map((f) => Number((((f + 0.5) / 1200) * 100).toFixed(4))));
+    expect(cuts[0]!.style.getPropertyValue('--cell')).toBe(`${(100 / 1200).toFixed(4)}%`);
+    expect(cuts[0]!.classList.contains('is-chosen')).toBe(true);
+    // 네 번째를 누르면 고르고, 끌면 옮긴다(1000px에 1200프레임: 50px = 60프레임)
+    const fourth = marker('컷 4, 20.6초');
+    fireEvent.pointerDown(fourth, { pointerId: 4, button: 0, clientX: lefts[3]! });
+    expect(fourth.getAttribute('aria-current')).toBe('true');
+    expect(cuts[3]!.classList.contains('is-chosen')).toBe(true);
+    fireEvent.pointerMove(fourth, { pointerId: 4, clientX: lefts[3]! - 50 });
+    fireEvent.pointerUp(fourth, { pointerId: 4, clientX: lefts[3]! - 50 });
+    expect(markers()).toEqual([600, 606, 612, 613, 624]); // 이웃 바로 뒤에서 멈춘다
+    const last = marker('컷 5, 20.8초');
+    fireEvent.pointerDown(last, { pointerId: 5, button: 0, clientX: 600 });
+    fireEvent.pointerMove(last, { pointerId: 5, clientX: 650 });
+    fireEvent.pointerUp(last, { pointerId: 5, clientX: 650 });
+    expect(markers()).toEqual([600, 606, 612, 613, 684]);
   });
 
   test('with three cuts the main button is off and the rule is shown', async () => {
@@ -394,6 +468,22 @@ describe('FilmStrip', () => {
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['닫기']);
     await user.click(mainButton('닫기'));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  test('if the browser closes the screen while cuts are being made, it opens again and the cuts still arrive', async () => {
+    const user = userEvent.setup();
+    let finish: (c: CutFile[]) => void = () => {};
+    vi.spyOn(api, 'extractCuts').mockReturnValue(new Promise((r) => { finish = r; }));
+    const { onSequence, onClose } = await open();
+    const dialog = document.querySelector('dialog')!;
+    await user.click(mainButton('연속 컷으로 넣기'));
+    expect(document.activeElement).toBe(dialog); // 꺼진 단추 대신 화면이 초점을 받는다
+    act(() => dialog.close()); // 크롬이 cancel 없이 닫는 경우
+    expect(dialog.open).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+    const cuts = [60, 90, 120, 150, 180].map(cut);
+    await act(async () => finish(cuts));
+    expect(onSequence).toHaveBeenCalledWith(cuts);
   });
 
   test('Esc closes, but not while cuts or a gif are being made', async () => {

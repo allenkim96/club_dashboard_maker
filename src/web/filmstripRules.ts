@@ -56,6 +56,38 @@ export function frameAtX(x: number, stripWidth: number, frameCount: number): num
 export const xOfFrame = (frame: number, stripWidth: number, frameCount: number): number =>
   frameCount <= 0 ? 0 : (frame / frameCount) * stripWidth;
 
+/**
+ * 컷 번호표(띠 위의 끌 손잡이)를 겹치지 않게 놓는다. centers는 번호표가 가고 싶은 가운데(그 프레임의 가운데, 왼쪽에서 오른쪽 순).
+ * 번호표의 폭은 size, 사이는 gap 이상. 모두 [size/2, width − size/2] 안에 머문다. 떨어져 있는 번호표는 제자리에 그대로 두고,
+ * 붙은 것끼리는 한 무리로 묶어 무리의 가운데를 바라는 자리들의 가운데에 둔다(옮기는 거리의 제곱 합이 가장 작다).
+ */
+export function spreadBadges(centers: number[], width: number, size: number, gap = 4): number[] {
+  const step = size + gap;
+  const lo = size / 2;
+  const hi = width - size / 2;
+  // 무리: first번째부터 n개. sum은 (바라는 자리 − 무리 안 차례 × step)의 합, pos는 무리 첫 번호표의 자리.
+  type Group = { first: number; n: number; sum: number; pos: number };
+  const place = (g: Group) => {
+    g.pos = Math.max(lo, Math.min(hi - (g.n - 1) * step, g.sum / g.n));
+  };
+  const groups: Group[] = [];
+  centers.forEach((x, i) => {
+    const g: Group = { first: i, n: 1, sum: x, pos: x };
+    place(g);
+    groups.push(g);
+    for (;;) {
+      const cur = groups.at(-1)!;
+      const prev = groups.at(-2);
+      if (!prev || prev.pos + prev.n * step <= cur.pos + 1e-9) break;
+      prev.sum += cur.sum - cur.n * (cur.first - prev.first) * step;
+      prev.n += cur.n;
+      groups.pop();
+      place(prev);
+    }
+  });
+  return groups.flatMap((g) => Array.from({ length: g.n }, (_, k) => g.pos + k * step));
+}
+
 export type Range = { from: number; to: number };
 
 const minFrames = (fps: number) => Math.ceil(GIF_MIN_SECONDS * fps);

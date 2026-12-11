@@ -887,7 +887,7 @@ ol {
 }
 .asset-video:hover {
   transform: translateY(-2px);
-  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shadow-float);
 }
 .asset-video-badge,
 .asset-length {
@@ -2013,18 +2013,41 @@ ol {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 18px;
+  gap: 12px;
   height: 116px;
   animation: fade-in var(--t-mid) ease both;
 }
+/* 되풀이 미리 보기의 단추와 그 길이·크기를 한 덩어리로 */
+.film-loop {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 44px;
+  padding: 0 16px 0 4px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-float);
+  background: var(--panel);
+}
 .film-play {
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px 0 10px;
+  border: 0;
+  border-radius: var(--radius-control);
   background: var(--raise);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-14);
+  font-weight: 600;
+  cursor: pointer;
+}
+.film-play:hover {
+  background: var(--edge);
 }
 .film-gif-length {
-  min-width: 4.2em;
+  min-width: 3.4em;
   font-size: var(--fs-20);
   font-weight: 700;
 }
@@ -2039,9 +2062,12 @@ ol {
   padding: 0 24px;
   animation: rise-in var(--t-slow) var(--ease-out) 60ms both;
 }
+.film-track.is-cuts {
+  padding-top: 36px;
+}
 .film-band {
   position: relative;
-  padding: 14px calc(var(--marker-w) / 2);
+  padding: 14px calc(14px);
   border-radius: var(--radius-control);
   background: var(--film);
 }
@@ -2081,51 +2107,73 @@ ol {
   opacity: 0.8;
 }
 
-/* 컷 표시: 그 프레임에 얹은 블루 티 틀과 번호. 고른 틀은 더 굵다. 끄는 동안은 손을 바로 따라간다 */
-.film-marker {
+/* 컷 표시: 그 프레임 한 칸에 얹은 블루 티 틀(보이도록 최소 폭). 고른 컷은 더 굵고 흰 테가 둘린다.
+   위의 번호표가 끌 손잡이다. 가까운 컷의 번호표는 벌어지고 가는 선이 제자리를 가리킨다. */
+.film-cut {
   position: absolute;
   top: -7px;
   bottom: -7px;
   z-index: 1;
-  width: var(--marker-w);
+  width: max(4px, var(--cell));
   transform: translateX(-50%);
   border: 2px solid var(--pick);
-  border-radius: 4px;
-  background: var(--film);
-  cursor: grab;
-  transition: left var(--t-mid) var(--ease-out), border-width var(--t-fast) ease;
+  border-radius: 2px;
+  cursor: ew-resize;
+  transition: left var(--t-mid) var(--ease-out);
 }
-.film-marker img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  pointer-events: none;
-}
-.film-marker.is-chosen {
+.film-cut.is-chosen {
+  top: -10px;
+  bottom: -10px;
   z-index: 2;
-  border-width: 4px;
-  box-shadow: 0 0 0 1px var(--film), var(--shadow-float);
+  width: max(6px, var(--cell));
+  border-width: 3px;
+  box-shadow: 0 0 0 1px var(--text), 0 0 0 4px color-mix(in srgb, var(--pick) 35%, transparent);
 }
-.film-marker-no {
+.film-badge {
   position: absolute;
-  left: 50%;
-  top: -22px;
+  top: -48px;
+  z-index: 3;
   display: grid;
   place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  transform: translateX(-50%);
-  border-radius: 9px;
-  background: var(--pick);
+  width: 26px;
+  height: 24px;
+  margin-left: -13px;
+  border: 2px solid var(--pick);
+  border-radius: 12px;
+  background: var(--film);
   color: var(--text);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   font-weight: 700;
   line-height: 1;
+  cursor: grab;
+  touch-action: none;
+  transition: left var(--t-mid) var(--ease-out), background-color var(--t-fast) ease, transform var(--t-fast) ease;
 }
-.film-marker:focus-visible {
-  outline-offset: 3px;
+.film-badge:hover {
+  transform: translateY(-1px);
+}
+/* 고른 번호표: 블루 티 바탕에 어두운 글자(대비 5:1 이상) */
+.film-badge.is-chosen {
+  background: var(--pick);
+  color: var(--on-go);
+}
+.film-leaders {
+  position: absolute;
+  left: 0;
+  top: -24px;
+  z-index: 1;
+  width: 100%;
+  height: 15px;
+  overflow: visible;
+  pointer-events: none;
+}
+.film-leaders line {
+  stroke: var(--pick);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.film-leaders line.is-chosen {
+  stroke-width: 2.5;
 }
 
 /* 움짤 구간: 바깥은 어둡게, 안은 블루 티 틀, 양 끝에 손잡이 */
@@ -2174,14 +2222,15 @@ ol {
 .film-shade {
   transition: left var(--t-mid) var(--ease-out), width var(--t-mid) var(--ease-out);
 }
-.film-frames.is-dragging .film-marker,
+.film-frames.is-dragging .film-cut,
+.film-frames.is-dragging .film-badge,
 .film-frames.is-dragging .film-range,
 .film-frames.is-dragging .film-handle,
 .film-frames.is-dragging .film-shade {
   transition: none;
 }
 .film-frames.is-dragging,
-.film-frames.is-dragging .film-marker,
+.film-frames.is-dragging .film-badge,
 .film-frames.is-dragging .film-range {
   cursor: grabbing;
 }
@@ -2190,7 +2239,7 @@ ol {
 .film-ruler {
   position: relative;
   height: 48px;
-  margin: 4px calc(var(--marker-w) / 2) 0;
+  margin: 4px calc(14px) 0;
 }
 .film-motion {
   position: absolute;
