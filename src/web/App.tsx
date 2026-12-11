@@ -11,7 +11,7 @@ import { ExportDialog } from './ExportDialog';
 import { Icon } from './Icon';
 import { Inspector } from './Inspector';
 import { Setup } from './Setup';
-import { findSelection, isTextField, StoryPane, type Selection } from './StoryPane';
+import { findSelection, isTextField, StoryPane, toPhotoInputs, type Selection } from './StoryPane';
 import { useStory } from './useStory';
 
 /** 지금 활동은 주소의 # 뒤에 둔다: 새로 고쳐도 그 자리에 머문다. */
@@ -216,6 +216,15 @@ export function Editor(props: {
     logoUrl: hasLogo ? api.logoUrl(logoVersion.current) : null,
   }), [assetIndex, activity, hasLogo]);
 
+  // 자료 칸의 "묶음으로 넣기", "이야기 끝에 넣기": 로고 앞, 이야기의 끝에 넣는다.
+  const insertAtEnd = useCallback((refs: AssetRef[]) => {
+    if (story === null) return;
+    const photos = toPhotoInputs(refs, assetIndex);
+    if (photos.length === 0) return;
+    placed();
+    void run({ type: 'insertPhotos', at: story.blocks.filter((b) => b.type !== 'logo').length, photos });
+  }, [story, assetIndex, placed, run]);
+
   // 처음 읽기에 실패했을 때만 편집 화면 대신 오류를 보여 준다. 그 뒤의 실패는 한 줄로 알린다.
   const fatal = assetError ?? (story === null ? error : null);
 
@@ -289,7 +298,7 @@ export function Editor(props: {
               {assets === null ? (
                 <p className="pane-empty">사진을 읽는 중입니다.</p>
               ) : (
-                <AssetPane activity={activity} assets={assets} used={used} onSelectionChange={setPending} clearKey={clearPick} />
+                <AssetPane activity={activity} assets={assets} used={used} onSelectionChange={setPending} clearKey={clearPick} onInsert={insertAtEnd} />
               )}
             </aside>
           )}
