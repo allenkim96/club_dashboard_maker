@@ -15,6 +15,11 @@ export function toolDir(activityDir: string): string {
   return path.join(path.resolve(activityDir), '등록', '_도구');
 }
 
+/** 영상에서 뽑은 원본 크기 컷이 모이는 곳. */
+export function cutsDir(activityDir: string): string {
+  return path.join(toolDir(activityDir), '컷');
+}
+
 export function outputDir(activityDir: string): string {
   return path.join(path.resolve(activityDir), '등록');
 }

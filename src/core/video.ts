@@ -4,7 +4,8 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { VideoError, runFfmpeg } from './ffmpeg';
 import { motionScores, pickCandidates } from './motion';
-import { assertWritable, userDir } from './paths';
+import { assertWritable, cutsDir, resolveAsset, userDir, type Roots } from './paths';
+import type { AssetRef } from './types';
 
 export const PREVIEW_FPS = 30;
 export const PREVIEW_HEIGHT = 480;
@@ -22,12 +23,17 @@ export type VideoSheet = {
 const TOO_LONG = '2분보다 긴 영상은 펼칠 수 없습니다. 필요한 부분만 잘라 낸 영상을 쓰세요.';
 const NOT_VIDEO = '영상을 읽을 수 없습니다. 파일이 깨졌거나 영상이 아닙니다.';
 const OUT_OF_RANGE = '영상 길이를 벗어난 프레임은 볼 수 없습니다.';
+const CUT_COUNT = '컷은 한 번에 1~6개까지 뽑을 수 있습니다.';
+const CUT_RANGE = '영상 길이를 벗어난 컷입니다.';
+const CUT_DUPLICATE = '같은 프레임을 두 번 고를 수 없습니다. 다른 프레임을 고르세요.';
 
 const ANALYSIS_WIDTH = 64;
 const POSTER_SIZE = 320;
 const PROBE_TIMEOUT_MS = 60_000;
 const MOTION_GRID = { cols: 6, rows: 8 }; // motionScores가 받는 가장 작은 프레임
 const DAY_MS = 24 * 3600 * 1000;
+const MAX_CUTS = 6;
+const CUT_QUALITY = 2; // mjpeg -q:v: 2가 가장 좋은 쪽(기본 qmin)이다. 원본과 눈으로 구별되지 않는다.
 
 /**
  * 미리보기 프레임 번호의 정의. 입력은 자르지 않고(-ss 없음), 자동 회전을 켠 채 첫 영상 스트림을 풀어
@@ -120,7 +126,7 @@ class MonoY4mReader {
 
 const frameName = /^f-(\d{5})\.jpg$/;
 
-async function renameDir(from: string, to: string): Promise<void> {
+async function renameWithRetry(from: string, to: string): Promise<void> {
   // Windows에서는 방금 쓴 파일을 다른 프로그램(백신, 색인)이 잠깐 잡고 있어 이름 바꾸기가 실패할 수 있다.
   for (let attempt = 0; ; attempt++) {
     try {
@@ -205,7 +211,7 @@ async function build(absPath: string, key: string): Promise<VideoSheet> {
     const target = path.join(root, key);
     assertWritable(target, cacheRoots());
     await fs.rm(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); // sheet.json 없는 반쯤 만든 폴더
-    await renameDir(tmp, target);
+    await renameWithRetry(tmp, target);
     return sheet;
   } finally {
     await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined);
@@ -253,6 +259,83 @@ export async function previewFrame(absPath: string, index: number): Promise<Buff
     await openVideo(absPath);
     return fs.readFile(frameFile(key, index));
   }
+}
+
+/** 이야기 문서에 들어가는 컷: src는 활동 폴더의 '등록/_도구/컷/<이름>', t는 초(프레임 번호 / 30, 소수 셋째 자리). */
+export type CutFile = { src: AssetRef; t: number; width: number; height: number };
+
+/** <영상 이름(확장자 뺌)>-<sha1(video.path) 앞 6자>-f<다섯 자리 프레임 번호>.jpg. 이름이 같은 다른 영상의 컷과 섞이지 않는다. */
+function cutName(video: AssetRef, frame: number): string {
+  const hash = crypto.createHash('sha1').update(video.path).digest('hex').slice(0, 6);
+  return `${path.posix.parse(video.path).name}-${hash}-f${String(frame).padStart(5, '0')}.jpg`;
+}
+
+async function exists(p: string): Promise<boolean> {
+  return fs.access(p).then(() => true, () => false);
+}
+
+/**
+ * 영상을 한 번 풀어 frames(오름차순 미리보기 프레임 번호)를 원본 크기로 뽑아 targets 자리에 놓는다.
+ * 미리보기와 같은 입력·같은 앞부분(FRAME_CHAIN)에 select를 붙이므로 미리보기 프레임 n과 같은 프레임이 나온다.
+ * 같은 폴더 안의 임시 폴더에 다 쓴 뒤에야 이름을 바꾸므로, 중간에 멈춰도 마지막 이름으로 반쪽 파일이 남지 않는다.
+ */
+async function writeCuts(roots: Roots, absVideo: string, frames: number[], targets: string[]): Promise<void> {
+  const tmp = path.join(cutsDir(roots.activityDir), `${TEMP_PREFIX}${process.pid}-${crypto.randomBytes(4).toString('hex')}`);
+  assertWritable(tmp, roots);
+  await fs.mkdir(tmp, { recursive: true });
+  try {
+    const select = frames.map((f) => `eq(n,${f})`).join('+');
+    await runFfmpeg([
+      '-i', absVideo,
+      '-filter_complex', `[0:v:0]${FRAME_CHAIN},select='${select}',format=yuvj420p[cut]`,
+      // 마지막으로 고른 프레임이 나오면 멈춘다: 영상 뒷부분은 풀지 않는다.
+      '-map', '[cut]', '-fps_mode', 'passthrough', '-frames:v', String(frames.length),
+      '-c:v', 'mjpeg', '-q:v', String(CUT_QUALITY), '-f', 'image2', '-start_number', '0',
+      path.join(tmp.replaceAll('%', '%%'), 'c-%02d.jpg'),
+    ]);
+    const made = frames.map((_, k) => path.join(tmp, `c-${String(k).padStart(2, '0')}.jpg`));
+    const sizes = await Promise.all(made.map((m) => fs.stat(m).then((s) => s.size, () => 0)));
+    if (sizes.some((s) => s === 0)) throw new VideoError(NOT_VIDEO, { cause: `expected ${frames.length} cuts` });
+    for (const [k, target] of targets.entries()) {
+      assertWritable(target, roots);
+      if (await exists(target)) continue; // 그사이 다른 요청이 같은 컷을 놓았다
+      await renameWithRetry(made[k]!, target);
+    }
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined);
+  }
+}
+
+/**
+ * 미리보기 프레임 번호(0부터) 1~6개를 원본 크기, 바로 선 방향의 JPEG 컷으로 활동 폴더의 등록\_도구\컷에 저장한다.
+ * 결과는 frames와 같은 순서다. 이미 있는 컷은 다시 만들지 않는다. 잘못된 번호는 아무것도 쓰기 전에 VideoError.
+ */
+export async function extractCuts(roots: Roots, video: AssetRef, frames: number[]): Promise<CutFile[]> {
+  if (frames.length < 1 || frames.length > MAX_CUTS) throw new VideoError(CUT_COUNT);
+  if (!frames.every((f) => Number.isInteger(f) && f >= 0)) throw new VideoError(CUT_RANGE);
+  if (new Set(frames).size !== frames.length) throw new VideoError(CUT_DUPLICATE);
+  const abs = resolveAsset(video, roots);
+  const sheet = opened.get(await videoKey(abs)) ?? await openVideo(abs);
+  if (frames.some((f) => f >= sheet.frameCount)) throw new VideoError(CUT_RANGE);
+
+  const dir = cutsDir(roots.activityDir);
+  const relDir = path.relative(path.resolve(roots.activityDir), dir).split(path.sep).join('/');
+  const names = frames.map((f) => cutName(video, f));
+  const targets = names.map((n) => path.join(dir, n));
+
+  const have = await Promise.all(targets.map(exists));
+  const missing = frames.map((f, k) => ({ f, target: targets[k]! })).filter((_, k) => !have[k]).sort((a, b) => a.f - b.f);
+  if (missing.length > 0) await writeCuts(roots, abs, missing.map((m) => m.f), missing.map((m) => m.target));
+
+  return Promise.all(frames.map(async (f, k): Promise<CutFile> => {
+    const meta = await sharp(targets[k]!).metadata();
+    return {
+      src: { root: 'activity', path: `${relDir}/${names[k]}` },
+      t: Math.round((f / PREVIEW_FPS) * 1000) / 1000,
+      width: meta.width,
+      height: meta.height,
+    };
+  }));
 }
 
 /** 자료 목록용 작은 그림(긴 변 320). 1초 지점, 1초보다 짧으면 가운데 프레임. openVideo를 부르지 않는다. */

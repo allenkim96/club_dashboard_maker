@@ -1,13 +1,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { contentHash, imageInfo, takenAtFromName } from './images';
-import { outputDir, toolDir } from './paths';
+import { cutsDir, outputDir, toolDir } from './paths';
 import type { AssetRef } from './types';
 
 export type Activity = { name: string; dir: string; hasStory: boolean };
 /** aliases: 내용이 같아 목록에서 뺀 다른 파일들(없으면 빈 배열). 이야기가 그 경로를 가리켜도 이 사진으로 찾는다. */
 export type AssetInfo = {
-  ref: AssetRef; aliases: AssetRef[]; kind: 'photo' | 'video'; name: string; bytes: number;
+  ref: AssetRef; aliases: AssetRef[]; kind: 'photo' | 'video' | 'cut'; name: string; bytes: number;
   width: number; height: number; takenAt: number | null; topLuma: number | null;
 };
 
@@ -149,6 +149,36 @@ async function describe(f: Kept): Promise<AssetInfo | null> {
   }
 }
 
+/** 영상에서 뽑은 컷(cutsDir 바로 아래의 .jpg). 사진과 같은 방법으로 크기와 윗부분 밝기를 잰다. 찍은 시각은 없고 중복 묶기도 하지 않는다. */
+async function listCuts(activityDir: string): Promise<AssetInfo[]> {
+  const dir = cutsDir(activityDir);
+  let entries;
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const names = entries
+    .filter((e) => e.isFile() && !e.name.startsWith('.') && path.extname(e.name).toLowerCase() === '.jpg')
+    .map((e) => e.name)
+    .sort(order);
+  const relDir = path.relative(path.resolve(activityDir), dir).split(path.sep).join('/');
+  const described = await mapLimited(names, CONCURRENCY, async (name): Promise<AssetInfo | null> => {
+    const abs = path.join(dir, name);
+    try {
+      const [st, info] = await Promise.all([fs.stat(abs), imageInfo(abs)]);
+      if (!info.width || !info.height) return null;
+      return {
+        ref: { root: 'activity', path: `${relDir}/${name}` }, aliases: [], kind: 'cut', name, bytes: st.size,
+        width: info.width, height: info.height, takenAt: null, topLuma: info.topLuma,
+      };
+    } catch {
+      return null;
+    }
+  });
+  return described.filter((a): a is AssetInfo => a !== null);
+}
+
 export async function listAssets(activityDir: string): Promise<AssetInfo[]> {
   const out = outputDir(activityDir);
   const exported = new Set([...(await readExports(activityDir))].map((n) => path.join(out, n)));
@@ -164,5 +194,5 @@ export async function listAssets(activityDir: string): Promise<AssetInfo[]> {
     }
     return a.takenAt - b.takenAt || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   });
-  return list;
+  return [...list, ...(await listCuts(activityDir))];
 }

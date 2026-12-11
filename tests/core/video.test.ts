@@ -7,18 +7,25 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import sharp from 'sharp';
 import { FFMPEG_MISSING, VideoError, stopAllFfmpeg } from '../../src/core/ffmpeg';
-import { MAX_SECONDS, openVideo, previewFrame, pruneVideoCache, videoPoster } from '../../src/core/video';
+import { cutsDir, resolveAsset, type Roots } from '../../src/core/paths';
+import type { AssetRef } from '../../src/core/types';
+import { MAX_SECONDS, extractCuts, openVideo, previewFrame, pruneVideoCache, videoPoster } from '../../src/core/video';
 import { frameIndexOf, makeVideo, type FixtureVideo } from '../helpers/video';
 
 const execFileP = promisify(execFile);
 
-// 진짜 runFfmpeg을 그대로 부르되, 몇 번 불렀는지 센다.
-const ffmpegRuns = vi.hoisted(() => ({ count: 0 }));
+// 진짜 runFfmpeg을 그대로 부르되, 몇 번 불렀는지 세고, 시작된 직후에 테스트가 끼어들 수 있게 한다.
+const ffmpegRuns = vi.hoisted(() => ({ count: 0, started: undefined as ((args: string[]) => void) | undefined }));
 vi.mock('../../src/core/ffmpeg', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../src/core/ffmpeg')>();
   return {
     ...real,
-    runFfmpeg: (...args: Parameters<typeof real.runFfmpeg>) => { ffmpegRuns.count++; return real.runFfmpeg(...args); },
+    runFfmpeg: (...args: Parameters<typeof real.runFfmpeg>) => {
+      ffmpegRuns.count++;
+      const run = real.runFfmpeg(...args);
+      ffmpegRuns.started?.(args[0]);
+      return run;
+    },
   };
 });
 
@@ -58,6 +65,7 @@ beforeAll(async () => {
 }, 60_000);
 afterEach(() => {
   delete process.env.CLUB_POST_MAKER_FFMPEG;
+  ffmpegRuns.started = undefined;
 });
 afterAll(async () => {
   await stopAllFfmpeg();
@@ -262,4 +270,174 @@ test('a stopped open leaves no folder behind and the video opens again later', a
   expect(s.frameCount).toBe(120);
   expect([s.width, s.height]).toEqual([720, 1280]);
   expect(await cacheEntries()).toEqual([...before, s.key].sort());
+}, 60_000);
+
+// ── 컷 뽑기 ──────────────────────────────────────────────────────────────
+
+let roots: Roots;
+let markedRef: AssetRef;
+let rotatedRef: AssetRef;
+const CLIPS = '영상 모음';
+
+beforeAll(async () => {
+  const clubRoot = path.join(tmp, '300야드 동호회');
+  roots = { clubRoot, activityDir: path.join(clubRoot, '20260524 베르힐 영종 CC') };
+  const clips = path.join(roots.activityDir, CLIPS);
+  await Promise.all([marked, rotated].map((v) => makeVideo(clips, v)));
+  markedRef = { root: 'activity', path: `${CLIPS}/${marked.name}` };
+  rotatedRef = { root: 'activity', path: `${CLIPS}/${rotated.name}` };
+}, 60_000);
+
+/** dir 아래 모든 파일의 상대 경로('/' 구분)와 고친 시각. */
+async function tree(dir: string): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  const visit = async (d: string) => {
+    for (const e of await fs.readdir(d, { withFileTypes: true }).catch(() => [])) {
+      const full = path.join(d, e.name);
+      if (e.isDirectory()) await visit(full);
+      else out.set(path.relative(dir, full).split(path.sep).join('/'), (await fs.stat(full)).mtimeMs);
+    }
+  };
+  await visit(dir);
+  return out;
+}
+const cutsListing = async () => (await fs.readdir(cutsDir(roots.activityDir)).catch(() => [] as string[])).sort();
+const shortHash = (p: string) => crypto.createHash('sha1').update(p).digest('hex').slice(0, 6);
+
+test('extracts the frames the preview showed, at original size', async () => {
+  const cuts = await extractCuts(roots, markedRef, [10, 45, 80]);
+  expect(cuts.map((c) => c.t)).toEqual([0.333, 1.5, 2.667]);
+  for (const [k, i] of [10, 45, 80].entries()) {
+    const c = cuts[k]!;
+    const abs = resolveAsset(c.src, roots);
+    const meta = await sharp(abs).metadata();
+    expect([meta.format, meta.width, meta.height]).toEqual(['jpeg', 180, 320]);
+    expect([c.width, c.height]).toEqual([180, 320]);
+    expect(await frameIndexOf(await fs.readFile(abs))).toBe(i);
+    // 미리보기에 보인 바로 그 프레임
+    expect(await frameIndexOf(await previewFrame(resolveAsset(markedRef, roots), i))).toBe(i);
+  }
+  // 순서가 섞인 요청: 결과는 요청 순서를 따른다.
+  const mixed = await extractCuts(roots, markedRef, [89, 0, 33]);
+  expect(mixed.map((c) => c.t)).toEqual([2.967, 0, 1.1]);
+  for (const [k, i] of [89, 0, 33].entries()) expect(await frameIndexOf(await fs.readFile(resolveAsset(mixed[k]!.src, roots)))).toBe(i);
+});
+
+test('cut file names carry the video name, a path hash and the frame', async () => {
+  await makeVideo(path.join(roots.activityDir, CLIPS), { ...still(60), name: '스윙 01.mp4' });
+  await makeVideo(path.join(roots.activityDir, '다른 날'), { ...still(60), name: '스윙 01.mp4' });
+  const [c] = await extractCuts(roots, { root: 'activity', path: '영상 모음/스윙 01.mp4' }, [45]);
+  expect(c!.src.root).toBe('activity');
+  expect(c!.src.path).toMatch(/^등록\/_도구\/컷\/스윙 01-[0-9a-f]{6}-f00045\.jpg$/);
+  expect(c!.src.path).toBe(`등록/_도구/컷/스윙 01-${shortHash('영상 모음/스윙 01.mp4')}-f00045.jpg`);
+  expect(resolveAsset(c!.src, roots)).toBe(path.join(cutsDir(roots.activityDir), path.basename(c!.src.path)));
+  // 이름이 같은 다른 영상의 컷은 다른 파일이다.
+  const [other] = await extractCuts(roots, { root: 'activity', path: '다른 날/스윙 01.mp4' }, [45]);
+  expect(other!.src.path).not.toBe(c!.src.path);
+  expect(other!.src.path).toMatch(/^등록\/_도구\/컷\/스윙 01-[0-9a-f]{6}-f00045\.jpg$/);
+});
+
+test('an existing cut is reused, not rewritten', async () => {
+  const [first] = await extractCuts(roots, markedRef, [20]);
+  const abs = resolveAsset(first!.src, roots);
+  const old = new Date(Date.now() - 3 * 24 * 3600 * 1000);
+  await fs.utimes(abs, old, old);
+  const before = await fs.stat(abs);
+  const bytes = await fs.readFile(abs);
+
+  // 모두 있으면 ffmpeg으로 영상을 풀지 않는다(펼친 시트는 캐시에 있다).
+  const runs = ffmpegRuns.count;
+  const [again] = await extractCuts(roots, markedRef, [20]);
+  expect(ffmpegRuns.count).toBe(runs);
+  expect(again).toEqual(first);
+  expect((await fs.stat(abs)).mtimeMs).toBe(before.mtimeMs);
+
+  // 일부만 있으면 없는 것만 한 번에 뽑고, 있던 것은 건드리지 않는다.
+  const extractions: string[][] = [];
+  ffmpegRuns.started = (args) => extractions.push(args);
+  const mixed = await extractCuts(roots, markedRef, [21, 20, 22]);
+  expect(extractions).toHaveLength(1);
+  expect(mixed[1]).toEqual(first);
+  expect((await fs.stat(abs)).mtimeMs).toBe(before.mtimeMs);
+  expect((await fs.readFile(abs)).equals(bytes)).toBe(true);
+  for (const [k, i] of [21, 20, 22].entries()) expect(await frameIndexOf(await fs.readFile(resolveAsset(mixed[k]!.src, roots)))).toBe(i);
+});
+
+test('cuts are upright', async () => {
+  const cuts = await extractCuts(roots, rotatedRef, [0, 15]);
+  for (const c of cuts) {
+    expect([c.width, c.height]).toEqual([180, 320]);
+    const meta = await sharp(resolveAsset(c.src, roots)).metadata();
+    expect(meta.width!).toBeLessThan(meta.height!);
+    expect([meta.width, meta.height]).toEqual([180, 320]);
+  }
+});
+
+test('rejects 0, 7, duplicate and out-of-range frames', async () => {
+  const { frameCount } = await openVideo(resolveAsset(markedRef, roots));
+  const COUNT = '컷은 한 번에 1~6개까지 뽑을 수 있습니다.';
+  const RANGE = '영상 길이를 벗어난 컷입니다.';
+  const DUP = '같은 프레임을 두 번 고를 수 없습니다. 다른 프레임을 고르세요.';
+  const cases: Array<[number[], string]> = [
+    [[], COUNT],
+    [[1, 2, 3, 4, 5, 6, 7], COUNT],
+    [[5, 9, 5], DUP],
+    [[3, frameCount], RANGE],
+    [[-1], RANGE],
+    [[1.5], RANGE],
+    [[Number.NaN], RANGE],
+  ];
+  const listing = await cutsListing();
+  for (const [frames, message] of cases) {
+    const err = await extractCuts(roots, markedRef, frames).catch((e) => e);
+    expect(err, JSON.stringify(frames)).toBeInstanceOf(VideoError);
+    expect(err.message).toBe(message);
+  }
+  expect(await cutsListing()).toEqual(listing); // 하나도 쓰지 않는다
+  expect(await extractCuts(roots, markedRef, [0, 1, 2, 3, 4, frameCount - 1])).toHaveLength(6);
+});
+
+test('writes only under 등록\\_도구\\컷 and leaves the video untouched', async () => {
+  const file = await makeVideo(path.join(roots.activityDir, CLIPS), { ...burst, name: '원본 cut source.mp4' });
+  const ref: AssetRef = { root: 'activity', path: `${CLIPS}/원본 cut source.mp4` };
+  await openVideo(file);
+  const hash = await sha1(file);
+  const before = await tree(roots.clubRoot);
+
+  const cuts = await extractCuts(roots, ref, [5, 40, 50, 60, 85]);
+  expect(await sha1(file)).toBe(hash);
+  const after = await tree(roots.clubRoot);
+  const changed = [...after].filter(([p, t]) => before.get(p) !== t).map(([p]) => p).sort();
+  const prefix = `${path.basename(roots.activityDir)}/등록/_도구/컷/`;
+  expect(changed).toEqual(cuts.map((c) => `${path.basename(roots.activityDir)}/${c.src.path}`).sort());
+  expect(changed.every((p) => p.startsWith(prefix))).toBe(true);
+  expect([...before.keys()].every((p) => after.has(p))).toBe(true);
+  // 임시 파일이 남지 않는다.
+  expect((await cutsListing()).every((n) => n.endsWith('.jpg') && !n.startsWith('.'))).toBe(true);
+});
+
+test('five cuts come from one ffmpeg run', async () => {
+  const file = await makeVideo(path.join(roots.activityDir, CLIPS), { ...marked, name: '다섯 five.mp4' });
+  await openVideo(file);
+  const runs = ffmpegRuns.count;
+  const frames = [70, 10, 30, 50, 89];
+  const cuts = await extractCuts(roots, { root: 'activity', path: `${CLIPS}/다섯 five.mp4` }, frames);
+  expect(ffmpegRuns.count - runs).toBe(1);
+  for (const [k, i] of frames.entries()) expect(await frameIndexOf(await fs.readFile(resolveAsset(cuts[k]!.src, roots)))).toBe(i);
+});
+
+test('a stopped extraction leaves no half-written cut behind', async () => {
+  const file = await makeVideo(path.join(roots.activityDir, CLIPS), { ...burst, name: '중단 cut stopped.mp4', width: 720, height: 1280, frames: 120 });
+  const ref: AssetRef = { root: 'activity', path: `${CLIPS}/중단 cut stopped.mp4` };
+  await openVideo(file);
+  const listing = await cutsListing();
+  ffmpegRuns.started = () => { void stopAllFfmpeg(); };
+  const err = await extractCuts(roots, ref, [100, 110, 119]).catch((e) => e);
+  ffmpegRuns.started = undefined;
+  expect(err).toBeInstanceOf(VideoError);
+  expect(await cutsListing()).toEqual(listing);
+  expect(await ffmpegProcessesUsing('cut stopped.mp4')).toEqual([]);
+
+  const cuts = await extractCuts(roots, ref, [100, 110, 119]);
+  expect(cuts.map((c) => [c.width, c.height])).toEqual([[720, 1280], [720, 1280], [720, 1280]]);
 }, 60_000);

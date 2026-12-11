@@ -56,3 +56,16 @@ describe('Editor asset list', () => {
     expect(assets).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('Editor and cuts', () => {
+  test('cuts are kept out of the asset pane', async () => {
+    const cut: AssetInfo = { ...photo('스윙-abcdef-f00045.jpg'), ref: ref('등록/_도구/컷/스윙-abcdef-f00045.jpg'), kind: 'cut', takenAt: null };
+    vi.spyOn(api, 'assets').mockResolvedValue([photo('a.jpg'), cut]);
+    vi.spyOn(api, 'story').mockResolvedValue({ ...storyWith('a.jpg'), blocks: [] });
+    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    await screen.findByRole('button', { name: /a\.jpg/ });
+    expect(screen.queryByRole('button', { name: /스윙-abcdef/ })).toBeNull();
+    expect(document.querySelectorAll('.asset')).toHaveLength(1);
+  });
+});

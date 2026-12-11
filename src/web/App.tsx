@@ -191,6 +191,8 @@ export function Editor(props: {
 
   // 내용이 같은 복사본의 경로로도 사진을 찾는다(내보내기와 같은 표).
   const assetIndex = useMemo(() => indexAssets(assets ?? []), [assets]);
+  // 영상에서 뽑은 컷은 문서가 쓰는 그림이지 고를 자료가 아니다: 왼쪽 자료 칸에는 넘기지 않는다.
+  const paneAssets = useMemo(() => assets?.filter((a) => a.kind !== 'cut') ?? null, [assets]);
 
   // 이야기가 복사본을 가리켜도 목록에 남은 사진에 "사용됨"을 붙인다.
   const used = useMemo(() => {
@@ -251,10 +253,10 @@ export function Editor(props: {
       ) : (
         <div className="editor-columns">
           <aside className="col col-assets">
-            {assets === null ? (
+            {paneAssets === null ? (
               <p className="pane-empty">사진을 읽는 중입니다.</p>
             ) : (
-              <AssetPane activity={activity} assets={assets} used={used} onSelectionChange={setPending} clearKey={clearPick} />
+              <AssetPane activity={activity} assets={paneAssets} used={used} onSelectionChange={setPending} clearKey={clearPick} />
             )}
           </aside>
           <main className="col col-story" data-slot="story" aria-label="이야기">

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { listActivities, listAssets } from '../../src/core/library';
-import { outputDir, resolveAsset, toolDir } from '../../src/core/paths';
+import { cutsDir, outputDir, resolveAsset, toolDir } from '../../src/core/paths';
 import { makeClub } from '../helpers/fixtures';
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -229,4 +229,59 @@ test('listAssets reads many photos and uses the cache on the second call', async
   expect(first).toHaveLength(24);
   const second = await listAssets(c.roots.activityDir);
   expect(second).toEqual(first);
+});
+
+test('listAssets reports cuts with kind cut and their size', async () => {
+  const c = await makeClub({ photos: [{ name: 'photo.jpg', width: 40, height: 30, color: '#111111', takenAt: d(2026, 5, 24) }] });
+  cleanups.push(c.cleanup);
+  const { activityDir, clubRoot } = c.roots;
+  const { default: sharp } = await import('sharp');
+  const cuts = cutsDir(activityDir);
+  expect(cuts).toBe(path.join(toolDir(activityDir), '컷'));
+  await fs.mkdir(path.join(cuts, '.tmp-123-abcd'), { recursive: true });
+  await sharp({ create: { width: 18, height: 32, channels: 3, background: '#ffffff' } }).jpeg().toFile(path.join(cuts, '스윙 01-abcdef-f00045.jpg'));
+  await sharp({ create: { width: 32, height: 18, channels: 3, background: '#000000' } }).jpeg().toFile(path.join(cuts, '스윙 01-abcdef-f00010.jpg'));
+  await sharp({ create: { width: 10, height: 10, channels: 3, background: '#777777' } }).jpeg().toFile(path.join(cuts, '.tmp-123-abcd', 'half.jpg'));
+  await fs.writeFile(path.join(cuts, 'notes.txt'), 'x');
+  // 사진과 내용이 같은 컷도 묶지 않는다.
+  await fs.copyFile(path.join(activityDir, 'photo.jpg'), path.join(cuts, 'same-000000-f00001.jpg'));
+  // 형제 폴더(움짤 등)는 컷이 아니다.
+  await fs.mkdir(path.join(toolDir(activityDir), '움짤'), { recursive: true });
+  await fs.copyFile(path.join(cuts, '스윙 01-abcdef-f00010.jpg'), path.join(toolDir(activityDir), '움짤', 'not-a-cut.jpg'));
+
+  const list = await listAssets(activityDir);
+  expect(list.map((a) => [a.kind, a.ref.path])).toEqual([
+    ['photo', 'photo.jpg'],
+    ['cut', '등록/_도구/컷/same-000000-f00001.jpg'],
+    ['cut', '등록/_도구/컷/스윙 01-abcdef-f00010.jpg'],
+    ['cut', '등록/_도구/컷/스윙 01-abcdef-f00045.jpg'],
+  ]);
+  expect(list[0]!.aliases).toEqual([]);
+  const tall = list.find((a) => a.name === '스윙 01-abcdef-f00045.jpg')!;
+  expect(tall).toMatchObject({ kind: 'cut', width: 18, height: 32, takenAt: null, aliases: [], ref: { root: 'activity' } });
+  expect(tall.bytes).toBe((await fs.stat(path.join(cuts, tall.name))).size);
+  expect(tall.topLuma).toBeGreaterThan(0.9);
+  const wide = list.find((a) => a.name === '스윙 01-abcdef-f00010.jpg')!;
+  expect(wide).toMatchObject({ width: 32, height: 18 });
+  expect(wide.topLuma).toBeLessThan(0.1);
+  for (const a of list) await fs.access(resolveAsset(a.ref, { activityDir, clubRoot }));
+});
+
+test('cuts are not offered as photos', async () => {
+  const c = await makeClub({ photos: [{ name: 'photo.jpg', width: 40, height: 30, color: '#111111' }] });
+  cleanups.push(c.cleanup);
+  const { activityDir } = c.roots;
+  await fs.mkdir(cutsDir(activityDir), { recursive: true });
+  await fs.copyFile(path.join(activityDir, 'photo.jpg'), path.join(cutsDir(activityDir), 'clip-abcdef-f00001.jpg'));
+  const list = await listAssets(activityDir);
+  const photos = list.filter((a) => a.kind === 'photo');
+  expect(photos.map((a) => a.ref.path)).toEqual(['photo.jpg']);
+  expect(photos.every((a) => a.aliases.every((r) => !r.path.startsWith('등록/_도구/')))).toBe(true);
+  expect(list.filter((a) => a.kind === 'cut').map((a) => a.ref.path)).toEqual(['등록/_도구/컷/clip-abcdef-f00001.jpg']);
+});
+
+test('no cuts folder means no cuts', async () => {
+  const c = await makeClub({ photos: [{ name: 'photo.jpg', width: 40, height: 30, color: '#111111' }] });
+  cleanups.push(c.cleanup);
+  expect((await listAssets(c.roots.activityDir)).map((a) => a.kind)).toEqual(['photo']);
 });
