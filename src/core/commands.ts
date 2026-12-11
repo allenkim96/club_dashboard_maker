@@ -1,0 +1,260 @@
+import { z } from 'zod';
+import { groupPhotos, type PhotoInput } from './arrange';
+import type { Block, Label, LayoutKind, Overlay, PhotoItem, PhotosBlock, Story, TextBlock } from './types';
+
+export type Command =
+  | { type: 'insertPhotos'; at: number; photos: PhotoInput[] }
+  | { type: 'addPhotosToBlock'; blockId: string; photos: PhotoInput[] }
+  | { type: 'insertText'; at: number; text: string }
+  | { type: 'updateText'; blockId: string; paragraphs: string[] }
+  | { type: 'removeBlock'; blockId: string }
+  | { type: 'moveBlock'; blockId: string; to: number }
+  | { type: 'removePhoto'; blockId: string; itemId: string }
+  | { type: 'setLayout'; blockId: string; layout: LayoutKind }
+  | { type: 'setFocus'; blockId: string; itemId: string; focus: { x: number; y: number } }
+  | { type: 'setTitle'; blockId: string; itemId?: string; title: Overlay | null }
+  | { type: 'textToTitle'; blockId: string }
+  | { type: 'titleToText'; blockId: string }
+  | { type: 'addLabel'; blockId: string; itemId: string; label: Omit<Label, 'id'> }
+  | { type: 'updateLabel'; blockId: string; itemId: string; labelId: string; patch: Partial<Omit<Label, 'id'>> }
+  | { type: 'removeLabel'; blockId: string; itemId: string; labelId: string }
+  | { type: 'addLogo' }
+  | { type: 'setTitleText'; title: string };
+
+const AssetRefSchema = z.object({ root: z.enum(['activity', 'club']), path: z.string() });
+const PhotoInputSchema = z.object({
+  src: AssetRefSchema,
+  takenAt: z.number().nullable(),
+  aspect: z.number(),
+});
+const OverlaySchema = z.object({ text: z.string(), color: z.string(), size: z.number() });
+const LabelBodyShape = {
+  text: z.string(), x: z.number(), y: z.number(),
+  rotate: z.number(), color: z.string(), size: z.number(),
+};
+const LayoutSchema = z.enum(['auto', 'row', 'column', 'bigTop', 'grid', 'half']);
+const id = z.string();
+
+export const CommandSchema: z.ZodType<Command> = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('insertPhotos'), at: z.number(), photos: z.array(PhotoInputSchema) }),
+  z.object({ type: z.literal('addPhotosToBlock'), blockId: id, photos: z.array(PhotoInputSchema) }),
+  z.object({ type: z.literal('insertText'), at: z.number(), text: z.string() }),
+  z.object({ type: z.literal('updateText'), blockId: id, paragraphs: z.array(z.string()) }),
+  z.object({ type: z.literal('removeBlock'), blockId: id }),
+  z.object({ type: z.literal('moveBlock'), blockId: id, to: z.number() }),
+  z.object({ type: z.literal('removePhoto'), blockId: id, itemId: id }),
+  z.object({ type: z.literal('setLayout'), blockId: id, layout: LayoutSchema }),
+  z.object({
+    type: z.literal('setFocus'), blockId: id, itemId: id,
+    focus: z.object({ x: z.number(), y: z.number() }),
+  }),
+  z.object({
+    type: z.literal('setTitle'), blockId: id, itemId: id.optional(), title: OverlaySchema.nullable(),
+  }),
+  z.object({ type: z.literal('textToTitle'), blockId: id }),
+  z.object({ type: z.literal('titleToText'), blockId: id }),
+  z.object({ type: z.literal('addLabel'), blockId: id, itemId: id, label: z.object(LabelBodyShape) }),
+  z.object({
+    type: z.literal('updateLabel'), blockId: id, itemId: id, labelId: id,
+    patch: z.object(LabelBodyShape).partial(),
+  }),
+  z.object({ type: z.literal('removeLabel'), blockId: id, itemId: id, labelId: id }),
+  z.object({ type: z.literal('addLogo') }),
+  z.object({ type: z.literal('setTitleText'), title: z.string() }),
+]);
+
+/** 사용자에게 그대로 보여 주는 짧은 한국어 메시지를 담는다. */
+export class CommandError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CommandError';
+  }
+}
+
+const MAX_PER_BLOCK = 4;
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const clampInt = (v: number, lo: number, hi: number) => clamp(Math.trunc(v), lo, hi);
+
+function blockIndex(story: Story, blockId: string): number {
+  const i = story.blocks.findIndex(b => b.id === blockId);
+  if (i < 0) throw new CommandError('블록을 찾을 수 없습니다');
+  return i;
+}
+
+function photosBlock(story: Story, blockId: string): PhotosBlock {
+  const b = story.blocks[blockIndex(story, blockId)]!;
+  if (b.type !== 'photos') throw new CommandError('사진 블록이 아닙니다');
+  return b;
+}
+
+function textBlock(story: Story, blockId: string): TextBlock {
+  const b = story.blocks[blockIndex(story, blockId)]!;
+  if (b.type !== 'text') throw new CommandError('글 블록이 아닙니다');
+  return b;
+}
+
+function photoItem(story: Story, blockId: string, itemId: string): PhotoItem {
+  const item = photosBlock(story, blockId).items.find(it => it.id === itemId);
+  if (!item) throw new CommandError('사진을 찾을 수 없습니다');
+  return item;
+}
+
+function findLabel(item: PhotoItem, labelId: string): Label {
+  const label = item.labels.find(l => l.id === labelId);
+  if (!label) throw new CommandError('라벨을 찾을 수 없습니다');
+  return label;
+}
+
+/** 로고 블록이 있으면 항상 맨 끝이므로, 넣거나 옮길 수 있는 마지막 자리는 로고 앞이다. */
+function insertLimit(blocks: Block[]): number {
+  return blocks[blocks.length - 1]?.type === 'logo' ? blocks.length - 1 : blocks.length;
+}
+
+function toItem(p: PhotoInput, newId: () => string): PhotoItem {
+  return { id: newId(), src: p.src, focus: { x: 0.5, y: 0.5 }, labels: [] };
+}
+
+function toBlocks(photos: PhotoInput[], newId: () => string): PhotosBlock[] {
+  return groupPhotos(photos).map(group => ({
+    id: newId(),
+    type: 'photos' as const,
+    layout: 'auto' as const,
+    items: group.map(p => toItem(p, newId)),
+  }));
+}
+
+function normalizeLabel(l: Label): void {
+  l.x = clamp(l.x, 0, 1);
+  l.y = clamp(l.y, 0, 1);
+  l.rotate = clamp(l.rotate, -45, 45);
+}
+
+function applyOverlay(target: { title?: Overlay }, title: Overlay | null): void {
+  if (title === null || title.text.trim() === '') delete target.title;
+  else target.title = { ...title };
+}
+
+function splitParagraphs(text: string): string[] {
+  return text.trim().split(/\r?\n[ \t]*\r?\n\s*/).map(p => p.trim()).filter(p => p !== '');
+}
+
+export function applyCommand(story: Story, cmd: Command, newId: () => string): Story {
+  const s = structuredClone(story);
+  const blocks = s.blocks;
+
+  switch (cmd.type) {
+    case 'insertPhotos': {
+      const at = clampInt(cmd.at, 0, insertLimit(blocks));
+      blocks.splice(at, 0, ...toBlocks(cmd.photos, newId));
+      break;
+    }
+    case 'addPhotosToBlock': {
+      const i = blockIndex(s, cmd.blockId);
+      const block = photosBlock(s, cmd.blockId);
+      const room = Math.max(0, MAX_PER_BLOCK - block.items.length);
+      const fill = cmd.photos.slice(0, room);
+      const rest = cmd.photos.slice(room);
+      block.items.push(...fill.map(p => toItem(p, newId)));
+      blocks.splice(i + 1, 0, ...toBlocks(rest, newId));
+      break;
+    }
+    case 'insertText': {
+      const paragraphs = splitParagraphs(cmd.text);
+      if (paragraphs.length === 0) break;
+      const at = clampInt(cmd.at, 0, insertLimit(blocks));
+      blocks.splice(at, 0, { id: newId(), type: 'text', paragraphs });
+      break;
+    }
+    case 'updateText': {
+      const i = blockIndex(s, cmd.blockId);
+      const block = textBlock(s, cmd.blockId);
+      const paragraphs = cmd.paragraphs.filter(p => p.trim() !== '');
+      if (paragraphs.length === 0) blocks.splice(i, 1);
+      else block.paragraphs = paragraphs;
+      break;
+    }
+    case 'removeBlock':
+      blocks.splice(blockIndex(s, cmd.blockId), 1);
+      break;
+    case 'moveBlock': {
+      const i = blockIndex(s, cmd.blockId);
+      const [block] = blocks.splice(i, 1);
+      if (block!.type === 'logo') throw new CommandError('로고 블록은 옮길 수 없습니다');
+      blocks.splice(clampInt(cmd.to, 0, insertLimit(blocks)), 0, block!);
+      break;
+    }
+    case 'removePhoto': {
+      const i = blockIndex(s, cmd.blockId);
+      const block = photosBlock(s, cmd.blockId);
+      photoItem(s, cmd.blockId, cmd.itemId);
+      block.items = block.items.filter(it => it.id !== cmd.itemId);
+      if (block.items.length === 0) blocks.splice(i, 1);
+      break;
+    }
+    case 'setLayout':
+      photosBlock(s, cmd.blockId).layout = cmd.layout;
+      break;
+    case 'setFocus':
+      photoItem(s, cmd.blockId, cmd.itemId).focus = {
+        x: clamp(cmd.focus.x, 0, 1),
+        y: clamp(cmd.focus.y, 0, 1),
+      };
+      break;
+    case 'setTitle': {
+      const target = cmd.itemId === undefined
+        ? photosBlock(s, cmd.blockId)
+        : photoItem(s, cmd.blockId, cmd.itemId);
+      applyOverlay(target, cmd.title);
+      break;
+    }
+    case 'textToTitle': {
+      const i = blockIndex(s, cmd.blockId);
+      const text = textBlock(s, cmd.blockId);
+      const prev = blocks[i - 1];
+      if (!prev || prev.type !== 'photos') throw new CommandError('바로 앞에 사진 블록이 없습니다');
+      if (prev.title) throw new CommandError('앞 사진 블록에 이미 제목이 있습니다');
+      const first = text.paragraphs[0];
+      if (first === undefined || first.trim() === '') throw new CommandError('제목으로 옮길 글이 없습니다');
+      prev.title = { text: first, color: 'auto', size: 34 };
+      text.paragraphs = text.paragraphs.slice(1);
+      if (text.paragraphs.length === 0) blocks.splice(i, 1);
+      break;
+    }
+    case 'titleToText': {
+      const i = blockIndex(s, cmd.blockId);
+      const block = photosBlock(s, cmd.blockId);
+      if (!block.title) throw new CommandError('내릴 제목이 없습니다');
+      const next = blocks[i + 1];
+      if (next?.type === 'text') next.paragraphs.unshift(block.title.text);
+      else blocks.splice(i + 1, 0, { id: newId(), type: 'text', paragraphs: [block.title.text] });
+      delete block.title;
+      break;
+    }
+    case 'addLabel': {
+      const label: Label = { ...cmd.label, id: newId() };
+      normalizeLabel(label);
+      photoItem(s, cmd.blockId, cmd.itemId).labels.push(label);
+      break;
+    }
+    case 'updateLabel': {
+      const label = findLabel(photoItem(s, cmd.blockId, cmd.itemId), cmd.labelId);
+      Object.assign(label, cmd.patch, { id: label.id });
+      normalizeLabel(label);
+      break;
+    }
+    case 'removeLabel': {
+      const item = photoItem(s, cmd.blockId, cmd.itemId);
+      findLabel(item, cmd.labelId);
+      item.labels = item.labels.filter(l => l.id !== cmd.labelId);
+      break;
+    }
+    case 'addLogo':
+      if (!blocks.some(b => b.type === 'logo')) blocks.push({ id: newId(), type: 'logo' });
+      break;
+    case 'setTitleText':
+      s.title = cmd.title;
+      break;
+  }
+  return s;
+}
