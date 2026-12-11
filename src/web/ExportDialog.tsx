@@ -172,6 +172,15 @@ export function ExportDialog(props: { activity: string; onClose(): void }): Reac
           </div>
 
           {jpgSplits && <p className="export-notice">JPG는 자동으로 여러 장으로 나뉩니다</p>}
+          {plan.missing.length > 0 && (
+            <div className="export-missing">
+              <p className="export-missing-title">{`사진 ${plan.missing.length}장을 읽지 못했습니다`}</p>
+              <p className="export-note">이 사진은 회색 칸으로 저장됩니다. 그대로 저장하거나, 닫고 사진 파일을 확인하세요.</p>
+              <ul className="export-files" aria-label="읽지 못한 사진">
+                {plan.missing.map((name, i) => <li key={`${i}-${name}`}>{name}</li>)}
+              </ul>
+            </div>
+          )}
           {saving && <p className="export-progress" role="status">저장하는 중입니다</p>}
         </form>
       )}

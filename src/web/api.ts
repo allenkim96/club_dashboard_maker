@@ -6,7 +6,8 @@ import type { AssetRef, Story } from '../core/types';
 export type ConfigView = UserConfig & { club: ClubData | null };
 /** parent: null이면 지금 드라이브 목록을 보는 중, ''이면 한 단계 위가 드라이브 목록이다. */
 export type DirListing = { path: string; parent: string | null; dirs: string[] };
-export type ExportPlan = { token: string; width: number; height: number; bytes: { png: number; jpg: number } };
+/** missing: 저장할 이미지에 넣지 못한(회색 칸으로 남는) 사진의 파일 이름. */
+export type ExportPlan = { token: string; width: number; height: number; bytes: { png: number; jpg: number }; missing: string[] };
 export type ExportOptions = { format: 'png' | 'jpg'; maxHeight: number | null };
 
 export const NETWORK_MESSAGE = '서버에 연결할 수 없습니다. 도구가 실행 중인지 확인하세요.';

@@ -6,7 +6,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { z } from 'zod';
 import { CommandError, CommandSchema } from '../core/commands';
 import { readClub, readUserConfig, saveLogo, writeClub, writeUserConfig, type ClubData } from '../core/config';
-import { compose, ExportError, saveExport, shootBlocks, type Shot } from '../core/export';
+import { compose, ExportError, saveExport, shootStory, type Shot } from '../core/export';
 import { thumbnail } from '../core/images';
 import { listActivities, listAssets } from '../core/library';
 import { clubToolDir, outputDir, PathError, resolveAsset, type Roots } from '../core/paths';
@@ -345,7 +345,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   app.post('/api/activities/:a/export/prepare', async (req) => {
     const roots = await activityRoots(req);
     const story = await storeFor(roots).load();
-    const shots = await shootBlocks(story, roots);
+    const { shots, missing } = await shootStory(story, roots);
     const png = await compose(shots, story.width, 'preview', { format: 'png', maxHeight: null });
     const jpg = await compose(shots, story.width, 'preview', { format: 'jpg', maxHeight: null });
     const sum = (files: { buffer: Buffer }[]) => files.reduce((n, f) => n + f.buffer.length, 0);
@@ -359,6 +359,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
       width: story.width,
       height: shots.reduce((n, s) => n + s.height, 0),
       bytes: { png: sum(png), jpg: sum(jpg) },
+      missing: missing.map((r) => r.path.split('/').pop() ?? r.path), // 화면과 다르게 저장될 사진의 파일 이름
     };
   });
 

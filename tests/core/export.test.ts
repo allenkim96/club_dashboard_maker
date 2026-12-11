@@ -1,12 +1,14 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { saveLogo, writeClub } from '../../src/core/config';
-import { compose, ExportError, planPages, saveExport, shootBlocks, type ExportFile, type Shot } from '../../src/core/export';
+import {
+  compose, EXPORT_TIMEOUT_MS, ExportError, planPages, saveExport, shootBlocks, shootStory, type ExportFile, type Shot,
+} from '../../src/core/export';
 import { computeLayout } from '../../src/core/layout';
 import { listAssets } from '../../src/core/library';
-import { outputDir } from '../../src/core/paths';
+import { outputDir, toolDir, userDir } from '../../src/core/paths';
 import { StoryStore } from '../../src/core/store';
 import type { Block, PhotoItem, Story } from '../../src/core/types';
 import { makeClub } from '../helpers/fixtures';
@@ -38,6 +40,7 @@ async function pixel(buf: Buffer, x: number, y: number): Promise<number[]> {
   return [data[i]!, data[i + 1]!, data[i + 2]!];
 }
 const near = (a: number[], b: number[], tol = 12) => a.every((v, i) => Math.abs(v - b[i]!) <= tol);
+const hexRgb = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
 
 describe('planPages', () => {
   test.each([
@@ -141,6 +144,23 @@ describe('saveExport', () => {
     expect((await store.load()).exports).toEqual(['베르힐.png']);
   });
 
+  test('saveExport writes its temp file next to the target (same drive), then leaves nothing behind', async () => {
+    const c = await club();
+    const store = new StoryStore(c.roots);
+    const writes = vi.spyOn(fs, 'writeFile');
+    try {
+      expect(await saveExport([file('베르힐.png', 'mine')], c.roots, store)).toEqual(['베르힐.png']);
+      const tmpWrites = writes.mock.calls.map((call) => String(call[0])).filter((p) => p.endsWith('.tmp') && !p.includes('story'));
+      expect(tmpWrites).toHaveLength(1);
+      expect(path.dirname(tmpWrites[0]!)).toBe(toolDir(c.roots.activityDir));
+      expect(writes.mock.calls.some((call) => String(call[0]).startsWith(userDir()))).toBe(false);
+    } finally {
+      writes.mockRestore();
+    }
+    expect((await fs.readdir(toolDir(c.roots.activityDir))).filter((n) => n.endsWith('.tmp'))).toEqual([]);
+    expect(await fs.readFile(path.join(outputDir(c.roots.activityDir), '베르힐.png'), 'utf8')).toBe('mine');
+  });
+
   test('saveExport writes several files in order and creates the folder', async () => {
     const c = await club();
     const store = new StoryStore(c.roots);
@@ -233,6 +253,62 @@ describe('shootBlocks', () => {
     expect(shots).toHaveLength(1);
     expect(shots[0]!.height).toBe(computeLayout([4 / 3], 'auto', 1200).height + 24);
   }, 60_000);
+
+  test('shootStory lists every story photo it could not use, and still shoots every block', async () => {
+    const c = await club({ photos: [
+      { name: '좋은 사진.jpg', width: 800, height: 600, color: '#00aa00' },
+      { name: '잠긴 사진.jpg', width: 800, height: 600, color: '#0000aa' },
+    ] });
+    await listAssets(c.roots.activityDir); // 목록 정보는 캐시에 둔다: 아래에서 막는 읽기는 내보내기의 원본 읽기뿐이다
+    const locked = path.join(c.roots.activityDir, '잠긴 사진.jpg');
+    const realRead = fs.readFile;
+    const reads = vi.spyOn(fs, 'readFile').mockImplementation((async (p: unknown, ...rest: unknown[]) => {
+      if (String(p) === locked) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+      return (realRead as (...a: unknown[]) => Promise<unknown>)(p, ...rest);
+    }) as typeof fs.readFile);
+    try {
+      const s = story([
+        { id: 'p1', type: 'photos', layout: 'auto', items: [item('i1', '좋은 사진.jpg'), item('i2', '없는 사진.jpg')] },
+        textBlock('t1'),
+        { id: 'p2', type: 'photos', layout: 'auto', items: [item('i3', '잠긴 사진.jpg'), item('i4', '없는 사진.jpg')] },
+      ]);
+      const { shots, missing } = await shootStory(s, c.roots);
+      expect(shots.map((x) => x.blockId)).toEqual(['p1', 't1', 'p2']);
+      expect(missing).toEqual([{ root: 'activity', path: '없는 사진.jpg' }, { root: 'activity', path: '잠긴 사진.jpg' }]);
+      // 원본은 경로가 아니라 버퍼로 sharp에 넘긴다(Windows에서 파일이 잠기지 않도록).
+      expect(reads.mock.calls.some((call) => String(call[0]) === path.join(c.roots.activityDir, '좋은 사진.jpg'))).toBe(true);
+    } finally {
+      reads.mockRestore();
+    }
+  }, 60_000);
+
+  test('shootStory reports nothing missing when every photo is there', async () => {
+    const c = await club({ photos: [{ name: 'a.jpg', width: 400, height: 300, color: '#ff0000' }] });
+    const { shots, missing } = await shootStory(story([{ id: 'p1', type: 'photos', layout: 'auto', items: [item('i1', 'a.jpg')] }]), c.roots);
+    expect(shots).toHaveLength(1);
+    expect(missing).toEqual([]);
+    expect(EXPORT_TIMEOUT_MS).toBe(5 * 60 * 1000);
+  }, 60_000);
+
+  test('60 photo blocks from real photo files', async () => {
+    const colors = ['#C0392B', '#2471A3', '#229954', '#D4AC0D', '#7D3C98', '#E67E22'];
+    const photos = Array.from({ length: 60 }, (_, i) => ({
+      name: `사진 ${String(i).padStart(2, '0')}.jpg`, width: 1600, height: 1200, color: colors[i % colors.length]!,
+      takenAt: new Date(2026, 4, 24, 8, i, 0),
+    }));
+    const c = await club({ photos });
+    const blocks: Block[] = photos.map((p, i) => ({ id: `p${i}`, type: 'photos', layout: 'auto', items: [item(`i${i}`, p.name)] }));
+    const started = Date.now();
+    const { shots, missing } = await shootStory(story(blocks), c.roots);
+    expect(missing).toEqual([]);
+    expect(shots.map((x) => x.blockId)).toEqual(blocks.map((b) => b.id));
+    const one = computeLayout([4 / 3], 'auto', 1200).height + 24;
+    expect(shots.every((x) => x.height === one)).toBe(true);
+    for (const i of [0, 31, 59]) expect(near(await pixel(shots[i]!.png, 600, 12 + 450), hexRgb(photos[i]!.color))).toBe(true);
+    const files = await compose(shots, 1200, '긴 사진', { format: 'jpg', maxHeight: null });
+    expect(files.reduce((n, f) => n + f.height, 0)).toBe(60 * one);
+    expect(Date.now() - started).toBeLessThan(EXPORT_TIMEOUT_MS);
+  }, 300_000);
 
   test('shootBlocks with no blocks returns no shots and compose rejects', async () => {
     const c = await club();

@@ -13,7 +13,7 @@ const OUT = 'D:\\동호회\\20260524 베르힐 영종 CC\\등록';
 const EXPIRED = '미리 준비한 내용이 없거나 시간이 지났습니다. 다시 시도해 주세요';
 
 const plan = (over: Partial<ExportPlan> = {}): ExportPlan => ({
-  token: 't1', width: 1200, height: 8400, bytes: { png: Math.round(12.3 * MB), jpg: Math.round(2.1 * MB) }, ...over,
+  token: 't1', width: 1200, height: 8400, bytes: { png: Math.round(12.3 * MB), jpg: Math.round(2.1 * MB) }, missing: [], ...over,
 });
 
 // jsdom에는 showModal이 없다: 브라우저처럼 open을 켜고 끄고, 닫을 때 close 이벤트를 보낸다.
@@ -59,6 +59,31 @@ describe('ExportDialog', () => {
     expect((screen.getByRole('radio', { name: 'PNG 12.3MB' }) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByRole('checkbox', { name: '여러 장으로 나누기' }) as HTMLInputElement).checked).toBe(false);
     expect(screen.queryByRole('textbox', { name: /최대 세로 길이/ })).toBeNull();
+  });
+
+  test('photos the export could not read are named before the save button, and saving still works', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan({ missing: ['사라진 사진.jpg', 'IMG_0002.jpg'] }));
+    const commit = vi.spyOn(api, 'exportCommit').mockResolvedValue({ files: [`${OUT}\\a.png`] });
+    open();
+    const warning = await screen.findByText('사진 2장을 읽지 못했습니다');
+    const list = screen.getByRole('list', { name: '읽지 못한 사진' });
+    expect([...list.querySelectorAll('li')].map((li) => li.textContent)).toEqual(['사라진 사진.jpg', 'IMG_0002.jpg']);
+    const save = screen.getByRole('button', { name: '저장' }) as HTMLButtonElement;
+    expect(warning.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(list.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(save.disabled).toBe(false);
+    await user.click(save);
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('저장했습니다')).toBeTruthy();
+  });
+
+  test('no warning when every photo was read', async () => {
+    vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan());
+    open();
+    await screen.findByText('1200 × 8400');
+    expect(screen.queryByText(/읽지 못했습니다/)).toBeNull();
+    expect(screen.queryByRole('list', { name: '읽지 못한 사진' })).toBeNull();
   });
 
   test('sizes under 1 MB are shown in whole KB', async () => {

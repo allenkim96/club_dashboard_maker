@@ -504,6 +504,7 @@ describe('export', () => {
     expect(info.height).toBeGreaterThan(24);
     expect(info.bytes.png).toBeGreaterThan(0);
     expect(info.bytes.jpg).toBeGreaterThan(0);
+    expect(info.missing).toEqual([]);
 
     const bad = await post('/export/commit', { token: info.token, format: 'gif', maxHeight: null });
     expect(bad.statusCode).toBe(400);
@@ -517,6 +518,21 @@ describe('export', () => {
     expect(meta.width).toBe(1200);
     expect(meta.height).toBe(info.height);
     expect((await app.inject({ url: `${base}/story` })).json().exports).toEqual(['베르힐  영종 CC.png']);
+  }, 60_000);
+
+  test('prepare names the story photos it could not use', async () => {
+    const { app, base } = await setup({ photos: [{ name: '빨강.jpg', width: 400, height: 300, color: '#ff0000' }] });
+    const post = (url: string, payload: unknown) => app.inject({ method: 'POST', url: `${base}${url}`, payload: payload as object });
+    await post('/commands', {
+      type: 'insertPhotos', at: 0,
+      photos: [
+        { src: { root: 'activity', path: '빨강.jpg' }, takenAt: 1, aspect: 4 / 3 },
+        { src: { root: 'activity', path: '하위 폴더/사라진 사진.jpg' }, takenAt: 2, aspect: 4 / 3 },
+      ],
+    });
+    const prep = await post('/export/prepare', undefined);
+    expect(prep.statusCode).toBe(200);
+    expect(prep.json().missing).toEqual(['사라진 사진.jpg']);
   }, 60_000);
 
   test('commit with unknown token → 400', async () => {

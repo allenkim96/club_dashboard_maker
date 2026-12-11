@@ -1264,6 +1264,11 @@ ol {
   font-size: var(--fs-13);
   font-weight: 600;
 }
+.export-missing-title {
+  font-size: var(--fs-15);
+  font-weight: 700;
+  color: var(--red-tee);
+}
 .export-done {
   margin-top: 16px;
 }
