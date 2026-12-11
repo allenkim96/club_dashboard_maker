@@ -11,5 +11,7 @@
 .story .label { position: absolute; width: max-content; line-height: 1.2; text-align: center; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
 .story .text-block p { margin: 0; padding: 0 40px; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; font-size: 30px; line-height: 1.7; font-weight: bold; color: #111111; }
 .story .text-block p + p { margin-top: 1.7em; }
+.story .gif-block img { display: block; margin: 0 auto; }
+.story .gif-block figure.missing { position: relative; margin: 0 auto; }
 .story .logo-block { text-align: center; padding: 48px 0; }
 .story .logo-block img { display: inline-block; max-width: 360px; height: auto; }

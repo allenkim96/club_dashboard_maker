@@ -3,7 +3,7 @@ import { JSDOM } from 'jsdom';
 import { describe, expect, test } from 'vitest';
 import type { AssetInfo } from '../../src/core/library';
 import { computeLayout } from '../../src/core/layout';
-import type { AssetRef, Block, PhotoItem, SequenceBlock, Story } from '../../src/core/types';
+import type { AssetRef, Block, GifBlock, PhotoItem, SequenceBlock, Story } from '../../src/core/types';
 import { StoryView, assetKey, resolveTitleColor, type RenderCtx } from '../../src/render/StoryView';
 import { renderStoryHtml } from '../../src/render/html';
 
@@ -225,6 +225,51 @@ describe('StoryView', () => {
       const layout = computeLayout(aspects, 'row', 1200);
       expect(figs.map((f) => f.style.width)).toEqual(layout.rects.map((r) => `${r.w}px`));
       expect((d.querySelector('.sequence .photos') as HTMLElement).style.height).toBe(`${layout.height}px`);
+    });
+  });
+
+  describe('gif block', () => {
+    const gif = (over: Partial<GifBlock> = {}): GifBlock => ({
+      id: 'g1', type: 'gif', video: ref('영상/스윙 1.mp4'), from: 20, to: 49, speed: 1,
+      src: ref('등록/_도구/움짤/스윙 1-abc123-f00020-00049-x1.gif'), width: 360, height: 640, bytes: 1234, ...over,
+    });
+    const gifCtx = (): RenderCtx => ({ ...ctxOf([]), gifUrl: (r) => `/gif/${r.path}` });
+
+    test('a gif block is one centred image at its own width', () => {
+      const d = view(storyOf([{ id: 't1', type: 'text', paragraphs: ['위'] }, gif()], 1200), gifCtx());
+      const section = d.querySelector('section[data-block-id="g1"]') as HTMLElement;
+      expect(section.getAttribute('data-block-type')).toBe('gif');
+      expect(section.classList.contains('gif-block')).toBe(true);
+      const imgs = [...section.querySelectorAll('img')] as HTMLImageElement[];
+      expect(imgs).toHaveLength(1);
+      expect(section.children).toHaveLength(1);
+      const img = imgs[0]!;
+      // 화면은 gifUrl로 받은 주소(줄이지 않은 움직이는 파일)를 쓴다
+      expect(img.getAttribute('src')).toBe('/gif/등록/_도구/움짤/스윙 1-abc123-f00020-00049-x1.gif');
+      expect(img.style.width).toBe('360px');
+      expect(img.style.height).toBe('640px');
+      expect(img.getAttribute('alt')).toBe('');
+      expect(img.getAttribute('draggable')).toBe('false');
+      expect(section.querySelector('figure')).toBeNull();
+      // 글 폭 가운데: 그림은 한 줄을 혼자 차지하고 좌우 여백이 같다
+      const css = renderStoryHtml(storyOf([]), ctxOf([]));
+      const at = css.indexOf('.story .gif-block img {');
+      expect(at).toBeGreaterThanOrEqual(0);
+      const rule = css.slice(at, css.indexOf('}', at));
+      expect(rule).toContain('display: block');
+      expect(rule).toContain('margin: 0 auto');
+      // gifUrl이 없으면 urlFor로 받는다
+      expect(view(storyOf([gif()]), ctxOf([])).querySelector('section[data-block-id="g1"] img')!.getAttribute('src'))
+        .toBe('/img/activity/등록/_도구/움짤/스윙 1-abc123-f00020-00049-x1.gif');
+    });
+
+    test('a gif wider than the story is shown at the story width', () => {
+      const wide = gif({ width: 640, height: 360 });
+      const img = view(storyOf([wide], 500), gifCtx()).querySelector('section[data-block-id="g1"] img') as HTMLElement;
+      expect(img.style.width).toBe('500px');
+      expect(img.style.height).toBe(`${Math.round((360 * 500) / 640)}px`);
+      const exact = view(storyOf([wide], 640), gifCtx()).querySelector('section[data-block-id="g1"] img') as HTMLElement;
+      expect([exact.style.width, exact.style.height]).toEqual(['640px', '360px']);
     });
   });
 

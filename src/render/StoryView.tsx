@@ -1,11 +1,13 @@
-import type { CSSProperties } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { computeLayout, type Rect } from '../core/layout';
 import type { AssetInfo } from '../core/library';
-import type { AssetRef, Block, Label, Overlay, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
+import type { AssetRef, Block, GifBlock, Label, Overlay, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
 
 export type RenderCtx = {
   assets: Map<string, AssetInfo>; // key = `${root}:${path}`
   urlFor(ref: AssetRef): string; // 화면은 1600 축소 이미지 주소, 내보내기는 원본 주소
+  /** 움짤 파일의 주소. 줄이지 않은 움직이는 파일이어야 한다. 없으면 urlFor를 쓴다. */
+  gifUrl?(ref: AssetRef): string;
   logoUrl: string | null;
 };
 
@@ -179,6 +181,28 @@ function SequenceView({ block, width, ctx }: { block: SequenceBlock; width: numb
   );
 }
 
+/**
+ * 움짤: 글 폭 가운데에 제 폭으로(글 폭보다 넓으면 글 폭으로 줄여) 그림 하나. 파일을 읽지 못하면 같은 크기의 빈 자리.
+ * 내보내기는 이 블록을 찍지 않는다: 그 자리에서 이미지를 나누고 GIF 파일을 따로 저장한다.
+ */
+function GifView({ block, width, ctx }: { block: GifBlock; width: number; ctx: RenderCtx }) {
+  const [broken, setBroken] = useState(false);
+  const w = Math.min(block.width, width);
+  const h = Math.round((block.height * w) / block.width);
+  const box = { width: px(w), height: px(h) };
+  return (
+    <section className="gif-block" data-block-id={block.id} data-block-type="gif">
+      {broken ? (
+        <figure className="missing" style={box}>
+          <MissingText src={block.src} />
+        </figure>
+      ) : (
+        <img src={(ctx.gifUrl ?? ctx.urlFor)(block.src)} alt="" draggable={false} style={box} onError={() => setBroken(true)} />
+      )}
+    </section>
+  );
+}
+
 export function BlockView({ block, width, ctx }: { block: Block; width: number; ctx: RenderCtx }): React.JSX.Element {
   switch (block.type) {
     case 'text':
@@ -198,6 +222,9 @@ export function BlockView({ block, width, ctx }: { block: Block; width: number; 
       return <PhotosView block={block} width={width} ctx={ctx} />;
     case 'sequence':
       return <SequenceView block={block} width={width} ctx={ctx} />;
+    case 'gif':
+      // 파일이 바뀌면 읽기 실패 표시를 새로 시작한다
+      return <GifView key={block.src.path} block={block} width={width} ctx={ctx} />;
   }
 }
 

@@ -12,8 +12,18 @@ export type PhotosBlock = { id: string; type: 'photos'; items: PhotoItem[]; layo
 export type SequenceCut = { id: string; src: AssetRef; t: number };
 /** 한 영상의 컷 4~6개를 시각 순서로 틈 없이 한 줄에 놓는다. */
 export type SequenceBlock = { id: string; type: 'sequence'; video: AssetRef; cuts: SequenceCut[]; title?: Overlay };
+/**
+ * 영상 구간으로 만든 움짤 하나. 늘 혼자 한 행이고, 내보낼 때 그 위·아래에서 이미지를 나눈다.
+ * from·to는 30fps 미리보기 기준 프레임 번호(둘 다 포함), speed 0.5는 느리게. src는 '등록/_도구/움짤/<이름>.gif',
+ * width·height는 GIF 한 장의 크기(px), bytes는 파일 크기.
+ */
+export type GifBlock = {
+  id: string; type: 'gif';
+  video: AssetRef; from: number; to: number; speed: 1 | 0.5;
+  src: AssetRef; width: number; height: number; bytes: number;
+};
 export type LogoBlock = { id: string; type: 'logo' };
-export type Block = TextBlock | PhotosBlock | SequenceBlock | LogoBlock;
+export type Block = TextBlock | PhotosBlock | SequenceBlock | GifBlock | LogoBlock;
 export type Story = { version: 1; rev: number; title: string; width: number; blocks: Block[]; exports: string[] };
 
 const AssetRefSchema = z.object({ root: z.enum(['activity', 'club']), path: z.string() });
@@ -44,6 +54,18 @@ const BlockSchema = z.discriminatedUnion('type', [
     video: AssetRefSchema,
     cuts: z.array(z.object({ id: z.string(), src: AssetRefSchema, t: z.number() })),
     title: OverlaySchema.optional(),
+  }),
+  z.object({
+    id: z.string(),
+    type: z.literal('gif'),
+    video: AssetRefSchema,
+    from: z.number(),
+    to: z.number(),
+    speed: z.union([z.literal(1), z.literal(0.5)]),
+    src: AssetRefSchema,
+    width: z.number(),
+    height: z.number(),
+    bytes: z.number(),
   }),
   z.object({ id: z.string(), type: z.literal('logo') }),
 ]);

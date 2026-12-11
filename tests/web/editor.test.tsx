@@ -154,3 +154,57 @@ describe('Editor shell', () => {
     expect(redo).toHaveBeenCalledWith(ACTIVITY);
   });
 });
+
+describe('Editor and gif blocks', () => {
+  const gifStory = (blocks: Story['blocks'], rev = 1): Story => ({ version: 1, rev, title: ACTIVITY, width: 1200, exports: [], blocks });
+  const gif = {
+    id: 'g1', type: 'gif' as const, video: ref('영상/스윙 1.mp4'), from: 20, to: 49, speed: 1 as const,
+    src: ref('등록/_도구/움짤/스윙 1-abc123-f00020-00049-x1.gif'), width: 360, height: 640, bytes: 3_200_000,
+  };
+  const text = (id: string) => ({ id, type: 'text' as const, paragraphs: [`${id} 글`] });
+
+  test('a story with a gif block opens, and the block can be selected, moved and deleted', async () => {
+    vi.spyOn(api, 'assets').mockResolvedValue([photo('a.jpg')]);
+    vi.spyOn(api, 'story').mockResolvedValue(gifStory([text('t1'), gif, text('t2')]));
+    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    const command = vi.spyOn(api, 'command').mockResolvedValue(gifStory([text('t1'), gif, text('t2')], 2));
+    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    await waitFor(() => expect(document.querySelector('.paper section[data-block-id="g1"]')).not.toBeNull());
+
+    // 움직이는 원본 파일을 그대로 받는다(사진처럼 줄인 정지 사본이 아니다)
+    const img = document.querySelector('.paper section[data-block-id="g1"] img') as HTMLImageElement;
+    const url = new URL(img.src);
+    expect(url.pathname).toBe(`/api/activities/${encodeURIComponent(ACTIVITY)}/gif`);
+    expect(url.searchParams.get('path')).toBe(gif.src.path);
+    expect(img.src).toBe(new URL(api.gifUrl(ACTIVITY, gif.src), window.location.href).href);
+
+    // 고르면 도구 띠에는 지우기만 있다
+    fireEvent.click(img);
+    const bar = await screen.findByRole('toolbar', { name: '움짤 도구' });
+    expect(within(bar).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['움짤 지우기']);
+
+    // 옮기기(Alt+↑)와 지우기(Delete)
+    fireEvent.keyDown(document, { key: 'ArrowUp', altKey: true });
+    await waitFor(() => expect(command).toHaveBeenLastCalledWith(ACTIVITY, { type: 'moveBlock', blockId: 'g1', to: 0 }));
+    fireEvent.keyDown(document, { key: 'Delete' });
+    await waitFor(() => expect(command).toHaveBeenLastCalledWith(ACTIVITY, { type: 'removeBlock', blockId: 'g1' }));
+    fireEvent.click(within(screen.getByRole('toolbar', { name: '움짤 도구' })).getByRole('button', { name: '움짤 지우기' }));
+    await waitFor(() => expect(command).toHaveBeenCalledTimes(3));
+    expect(command).toHaveBeenLastCalledWith(ACTIVITY, { type: 'removeBlock', blockId: 'g1' });
+  });
+
+  test('a gif whose file cannot be read shows the missing placeholder', async () => {
+    vi.spyOn(api, 'assets').mockResolvedValue([]);
+    vi.spyOn(api, 'story').mockResolvedValue(gifStory([gif]));
+    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    await waitFor(() => expect(document.querySelector('.paper section[data-block-id="g1"] img')).not.toBeNull());
+    fireEvent.error(document.querySelector('.paper section[data-block-id="g1"] img')!);
+    const placeholder = document.querySelector('.paper section[data-block-id="g1"] figure.missing') as HTMLElement;
+    expect(placeholder).not.toBeNull();
+    expect(placeholder.textContent).toContain('스윙 1-abc123-f00020-00049-x1.gif');
+    expect(placeholder.textContent).toContain('찾을 수 없습니다');
+    expect([placeholder.style.width, placeholder.style.height]).toEqual(['360px', '640px']);
+    expect(document.querySelector('.paper section[data-block-id="g1"] img')).toBeNull();
+  });
+});

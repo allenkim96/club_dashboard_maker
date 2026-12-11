@@ -117,3 +117,31 @@ export async function makeGif(roots: Roots, video: AssetRef, from: number, to: n
   }
   return { src: { root: 'activity', path: `${relDir}/${name}` }, from, to, speed, ...made };
 }
+
+/**
+ * rel(활동 폴더 기준, '/'로 나눈 경로)이 움짤 폴더(gifsDir) 바로 아래의 .gif 파일이면 그 절대 경로, 아니면 null.
+ * 단계마다 폴더 목록에 글자 그대로 같은 이름의 진짜 폴더와 파일이 있어야 한다: '..', 절대 경로, 다른 폴더,
+ * 끝에 점·공백이 붙은 이름, '::$DATA' 같은 이름, 반쯤 만든 임시 파일('.'로 시작)은 아니다.
+ */
+export async function gifFilePath(activityDir: string, rel: string): Promise<string | null> {
+  const root = path.resolve(activityDir);
+  const dirParts = path.relative(root, gifsDir(activityDir)).split(path.sep);
+  const parts = rel.split('/');
+  if (parts.length !== dirParts.length + 1 || dirParts.some((d, i) => parts[i] !== d)) return null;
+  const name = parts.at(-1)!;
+  if (name.startsWith('.') || /[\\:]/.test(name) || path.extname(name).toLowerCase() !== '.gif') return null;
+  let current = root;
+  for (const [k, part] of parts.entries()) {
+    const last = k === parts.length - 1;
+    let entries;
+    try {
+      entries = await fs.readdir(current, { withFileTypes: true });
+    } catch {
+      return null;
+    }
+    const entry = entries.find((e) => e.name === part);
+    if (!entry || !(last ? entry.isFile() : entry.isDirectory())) return null;
+    current = path.join(current, part);
+  }
+  return current;
+}

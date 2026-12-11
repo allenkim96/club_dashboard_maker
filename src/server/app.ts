@@ -6,8 +6,9 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { z } from 'zod';
 import { CommandError, CommandSchema } from '../core/commands';
 import { readClub, readUserConfig, saveLogo, writeClub, writeUserConfig, type ClubData } from '../core/config';
-import { compose, ExportError, saveExport, shootStory, type Shot } from '../core/export';
+import { composeParts, ExportError, saveExport, shootStory, type ExportPart } from '../core/export';
 import { FFMPEG_MISSING, stopAllFfmpeg, VideoError } from '../core/ffmpeg';
+import { gifFilePath, makeGif } from '../core/gif';
 import { thumbnail } from '../core/images';
 import { listActivities, listAssets, listedVideoPath } from '../core/library';
 import { clubToolDir, outputDir, PathError, resolveAsset, type Roots } from '../core/paths';
@@ -66,7 +67,7 @@ function isLocalDrivePath(p: string): boolean {
 
 const isDir = (p: string) => fs.stat(p).then((s) => s.isDirectory(), () => false);
 
-type Prepared = { activityDir: string; width: number; title: string; shots: Shot[]; expires: number };
+type Prepared = { activityDir: string; width: number; title: string; parts: ExportPart[]; expires: number };
 
 const PutConfigBody = z.object({ clubRoot: z.string() });
 const PutClubBody = z.object({ members: z.array(z.string()) });
@@ -91,6 +92,10 @@ const MAX_CUT_FRAMES = 64; // 몇 개까지 뽑는지는 extractCuts가 문장�
 const VideoQuery = z.object({ path: z.string().min(1) });
 const FrameQuery = z.object({ path: z.string().min(1), i: z.string().regex(/^\d{1,6}$/), k: z.string().optional() });
 const CutsBody = z.object({ path: z.string().min(1), frames: z.array(z.number().int()).max(MAX_CUT_FRAMES) });
+const GIF_REQUEST = '움짤 요청이 올바르지 않습니다. 화면을 새로 고친 뒤 다시 시도하세요.';
+const GIF_NOT_FOUND = '움짤을 찾을 수 없습니다.';
+const GifBody = z.object({ from: z.number().int(), to: z.number().int(), speed: z.union([z.literal(1), z.literal(0.5)]) });
+const GifQuery = z.object({ path: z.string().min(1) });
 
 function parse<T>(schema: z.ZodType<T>, value: unknown, message: string): T {
   const r = schema.safeParse(value);
@@ -358,6 +363,35 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     return videoWork(req, abs, () => extractCuts(roots, ref, body.frames));
   });
 
+  // 본문과 주소를 먼저 검사하고, 목록에 실린 영상인지 본 뒤에야 만든다.
+  app.post('/api/activities/:a/video/gif', async (req) => {
+    const q = parse(VideoQuery, req.query, VIDEO_REQUEST);
+    const body = parse(GifBody, req.body, GIF_REQUEST);
+    const { roots, ref, abs } = await listedVideo(req, q.path);
+    return videoWork(req, abs, () => makeGif(roots, ref, body.from, body.to, body.speed));
+  });
+
+  // 움짤 폴더 바로 아래의 .gif만 바이트 그대로 준다(줄이면 움직이지 않는다). 크기와 고친 시각으로 만든 ETag로 매번 확인받는다.
+  app.get('/api/activities/:a/gif', async (req, reply) => {
+    const q = parse(GifQuery, req.query, GIF_REQUEST);
+    const roots = await activityRoots(req);
+    const abs = await gifFilePath(roots.activityDir, q.path);
+    const st = abs ? await fs.stat(abs).catch(() => null) : null;
+    if (!abs || !st) throw new HttpError(404, GIF_NOT_FOUND);
+    const etag = `"${st.size}-${st.mtimeMs}"`;
+    const asked = req.headers['if-none-match'];
+    const cacheHeaders = { ETag: etag, 'Cache-Control': 'private, no-cache' };
+    if (typeof asked === 'string' && asked.split(',').some((t) => t.trim() === etag)) return reply.code(304).headers(cacheHeaders).send();
+    let data: Buffer;
+    try {
+      data = await fs.readFile(abs);
+    } catch {
+      throw new HttpError(404, GIF_NOT_FOUND);
+    }
+    // 머리글은 성공한 답에만 붙인다(오류 답에 붙으면 브라우저가 그 오류를 보관했다가 304로 되살린다).
+    return reply.type('image/gif').headers(cacheHeaders).send(data);
+  });
+
   app.get('/api/activities/:a/story', async (req) => storeFor(await activityRoots(req)).load());
 
   app.post('/api/activities/:a/commands', async (req) => {
@@ -427,13 +461,13 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   app.post('/api/activities/:a/export/prepare', async (req) => {
     const roots = await activityRoots(req);
     const story = await storeFor(roots).load();
-    const { shots, missing } = await shootStory(story, roots);
-    const png = await compose(shots, story.width, 'preview', { format: 'png', maxHeight: null });
-    const jpg = await compose(shots, story.width, 'preview', { format: 'jpg', maxHeight: null });
+    const { shots, missing, parts } = await shootStory(story, roots);
+    const png = await composeParts(parts, story.width, 'preview', { format: 'png', maxHeight: null });
+    const jpg = await composeParts(parts, story.width, 'preview', { format: 'jpg', maxHeight: null });
     const sum = (files: { buffer: Buffer }[]) => files.reduce((n, f) => n + f.buffer.length, 0);
     const token = randomBytes(16).toString('hex');
     prepared.set(token, {
-      activityDir: roots.activityDir, width: story.width, title: story.title, shots, expires: Date.now() + TOKEN_TTL_MS,
+      activityDir: roots.activityDir, width: story.width, title: story.title, parts, expires: Date.now() + TOKEN_TTL_MS,
     });
     pruneTokens();
     return {
@@ -441,7 +475,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
       width: story.width,
       height: shots.reduce((n, s) => n + s.height, 0),
       bytes: { png: sum(png), jpg: sum(jpg) },
-      missing: missing.map((r) => r.path.split('/').pop() ?? r.path), // 화면과 다르게 저장될 사진의 파일 이름
+      missing: missing.map((r) => r.path.split('/').pop() ?? r.path), // 화면과 다르게 저장될 사진·움짤의 파일 이름
     };
   });
 
@@ -454,7 +488,8 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
       throw new HttpError(400, '미리 준비한 내용이 없거나 시간이 지났습니다. 다시 시도해 주세요');
     }
     const base = safeBaseName(job.title, path.basename(roots.activityDir));
-    const files = await compose(job.shots, job.width, base, { format: body.format, maxHeight: body.maxHeight });
+    // 움짤이 있으면 올릴 순서대로 이미지, GIF, 이미지, … 파일이 된다. 각각 도구가 만든 파일로 기록된다.
+    const files = await composeParts(job.parts, job.width, base, { format: body.format, maxHeight: body.maxHeight });
     const names = await saveExport(files, roots, storeFor(roots));
     return { files: names.map((n) => path.join(outputDir(roots.activityDir), n)) };
   });

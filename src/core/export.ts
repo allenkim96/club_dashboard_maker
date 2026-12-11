@@ -7,10 +7,11 @@ import { renderStoryHtml } from '../render/html';
 import { assetKey, type RenderCtx } from '../render/StoryView';
 import { indexAssets } from './assetIndex';
 import { readClub } from './config';
+import { gifFilePath } from './gif';
 import { listAssets } from './library';
 import { assertWritable, clubToolDir, outputDir, resolveAsset, toolDir, type Roots } from './paths';
 import type { StoryStore } from './store';
-import type { AssetRef, Block, Story } from './types';
+import type { AssetRef, Block, GifBlock, Story } from './types';
 
 export class ExportError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
@@ -22,6 +23,13 @@ export class ExportError extends Error {
 export type Shot = { blockId: string; png: Buffer; height: number };
 export type ExportOptions = { format: 'png' | 'jpg'; maxHeight: number | null; quality?: number };
 export type ExportFile = { name: string; buffer: Buffer; width: number; height: number };
+/**
+ * 올릴 순서대로 나눈 조각: 이어 붙일 블록 사진들(빈 묶음은 없다), 또는 움짤 블록의 GIF 파일 바이트 그대로.
+ * 움짤 블록은 늘 끊는 자리라서, 파일이 빠진 움짤의 위·아래도 서로 다른 조각이다.
+ */
+export type ExportPart =
+  | { kind: 'image'; shots: Shot[] }
+  | { kind: 'gif'; blockId: string; src: AssetRef; data: Buffer; width: number; height: number };
 
 export const JPG_MAX_HEIGHT = 65535;
 /** 사진이 많을 때 페이지를 읽고 그림을 기다리는 가장 긴 시간(5분). */
@@ -137,14 +145,52 @@ async function renderContext(story: Story, roots: Roots): Promise<{ story: Story
   return { story: { ...story, blocks: withLogo }, ctx: { assets, urlFor: refUrl, logoUrl }, allowed };
 }
 
-/** 이야기의 사진 칸과 연속 컷이 가리키는 경로를 순서대로(같은 것은 한 번) 모은다. */
-function storyPhotoRefs(story: Story): AssetRef[] {
+/** 이야기의 사진 칸, 연속 컷, 움짤이 가리키는 경로를 순서대로(같은 것은 한 번) 모은다. */
+function storyRefs(story: Story): AssetRef[] {
   const seen = new Map<string, AssetRef>();
   for (const b of story.blocks) {
-    const refs = b.type === 'photos' ? b.items.map((it) => it.src) : b.type === 'sequence' ? b.cuts.map((c) => c.src) : [];
+    const refs = b.type === 'photos' ? b.items.map((it) => it.src) : b.type === 'sequence' ? b.cuts.map((c) => c.src) : b.type === 'gif' ? [b.src] : [];
     for (const r of refs) if (!seen.has(assetKey(r))) seen.set(assetKey(r), r);
   }
   return [...seen.values()];
+}
+
+/** 움짤 폴더 바로 아래의 GIF 파일을 바이트 그대로 읽는다. 없거나, 그 폴더의 파일이 아니거나, GIF가 아니면 null. */
+async function readGifFile(block: GifBlock, roots: Roots): Promise<Buffer | null> {
+  if (block.src.root !== 'activity') return null;
+  const abs = await gifFilePath(roots.activityDir, block.src.path);
+  if (!abs) return null;
+  try {
+    const data = await fs.readFile(abs);
+    return data.subarray(0, 4).toString('latin1') === 'GIF8' ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 블록 순서대로 이미지 묶음과 움짤을 나눈다. 빈 이미지 묶음은 만들지 않는다. 읽지 못한 움짤은 건너뛰되 끊는 자리는 남긴다. */
+async function splitParts(blocks: Block[], shots: Shot[], roots: Roots): Promise<{ parts: ExportPart[]; unreadGifs: Set<string> }> {
+  const byBlock = new Map(shots.map((x) => [x.blockId, x]));
+  const parts: ExportPart[] = [];
+  const unreadGifs = new Set<string>();
+  let run: Shot[] = [];
+  const endRun = () => {
+    if (run.length > 0) parts.push({ kind: 'image', shots: run });
+    run = [];
+  };
+  for (const b of blocks) {
+    if (b.type !== 'gif') {
+      const shot = byBlock.get(b.id);
+      if (shot) run.push(shot);
+      continue;
+    }
+    endRun();
+    const data = await readGifFile(b, roots);
+    if (data) parts.push({ kind: 'gif', blockId: b.id, src: b.src, data, width: b.width, height: b.height });
+    else unreadGifs.add(assetKey(b.src));
+  }
+  endRun();
+  return { parts, unreadGifs };
 }
 
 export async function shootBlocks(story: Story, roots: Roots): Promise<Shot[]> {
@@ -152,14 +198,16 @@ export async function shootBlocks(story: Story, roots: Roots): Promise<Shot[]> {
 }
 
 /**
- * 블록마다 한 장씩 찍는다. missing: 이야기의 사진·컷 가운데 목록에 없거나, 읽거나 그리지 못한 것(이야기 순서).
- * 그런 사진은 화면과 같은 회색 칸으로 남는다. 저장 전에 알리기 위해 돌려준다.
+ * 움짤이 아닌 블록마다 한 장씩 찍고(shots), 움짤 블록에서 나눈 조각(parts)을 만든다.
+ * missing: 이야기의 사진·컷·움짤 가운데 목록에 없거나, 읽거나 그리지 못한 것(이야기 순서).
+ * 그런 사진은 화면과 같은 회색 칸으로 남고, 그런 움짤은 저장하지 않는다. 저장 전에 알리기 위해 돌려준다.
  */
-export async function shootStory(story: Story, roots: Roots): Promise<{ shots: Shot[]; missing: AssetRef[] }> {
+export async function shootStory(story: Story, roots: Roots): Promise<{ shots: Shot[]; missing: AssetRef[]; parts: ExportPart[] }> {
   let browser: Browser | undefined;
   try {
     const prepared = await renderContext(story, roots);
-    const html = renderStoryHtml(prepared.story, prepared.ctx);
+    // 움짤 블록은 찍지 않는다: 그 자리에서 나눈다. 다른 블록은 저마다 따로 찍으므로 빼도 모습이 같다.
+    const html = renderStoryHtml({ ...prepared.story, blocks: prepared.story.blocks.filter((b) => b.type !== 'gif') }, prepared.ctx);
     const failed = new Set<string>();
     browser = await launch();
     const context = await browser.newContext({ viewport: { width: story.width, height: VIEWPORT_HEIGHT }, deviceScaleFactor: 1 });
@@ -171,8 +219,6 @@ export async function shootStory(story: Story, roots: Roots): Promise<{ shots: S
       const ref = URL.canParse(src) ? refFromUrl(src) : null;
       if (ref) failed.add(assetKey(ref));
     }
-    const missing = storyPhotoRefs(story).filter((r) => !prepared.ctx.assets.has(assetKey(r)) || failed.has(assetKey(r)));
-
     const sections = page.locator('section[data-block-id]');
     const count = await sections.count();
     const shots: Shot[] = [];
@@ -183,7 +229,13 @@ export async function shootStory(story: Story, roots: Roots): Promise<{ shots: S
       const height = (await sharp(png).metadata()).height ?? 0;
       shots.push({ blockId, png, height });
     }
-    return { shots, missing };
+    const { parts, unreadGifs } = await splitParts(prepared.story.blocks, shots, roots);
+    const gifKeys = new Set(story.blocks.flatMap((b) => (b.type === 'gif' ? [assetKey(b.src)] : [])));
+    const missing = storyRefs(story).filter((r) => {
+      const key = assetKey(r);
+      return gifKeys.has(key) ? unreadGifs.has(key) : !prepared.ctx.assets.has(key) || failed.has(key);
+    });
+    return { shots, missing, parts };
   } catch (e) {
     if (e instanceof ExportError) throw e;
     throw new ExportError('이미지를 만드는 중 문제가 생겼습니다', { cause: e });
@@ -239,6 +291,22 @@ export async function compose(shots: Shot[], width: number, baseName: string, op
     throw new ExportError('이미지를 이어 붙이는 중 문제가 생겼습니다', { cause: e });
   }
   return files;
+}
+
+/**
+ * 조각들을 올릴 순서의 파일로 만든다. 이미지 묶음은 compose 그대로(높이 제한도 묶음 안에서), 움짤은 바이트 그대로.
+ * 이름은 지금의 나눔과 같은 규칙을 전체에 적용한다: 파일이 하나면 '<이름>.<확장자>', 여럿이면 '<이름>-1.png', '<이름>-2.gif', …
+ * 움짤이 없으면(조각 하나) compose의 결과와 바이트까지 같다.
+ */
+export async function composeParts(parts: ExportPart[], width: number, baseName: string, opts: ExportOptions): Promise<ExportFile[]> {
+  if (parts.length === 0) throw new ExportError('내보낼 내용이 없습니다');
+  const files: ExportFile[] = [];
+  for (const part of parts) {
+    if (part.kind === 'image') files.push(...(await compose(part.shots, width, baseName, opts)));
+    else files.push({ name: `${baseName}.gif`, buffer: part.data, width: part.width, height: part.height });
+  }
+  if (files.length === 1) return [{ ...files[0]!, name: `${baseName}${path.extname(files[0]!.name)}` }];
+  return files.map((f, i) => ({ ...f, name: `${baseName}-${i + 1}${path.extname(f.name)}` }));
 }
 
 // ---------- 저장 ----------

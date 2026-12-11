@@ -1,16 +1,21 @@
 import { z } from 'zod';
 import { groupPhotos, type PhotoInput } from './arrange';
 import type {
-  AssetRef, Block, Label, LayoutKind, Overlay, PhotoItem, PhotosBlock, SequenceBlock, SequenceCut, Story, TextBlock,
+  AssetRef, Block, GifBlock, Label, LayoutKind, Overlay, PhotoItem, PhotosBlock, SequenceBlock, SequenceCut, Story, TextBlock,
 } from './types';
 
 /** 이미 만들어 둔 컷 파일과 그 시각. 명령은 파일을 만들거나 읽지 않는다. */
 export type CutInput = { src: AssetRef; t: number };
+/** 이미 만들어 둔 움짤 파일과 그 구간·크기(makeGif가 돌려준 것). */
+export type GifInput = Omit<GifBlock, 'id' | 'type'>;
 
 export type Command =
   | { type: 'insertPhotos'; at: number; photos: PhotoInput[] }
   | { type: 'insertSequence'; at: number; video: AssetRef; cuts: CutInput[] }
   | { type: 'setSequenceCuts'; blockId: string; cuts: CutInput[] }
+  | { type: 'insertGif'; at: number; gif: GifInput }
+  /** 구간·속도를 바꿔 다시 만든 결과로 바꾼다. 영상(video)은 같아야 한다. */
+  | { type: 'setGifRange'; blockId: string; gif: GifInput }
   | { type: 'addPhotosToBlock'; blockId: string; photos: PhotoInput[] }
   | { type: 'insertText'; at: number; text: string }
   | { type: 'updateText'; blockId: string; paragraphs: string[] }
@@ -41,12 +46,18 @@ const LabelBodyShape = {
 };
 const LayoutSchema = z.enum(['auto', 'row', 'column', 'bigTop', 'grid', 'half']);
 const CutInputSchema = z.object({ src: AssetRefSchema, t: z.number() });
+const GifInputSchema = z.object({
+  video: AssetRefSchema, from: z.number(), to: z.number(), speed: z.union([z.literal(1), z.literal(0.5)]),
+  src: AssetRefSchema, width: z.number(), height: z.number(), bytes: z.number(),
+});
 const id = z.string();
 
 export const CommandSchema: z.ZodType<Command> = z.discriminatedUnion('type', [
   z.object({ type: z.literal('insertPhotos'), at: z.number(), photos: z.array(PhotoInputSchema) }),
   z.object({ type: z.literal('insertSequence'), at: z.number(), video: AssetRefSchema, cuts: z.array(CutInputSchema) }),
   z.object({ type: z.literal('setSequenceCuts'), blockId: id, cuts: z.array(CutInputSchema) }),
+  z.object({ type: z.literal('insertGif'), at: z.number(), gif: GifInputSchema }),
+  z.object({ type: z.literal('setGifRange'), blockId: id, gif: GifInputSchema }),
   z.object({ type: z.literal('addPhotosToBlock'), blockId: id, photos: z.array(PhotoInputSchema) }),
   z.object({ type: z.literal('insertText'), at: z.number(), text: z.string() }),
   z.object({ type: z.literal('updateText'), blockId: id, paragraphs: z.array(z.string()) }),
@@ -101,6 +112,12 @@ function photosBlock(story: Story, blockId: string): PhotosBlock {
 function sequenceBlock(story: Story, blockId: string): SequenceBlock {
   const b = story.blocks[blockIndex(story, blockId)]!;
   if (b.type !== 'sequence') throw new CommandError('연속 컷 블록이 아닙니다');
+  return b;
+}
+
+function gifBlock(story: Story, blockId: string): GifBlock {
+  const b = story.blocks[blockIndex(story, blockId)]!;
+  if (b.type !== 'gif') throw new CommandError('움짤 블록이 아닙니다');
   return b;
 }
 
@@ -185,6 +202,20 @@ function toCuts(cuts: CutInput[], newId: () => string, reuse: SequenceCut[] = []
     .map((c) => ({ id: free.get(srcKey(c.src))?.shift() ?? newId(), src: c.src, t: c.t }));
 }
 
+/** 움짤 파일은 활동 폴더의 등록/_도구/움짤 바로 아래에 있는 .gif다. */
+const GIF_SRC = /^등록\/_도구\/움짤\/[^/\\:]+\.gif$/;
+const isCount = (n: number) => Number.isInteger(n) && n > 0;
+
+/** makeGif가 돌려준 모양인지 본다. 아니면 CommandError. 파일은 열어 보지 않는다. */
+function toGif(gif: GifInput): GifInput {
+  const { video, from, to, speed, src, width, height, bytes } = gif;
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || from >= to) throw new CommandError('움짤 구간이 올바르지 않습니다');
+  if (speed !== 1 && speed !== 0.5) throw new CommandError('움짤 속도가 올바르지 않습니다');
+  if (!isCount(width) || !isCount(height) || !isCount(bytes)) throw new CommandError('움짤 크기가 올바르지 않습니다');
+  if (src.root !== 'activity' || !GIF_SRC.test(src.path)) throw new CommandError('움짤 파일이 올바르지 않습니다');
+  return { video: { root: video.root, path: video.path }, from, to, speed, src: { root: src.root, path: src.path }, width, height, bytes };
+}
+
 function splitParagraphs(text: string): string[] {
   return text.trim().split(/\r?\n[ \t]*\r?\n\s*/).map(p => p.trim()).filter(p => p !== '');
 }
@@ -209,6 +240,18 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
     case 'setSequenceCuts': {
       const block = sequenceBlock(s, cmd.blockId);
       block.cuts = toCuts(cmd.cuts, newId, block.cuts);
+      break;
+    }
+    case 'insertGif': {
+      const block: GifBlock = { id: newId(), type: 'gif', ...toGif(cmd.gif) };
+      blocks.splice(clampInt(cmd.at, 0, insertLimit(blocks)), 0, block);
+      break;
+    }
+    case 'setGifRange': {
+      const block = gifBlock(s, cmd.blockId);
+      const next = toGif(cmd.gif);
+      if (next.video.root !== block.video.root || next.video.path !== block.video.path) throw new CommandError('다른 영상의 움짤로는 바꿀 수 없습니다');
+      Object.assign(block, next, { id: block.id, type: 'gif', video: block.video });
       break;
     }
     case 'addPhotosToBlock': {

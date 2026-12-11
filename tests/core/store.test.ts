@@ -133,7 +133,7 @@ test.each([
   expect(await fs.readdir(toolDir(roots.activityDir))).toEqual(before);
 });
 
-test('a story with a sequence block loads; an unknown block type is still refused', async () => {
+test('a story with a sequence block loads; a block type this tool does not know is still refused', async () => {
   const cutRef = (f: number) => ({ root: 'activity', path: `등록/_도구/컷/스윙 1-abc123-f${String(f).padStart(5, '0')}.jpg` });
   const sequence = {
     id: 's1', type: 'sequence', video: { root: 'activity', path: '영상/스윙 1.mp4' },
@@ -155,12 +155,58 @@ test('a story with a sequence block loads; an unknown block type is still refuse
   expect((await store.redo())!.blocks).toEqual(changed.blocks);
   expect((await new StoryStore(roots).load()).blocks).toEqual(changed.blocks);
 
-  // 이 도구가 모르는 블록 종류(예: 다음 단계의 gif)는 여전히 열지 않는다.
-  const unknown = { ...doc, blocks: [...doc.blocks, { id: 'g1', type: 'gif', video: sequence.video }] };
+  // 이 도구가 모르는 블록 종류(예: 재생되는 영상)는 여전히 열지 않는다.
+  const unknown = { ...doc, blocks: [...doc.blocks, { id: 'v1', type: 'video', video: sequence.video }] };
   const raw = JSON.stringify(unknown, null, 2);
   await fs.writeFile(storyFile(), raw);
   await expect(store.load()).rejects.toThrow(StoryVersionError);
   expect(await fs.readFile(storyFile(), 'utf8')).toBe(raw);
+});
+
+const gifBlock = (id: string, from: number, to: number, speed: 1 | 0.5) => ({
+  id, type: 'gif' as const, video: { root: 'activity' as const, path: '영상/스윙 1.mp4' }, from, to, speed,
+  src: { root: 'activity' as const, path: `등록/_도구/움짤/스윙 1-abc123-f${String(from).padStart(5, '0')}-${String(to).padStart(5, '0')}-${speed === 1 ? 'x1' : 'x05'}.gif` },
+  width: 360, height: 640, bytes: 2_345_678,
+});
+
+test('a story with a gif block survives save, undo, redo and reload', async () => {
+  await add(store, '위 글');
+  const inserted = await store.apply({ type: 'insertGif', at: 1, gif: (({ id: _id, type: _type, ...rest }) => rest)(gifBlock('x', 20, 49, 1)) });
+  const gifId = inserted.blocks[1]!.id;
+  expect(inserted.version).toBe(1);
+  expect(inserted.blocks[1]).toEqual({ ...gifBlock(gifId, 20, 49, 1) });
+  const raw = await fs.readFile(storyFile(), 'utf8');
+  expect(raw).toContain('\n      "type": "gif"');
+  expect(JSON.parse(raw)).toEqual(inserted);
+
+  const changed = await store.apply({ type: 'setGifRange', blockId: gifId, gif: (({ id: _id, type: _type, ...rest }) => rest)(gifBlock('x', 30, 89, 0.5)) });
+  expect(changed.blocks[1]).toEqual(gifBlock(gifId, 30, 89, 0.5));
+  expect((await store.undo())!.blocks).toEqual(inserted.blocks);
+  expect((await store.redo())!.blocks).toEqual(changed.blocks);
+  expect((await new StoryStore(roots).load()).blocks).toEqual(changed.blocks);
+  const moved = await store.apply({ type: 'moveBlock', blockId: gifId, to: 0 });
+  expect(moved.blocks.map((b) => b.type)).toEqual(['gif', 'text']);
+  expect((await new StoryStore(roots).load())).toEqual(moved);
+  expect(await corruptCopies()).toEqual([]);
+});
+
+test('a document saved before gif blocks loads unchanged', async () => {
+  const cutRef = (f: number) => ({ root: 'activity', path: `등록/_도구/컷/스윙 1-abc123-f${String(f).padStart(5, '0')}.jpg` });
+  const old = {
+    version: 1, rev: 4, title: 't', width: 1200, exports: ['t.png'],
+    blocks: [
+      { id: 'p1', type: 'photos', layout: 'auto', items: [{ id: 'i1', src: { root: 'activity', path: 'a.jpg' }, focus: { x: 0.5, y: 0.5 }, labels: [] }] },
+      { id: 's1', type: 'sequence', video: { root: 'activity', path: '영상/스윙 1.mp4' }, cuts: [10, 20, 30, 40].map((f, i) => ({ id: `c${i}`, src: cutRef(f), t: f / 30 })) },
+      { id: 't1', type: 'text', paragraphs: ['안녕'] },
+      { id: 'l1', type: 'logo' },
+    ],
+  };
+  const raw = JSON.stringify(old, null, 2);
+  await fs.mkdir(toolDir(roots.activityDir), { recursive: true });
+  await fs.writeFile(storyFile(), raw);
+  expect(await store.load()).toEqual(old);
+  expect(await fs.readFile(storyFile(), 'utf8')).toBe(raw);
+  expect(await corruptCopies()).toEqual([]);
 });
 
 test('a story saved before sequence blocks existed loads unchanged', async () => {

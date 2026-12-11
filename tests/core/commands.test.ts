@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { applyCommand, CommandError, CommandSchema, type Command } from '../../src/core/commands';
 import {
-  emptyStory, StorySchema, type PhotoItem, type PhotosBlock, type SequenceBlock, type Story, type TextBlock,
+  emptyStory, StorySchema, type GifBlock, type PhotoItem, type PhotosBlock, type SequenceBlock, type Story, type TextBlock,
 } from '../../src/core/types';
 
 const ids = () => { let n = 0; return () => `id${++n}`; };
@@ -369,6 +369,117 @@ describe('sequence block', () => {
     }
     expect(base).toEqual(before);
     expect(CommandSchema.safeParse({ type: 'insertSequence', at: 0, video: vid, cuts: [{ src: vid }] }).success).toBe(false);
+  });
+});
+
+describe('gif block', () => {
+  const video = { root: 'activity', path: '영상 모음/스윙 1.mp4' } as const;
+  const gifRef = (name: string) => ({ root: 'activity', path: `등록/_도구/움짤/${name}` } as const);
+  const gifInput = (over: Partial<GifInput> = {}): GifInput => ({
+    video, from: 20, to: 49, speed: 1, src: gifRef('스윙 1-abc123-f00020-00049-x1.gif'), width: 360, height: 640, bytes: 3_200_000, ...over,
+  });
+  type GifInput = Omit<GifBlock, 'id' | 'type'>;
+  const gb = (s: Story, i: number) => s.blocks[i] as GifBlock;
+  const fiveCuts = [0, 1, 2, 3, 4].map((t) => ({ src: { root: 'activity', path: `등록/_도구/컷/c${t}.jpg` } as const, t }));
+  const withGif = () => applyCommand(story(text('t1', '위 글'), text('t2', '아래 글'), { id: 'logo', type: 'logo' }), { type: 'insertGif', at: 1, gif: gifInput() }, () => 'g1');
+
+  test('insertGif puts a gif block at the place and keeps the logo last', () => {
+    const s = withGif();
+    expect(s.blocks.map((b) => b.type)).toEqual(['text', 'gif', 'text', 'logo']);
+    expect(gb(s, 1)).toEqual({ id: 'g1', type: 'gif', ...gifInput() });
+    expect(StorySchema.parse(s)).toEqual(s);
+    const atEnd = applyCommand(s, { type: 'insertGif', at: 99, gif: gifInput({ from: 0, to: 29 }) }, () => 'g2');
+    expect(atEnd.blocks.map((b) => b.id)).toEqual(['t1', 'g1', 't2', 'g2', 'logo']);
+    const atStart = applyCommand(s, { type: 'insertGif', at: -3, gif: gifInput() }, () => 'g3');
+    expect(atStart.blocks.map((b) => b.id)).toEqual(['g3', 't1', 'g1', 't2', 'logo']);
+    // 옮겨도 로고 앞에 머문다
+    expect(applyCommand(s, { type: 'moveBlock', blockId: 'g1', to: 99 }, ids()).blocks.map((b) => b.id)).toEqual(['t1', 't2', 'g1', 'logo']);
+    expect(applyCommand(s, { type: 'removeBlock', blockId: 'g1' }, ids()).blocks.map((b) => b.id)).toEqual(['t1', 't2', 'logo']);
+  });
+
+  test('setGifRange replaces range, speed and file but keeps id and video', () => {
+    const s = withGif();
+    const slow = gifInput({ from: 30, to: 89, speed: 0.5, src: gifRef('스윙 1-abc123-f00030-00089-x05.gif'), width: 360, height: 640, bytes: 5_100_000 });
+    const out = applyCommand(s, { type: 'setGifRange', blockId: 'g1', gif: slow }, () => 'new-id');
+    expect(gb(out, 1)).toEqual({ id: 'g1', type: 'gif', ...slow });
+    expect(out.blocks.map((b) => b.id)).toEqual(s.blocks.map((b) => b.id));
+    expect(StorySchema.parse(out)).toEqual(out);
+    // 다른 영상의 결과로는 바꾸지 않는다
+    expect(() => applyCommand(s, { type: 'setGifRange', blockId: 'g1', gif: { ...slow, video: { root: 'activity', path: '다른 영상.mp4' } } }, ids())).toThrow(CommandError);
+    // 움짤 블록이 아니면 거절한다
+    expect(() => applyCommand(s, { type: 'setGifRange', blockId: 't1', gif: slow }, ids())).toThrow(CommandError);
+    expect(() => applyCommand(s, { type: 'setGifRange', blockId: 'g1', gif: { ...slow, to: 10 } }, ids())).toThrow(CommandError);
+  });
+
+  test('photo, sequence, label and title commands refuse a gif block', () => {
+    const s = withGif();
+    const blockId = 'g1';
+    const itemId = 'g1';
+    const label = { text: 'a', x: 0.5, y: 0.5, rotate: 0, color: '#fff', size: 34 };
+    const cmds: Command[] = [
+      { type: 'addPhotosToBlock', blockId, photos: [ph(1)] },
+      { type: 'removePhoto', blockId, itemId },
+      { type: 'setLayout', blockId, layout: 'grid' },
+      { type: 'setFocus', blockId, itemId, focus: { x: 0, y: 0 } },
+      { type: 'addLabel', blockId, itemId, label },
+      { type: 'updateLabel', blockId, itemId, labelId: 'x', patch: {} },
+      { type: 'removeLabel', blockId, itemId, labelId: 'x' },
+      { type: 'setTitle', blockId, title: overlay },
+      { type: 'setTitle', blockId, itemId, title: overlay },
+      { type: 'titleToText', blockId },
+      { type: 'setSequenceCuts', blockId, cuts: fiveCuts },
+      { type: 'updateText', blockId, paragraphs: ['a'] },
+    ];
+    for (const cmd of cmds) expect(() => applyCommand(s, cmd, ids()), `${cmd.type} ${'itemId' in cmd ? 'item' : ''}`).toThrow(CommandError);
+    expect(gb(s, 1)).not.toHaveProperty('title');
+  });
+
+  test('textToTitle refuses when the block above is a gif', () => {
+    const s = withGif();
+    expect(() => applyCommand(s, { type: 'textToTitle', blockId: 't2' }, ids())).toThrow(CommandError);
+    expect(() => applyCommand(s, { type: 'textToTitle', blockId: 't2' }, ids())).toThrow('바로 앞에 사진 블록이 없습니다');
+  });
+
+  test('insertGif refuses a src outside 등록/_도구/움짤 and a bad range or speed', () => {
+    const base = story(text('t1', 'a'));
+    const bad: Array<[string, GifInput]> = [
+      ['cuts folder', gifInput({ src: { root: 'activity', path: '등록/_도구/컷/a.gif' } })],
+      ['activity root', gifInput({ src: { root: 'activity', path: 'a.gif' } })],
+      ['club root', gifInput({ src: { root: 'club', path: '등록/_도구/움짤/a.gif' } })],
+      ['deeper folder', gifInput({ src: gifRef('하위/a.gif') })],
+      ['backslash', gifInput({ src: gifRef('..\\a.gif') })],
+      ['parent', gifInput({ src: { root: 'activity', path: '등록/_도구/움짤/../a.gif' } })],
+      ['not a gif', gifInput({ src: gifRef('a.jpg') })],
+      ['no name', gifInput({ src: gifRef('.gif') })],
+      ['from equals to', gifInput({ from: 30, to: 30 })],
+      ['from after to', gifInput({ from: 40, to: 30 })],
+      ['negative', gifInput({ from: -1, to: 30 })],
+      ['fraction', gifInput({ from: 1.5, to: 30 })],
+      ['speed 2', gifInput({ speed: 2 as 1 })],
+      ['zero width', gifInput({ width: 0 })],
+      ['fraction height', gifInput({ height: 10.5 })],
+      ['zero bytes', gifInput({ bytes: 0 })],
+    ];
+    for (const [name, gif] of bad) {
+      expect(() => applyCommand(base, { type: 'insertGif', at: 0, gif }, ids()), name).toThrow(CommandError);
+    }
+    expect(applyCommand(base, { type: 'insertGif', at: 0, gif: gifInput({ speed: 0.5 }) }, ids()).blocks).toHaveLength(2);
+  });
+
+  test('gif commands pass CommandSchema and do not mutate their input', () => {
+    const s = withGif();
+    const before = structuredClone(s);
+    const cmds: Command[] = [
+      { type: 'insertGif', at: 0, gif: gifInput() },
+      { type: 'setGifRange', blockId: 'g1', gif: gifInput({ speed: 0.5 }) },
+    ];
+    for (const cmd of cmds) {
+      expect(CommandSchema.parse(cmd)).toEqual(cmd);
+      applyCommand(s, cmd, ids());
+    }
+    expect(s).toEqual(before);
+    expect(CommandSchema.safeParse({ type: 'insertGif', at: 0, gif: { ...gifInput(), speed: 2 } }).success).toBe(false);
+    expect(CommandSchema.safeParse({ type: 'insertGif', at: 0, gif: { src: gifInput().src } }).success).toBe(false);
   });
 });
 

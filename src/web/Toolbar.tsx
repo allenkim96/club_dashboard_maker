@@ -62,7 +62,7 @@ function LabelFields(props: { label: Label; autoSelect: boolean; onAutoSelected(
 }
 
 /**
- * 고른 것 위에 뜨는 도구 띠. 고른 것(사진 묶음, 사진 한 장, 자유 글자, 글, 연속 컷)에 따라 내용이 달라진다.
+ * 고른 것 위에 뜨는 도구 띠. 고른 것(사진 묶음, 사진 한 장, 자유 글자, 글, 연속 컷, 움짤)에 따라 내용이 달라진다.
  * 바꾸는 일은 모두 명령 하나(되돌리기 한 번)다. 자리는 부르는 쪽(StoryPane)이 정한다.
  */
 export function Toolbar(props: {
@@ -244,6 +244,10 @@ export function Toolbar(props: {
       </>
     );
     if (panel) panelBody = blockTitlePanel(block, panel);
+  } else if (block.type === 'gif') {
+    // 움짤에는 제목·글자가 없다. 구간 바꾸기(필름 띠)는 다음 작업이다.
+    name = '움짤 도구';
+    body = <Trash name="움짤 지우기" onClick={() => run({ type: 'removeBlock', blockId: block.id })} />;
   } else {
     const photos = block as PhotosBlock;
     const resolved = photos.layout === 'auto' && props.assets ? effectiveLayout(photos, props.assets) : null;

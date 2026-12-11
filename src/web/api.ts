@@ -1,5 +1,6 @@
 import type { Command } from '../core/commands';
 import type { ClubData, UserConfig } from '../core/config';
+import type { GifFile, GifSpeed } from '../core/gif';
 import type { Activity, AssetInfo } from '../core/library';
 import type { AssetRef, Story } from '../core/types';
 import type { CutFile, VideoSheet } from '../core/video';
@@ -60,6 +61,17 @@ async function step(a: string, kind: 'undo' | 'redo'): Promise<Story | null> {
   return res.status === 204 ? null : ((await res.json()) as Story);
 }
 
+/** 영상의 프레임 from~to(30fps 기준, 둘 다 포함)를 움짤로 만든다. 같은 구간·속도면 서버가 다시 만들지 않는다. */
+export function makeGif(activity: string, ref: AssetRef, range: { from: number; to: number; speed: GifSpeed }): Promise<GifFile> {
+  const q = new URLSearchParams({ path: ref.path });
+  return withJson<GifFile>('POST', `${activityPath(activity)}/video/gif?${q.toString()}`, { from: range.from, to: range.to, speed: range.speed });
+}
+
+/** 움짤 파일 그대로의 주소(줄이지 않으므로 화면에서 움직인다). */
+export function gifUrl(activity: string, src: AssetRef): string {
+  return `${activityPath(activity)}/gif?${new URLSearchParams({ path: src.path }).toString()}`;
+}
+
 export const api = {
   config: () => get<ConfigView>('/api/config'),
   setClubRoot: (p: string) => withJson<ConfigView>('PUT', '/api/config', { clubRoot: p }),
@@ -93,6 +105,8 @@ export const api = {
   },
   extractCuts: (a: string, ref: AssetRef, frames: number[]) =>
     withJson<CutFile[]>('POST', `${activityPath(a)}/video/cuts`, { path: ref.path, frames }),
+  makeGif,
+  gifUrl,
   story: (a: string) => get<Story>(`${activityPath(a)}/story`),
   command: (a: string, cmd: Command) => withJson<Story>('POST', `${activityPath(a)}/commands`, cmd),
   undo: (a: string) => step(a, 'undo'),

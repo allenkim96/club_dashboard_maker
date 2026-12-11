@@ -552,6 +552,39 @@ describe('export', () => {
     expect(prep.json().missing).toEqual(['사라진 사진.jpg']);
   }, 60_000);
 
+  test('export with a gif block writes image, gif, image in upload order and records each as made by the tool', async () => {
+    const { c, app, base } = await setup();
+    const post = (url: string, payload: unknown) => app.inject({ method: 'POST', url: `${base}${url}`, payload: payload as object });
+    const gifDir = path.join(c.roots.activityDir, '등록', '_도구', '움짤');
+    await fs.mkdir(gifDir, { recursive: true });
+    const gif = await sharp({ create: { width: 36, height: 64, channels: 3, background: '#22aa44' } }).gif().toBuffer();
+    await fs.writeFile(path.join(gifDir, '스윙-abc123-f00020-00049-x1.gif'), gif);
+    const gifInput = (name: string) => ({
+      video: { root: 'activity', path: '영상/스윙.mp4' }, from: 20, to: 49, speed: 1,
+      src: { root: 'activity', path: `등록/_도구/움짤/${name}` }, width: 360, height: 640, bytes: gif.length,
+    });
+    await post('/commands', { type: 'insertText', at: 0, text: '위 글' });
+    await post('/commands', { type: 'insertGif', at: 1, gif: gifInput('스윙-abc123-f00020-00049-x1.gif') });
+    await post('/commands', { type: 'insertText', at: 2, text: '아래 글' });
+    await post('/commands', { type: 'insertGif', at: 3, gif: gifInput('지워진 움짤.gif') });
+    await post('/commands', { type: 'setTitleText', title: '베르힐' });
+    expect((await app.inject({ url: `${base}/story` })).json().blocks.map((b: { type: string }) => b.type)).toEqual(['text', 'gif', 'text', 'gif']);
+
+    const prep = await post('/export/prepare', undefined);
+    expect(prep.statusCode).toBe(200);
+    const info = prep.json();
+    expect(info.missing).toEqual(['지워진 움짤.gif']);
+    expect(info.bytes.png).toBeGreaterThan(gif.length);
+    const commit = await post('/export/commit', { token: info.token, format: 'png', maxHeight: null });
+    expect(commit.statusCode).toBe(200);
+    const files = commit.json().files as string[];
+    expect(files.map((f) => path.basename(f))).toEqual(['베르힐-1.png', '베르힐-2.gif', '베르힐-3.png']);
+    expect(files.every((f) => path.dirname(f) === path.join(c.roots.activityDir, '등록'))).toBe(true);
+    expect((await fs.readFile(files[1]!)).equals(gif)).toBe(true);
+    expect((await sharp(files[0]!).metadata()).format).toBe('png');
+    expect((await app.inject({ url: `${base}/story` })).json().exports).toEqual(['베르힐-1.png', '베르힐-2.gif', '베르힐-3.png']);
+  }, 60_000);
+
   test('commit with unknown token → 400', async () => {
     const { app, base } = await setup();
     const res = await app.inject({ method: 'POST', url: `${base}/export/commit`, payload: { token: 'nope', format: 'png', maxHeight: null } });

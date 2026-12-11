@@ -21,7 +21,7 @@ export class StoryVersionError extends Error {
 }
 
 const KNOWN_VERSION = 1;
-const KNOWN_BLOCK_TYPES = new Set(['text', 'photos', 'sequence', 'logo']);
+const KNOWN_BLOCK_TYPES = new Set(['text', 'photos', 'sequence', 'gif', 'logo']);
 const CORRUPT_PREFIX = 'story.corrupt-';
 
 /** JSON으로는 읽히는데 version이 더 크거나, 이 도구가 모르는 블록 종류가 있는가. */

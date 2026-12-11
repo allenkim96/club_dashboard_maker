@@ -9,7 +9,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vite
 import { writeUserConfig } from '../../src/core/config';
 import { FFMPEG_MISSING, stopAllFfmpeg } from '../../src/core/ffmpeg';
 import { listAssets } from '../../src/core/library';
-import { cutsDir, resolveAsset, type Roots } from '../../src/core/paths';
+import type { GifFile } from '../../src/core/gif';
+import { cutsDir, gifsDir, resolveAsset, type Roots } from '../../src/core/paths';
 import type { CutFile, VideoSheet } from '../../src/core/video';
 import { buildApp } from '../../src/server/app';
 import { makeClub } from '../helpers/fixtures';
@@ -385,5 +386,218 @@ describe('video routes', () => {
     // 반쯤 만든 캐시 폴더도 남지 않는다.
     const cache = path.join(process.env.CLUB_POST_MAKER_HOME!, 'cache', 'video');
     expect((await fs.readdir(cache)).filter((n) => n.startsWith('.tmp'))).toEqual([]);
+  }, 60_000);
+});
+
+describe('gif routes', () => {
+  const GIF_NOT_FOUND = '움짤을 찾을 수 없습니다.';
+  const gifListing = async () => (await fs.readdir(gifsDir(roots.activityDir)).catch(() => [] as string[])).sort();
+  const makeUrl = (rel: string) => `${base}/video/gif?${q({ path: rel })}`;
+  const gifUrl = (rel: string) => `${base}/gif?${q({ path: rel })}`;
+  const koreanSentence = (error: unknown) => {
+    expect(error).toMatch(/^[가-힣].*\.$/);
+    expect(error).not.toMatch(/[A-Za-z]/);
+  };
+
+  test('POST video/gif makes the gif and returns its size', async () => {
+    const app = await newApp();
+    const res = await app.inject({ method: 'POST', url: makeUrl(markedRel), payload: { from: 20, to: 49, speed: 1 } });
+    expect(res.statusCode).toBe(200);
+    const gif = res.json<GifFile>();
+    expect(gif.src.root).toBe('activity');
+    expect(gif.src.path).toMatch(/^등록\/_도구\/움짤\/스윙 표식-[0-9a-f]{6}-f00020-00049-x1\.gif$/);
+    expect([gif.from, gif.to, gif.speed, gif.width, gif.height]).toEqual([20, 49, 1, 180, 320]);
+    const abs = resolveAsset(gif.src, roots);
+    expect(path.dirname(abs)).toBe(gifsDir(roots.activityDir));
+    expect(gif.bytes).toBe((await fs.stat(abs)).size);
+    const meta = await sharp(await fs.readFile(abs), { animated: true }).metadata();
+    expect([meta.format, meta.pages]).toEqual(['gif', 15]);
+    // 같은 구간을 다시 부르면 다시 만들지 않는다
+    const runs = ffmpegRuns.count;
+    const again = await app.inject({ method: 'POST', url: makeUrl(markedRel), payload: { from: 20, to: 49, speed: 1 } });
+    expect(again.json()).toEqual(gif);
+    expect(ffmpegRuns.count - runs).toBeLessThanOrEqual(1); // 영상 길이 알아보기뿐, 풀기는 없다
+    expect(res.headers.etag).toBeUndefined();
+  }, 60_000);
+
+  test('POST video/gif answers a bad body or range with 400 and a Korean sentence', async () => {
+    const app = await newApp();
+    const before = await gifListing();
+    const shapes: unknown[] = [
+      {}, { from: 1, to: 30 }, { from: '1', to: 30, speed: 1 }, { from: 1.5, to: 30, speed: 1 }, { from: 1, to: 30, speed: 2 },
+      { from: 1, to: 30, speed: '1' }, { from: 1, to: 30, speed: 0.25 }, { from: null, to: 30, speed: 1 }, [1, 30, 1],
+    ];
+    const runs = ffmpegRuns.count;
+    for (const payload of shapes) {
+      const res = await app.inject({ method: 'POST', url: makeUrl(markedRel), payload: payload as object });
+      expect(res.statusCode, JSON.stringify(payload)).toBe(400);
+      koreanSentence(res.json().error);
+      expectNotCached(res, JSON.stringify(payload));
+    }
+    const notJson = await app.inject({ method: 'POST', url: makeUrl(markedRel), headers: { 'content-type': 'application/json' }, payload: '{ broken' });
+    expect(notJson.statusCode).toBe(400);
+    const noPath = await app.inject({ method: 'POST', url: `${base}/video/gif`, payload: { from: 1, to: 30, speed: 1 } });
+    expect(noPath.statusCode).toBe(400);
+    koreanSentence(noPath.json().error);
+    expect(ffmpegRuns.count).toBe(runs); // 일을 시작하기 전에 거절한다
+
+    // 모양은 맞지만 구간이 틀렸다: makeGif의 문장 그대로
+    const ranges = [{ from: 30, to: 30 }, { from: 40, to: 30 }, { from: -1, to: 30 }, { from: 0, to: 5 }, { from: 60, to: 90 }];
+    for (const r of ranges) {
+      const res = await app.inject({ method: 'POST', url: makeUrl(markedRel), payload: { ...r, speed: 1 } });
+      expect(res.statusCode, JSON.stringify(r)).toBe(400);
+      koreanSentence(res.json().error);
+      expectNotCached(res, JSON.stringify(r));
+    }
+    // 목록에 없는 영상은 404
+    const foreign = await app.inject({ method: 'POST', url: makeUrl('등록/_도구/컷/숨은 영상.mp4'), payload: { from: 0, to: 29, speed: 1 } });
+    expect(foreign.statusCode).toBe(404);
+    expect(foreign.json()).toEqual({ error: NOT_FOUND });
+    expect(await gifListing()).toEqual(before);
+  }, 60_000);
+
+  test('an unexpected failure while making a gif is a general Korean 500 and is logged', async () => {
+    const app = await newApp();
+    const logged: unknown[] = [];
+    vi.spyOn(app.log, 'child').mockImplementation(() => {
+      const quiet = { level: 'error', silent() {}, trace() {}, debug() {}, info() {}, warn() {}, fatal() {}, error: (e: unknown) => { logged.push(e); }, child: () => quiet };
+      return quiet as never;
+    });
+    const dir = gifsDir(roots.activityDir);
+    const realMkdir = fs.mkdir;
+    const mkdir = vi.spyOn(fs, 'mkdir').mockImplementation((async (p: unknown, ...rest: unknown[]) => {
+      if (String(p) === dir) throw Object.assign(new Error(`EPERM: operation not permitted, mkdir '${dir}'`), { code: 'EPERM' });
+      return (realMkdir as (...a: unknown[]) => Promise<unknown>)(p, ...rest);
+    }) as typeof fs.mkdir);
+    try {
+      const res = await app.inject({ method: 'POST', url: makeUrl(markedRel), payload: { from: 3, to: 32, speed: 0.5 } });
+      expect(res.statusCode).toBe(500);
+      expect(res.json().error).toMatch(/^[가-힣 .]+$/);
+      expect(res.body).not.toMatch(/EPERM|mkdir|at |\\|Error/);
+      expectNotCached(res, 'mkdir');
+    } finally {
+      mkdir.mockRestore();
+    }
+    expect(logged).toHaveLength(1);
+    expect(String((logged[0] as Error).message)).toMatch(/EPERM/);
+  }, 60_000);
+
+  test('GET gif serves the bytes as image/gif', async () => {
+    const app = await newApp();
+    const gif = (await app.inject({ method: 'POST', url: makeUrl(markedRel), payload: { from: 20, to: 49, speed: 1 } })).json<GifFile>();
+    const res = await app.inject({ url: gifUrl(gif.src.path) });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toBe('image/gif');
+    expect(res.rawPayload.equals(await fs.readFile(resolveAsset(gif.src, roots)))).toBe(true);
+    const etag = res.headers.etag;
+    expect(etag).toMatch(/^"[^"]+"$/);
+    expect(res.headers['cache-control']).toMatch(/no-cache/);
+    const again = await app.inject({ url: gifUrl(gif.src.path), headers: { 'if-none-match': String(etag) } });
+    expect(again.statusCode).toBe(304);
+    expect(again.rawPayload.length).toBe(0);
+    expect((await app.inject({ url: gifUrl(gif.src.path), headers: { 'if-none-match': '"old"' } })).statusCode).toBe(200);
+  }, 60_000);
+
+  test('GET gif refuses ../, absolute, UNC, another folder and another extension', async () => {
+    const app = await newApp();
+    const dir = gifsDir(roots.activityDir);
+    await fs.mkdir(path.join(dir, '하위 폴더'), { recursive: true });
+    const data = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#123456' } }).gif().toBuffer();
+    await fs.writeFile(path.join(dir, '보임 ok.gif'), data);
+    await fs.writeFile(path.join(dir, '하위 폴더', '깊은.gif'), data);
+    await fs.writeFile(path.join(dir, '.tmp-123-abcd.gif'), data);
+    await fs.writeFile(path.join(dir, '사진.jpg'), data);
+    await fs.writeFile(path.join(cutsDir(roots.activityDir), '컷 폴더.gif'), data);
+    await fs.writeFile(path.join(roots.activityDir, '활동 폴더.gif'), data);
+    expect((await app.inject({ url: gifUrl('등록/_도구/움짤/보임 ok.gif') })).statusCode).toBe(200);
+    const abs = path.join(dir, '보임 ok.gif');
+    const paths = [
+      '등록/_도구/움짤/../컷/컷 폴더.gif',
+      '등록/_도구/움짤/../../../활동 폴더.gif',
+      '../활동 폴더.gif',
+      abs,
+      abs.split(path.sep).join('/'),
+      '\\\\evil-host\\share\\보임 ok.gif',
+      '//evil-host/share/보임 ok.gif',
+      '등록/_도구/컷/컷 폴더.gif',
+      '활동 폴더.gif',
+      '등록/_도구/움짤/하위 폴더/깊은.gif',
+      '등록/_도구/움짤/사진.jpg',
+      '등록/_도구/움짤/.tmp-123-abcd.gif',
+      '등록/_도구/움짤/없는 움짤.gif',
+      '등록/_도구/움짤/보임 ok.gif.',
+      '등록/_도구/움짤/보임 ok.gif ',
+      '등록/_도구/움짤/보임 ok.gif::$DATA',
+      '등록/_도구/움짤/보임 OK.GIF',
+      '등록\\_도구\\움짤\\보임 ok.gif',
+      '등록/_도구/움짤\\보임 ok.gif',
+      '등록/_도구/움짤/',
+      '등록/_도구/움짤',
+    ];
+    for (const rel of paths) {
+      const res = await app.inject({ url: gifUrl(rel) });
+      expect(res.statusCode, rel).toBe(404);
+      expect(res.json(), rel).toEqual({ error: GIF_NOT_FOUND });
+      expectNotCached(res, rel);
+    }
+    const noPath = await app.inject({ url: `${base}/gif` });
+    expect(noPath.statusCode).toBe(400);
+    koreanSentence(noPath.json().error);
+  }, 30_000);
+
+  test('both gif routes are refused for a foreign Origin, a wrong Host and cross-site', async () => {
+    const app = await newApp();
+    const dir = gifsDir(roots.activityDir);
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, '검사 guard.gif'), await sharp({ create: { width: 8, height: 8, channels: 3, background: '#000' } }).gif().toBuffer());
+    const refused = [
+      { host: 'evil.example.com:4300' },
+      { host: '127.0.0.1:4300', origin: 'https://evil.example.com' },
+      { host: '127.0.0.1:4300', origin: 'http://localhost:3000' },
+      { host: '127.0.0.1:4300', 'sec-fetch-site': 'cross-site' },
+      { host: '127.0.0.1:4300', 'sec-fetch-site': 'same-site' },
+    ];
+    const requests = [
+      { method: 'POST' as const, url: makeUrl(markedRel), payload: { from: 0, to: 29, speed: 0.5 } },
+      { method: 'GET' as const, url: gifUrl('등록/_도구/움짤/검사 guard.gif') },
+    ];
+    const runs = ffmpegRuns.count;
+    const before = await gifListing();
+    for (const r of requests) {
+      for (const headers of refused) {
+        const res = await app.inject({ ...r, headers });
+        expect(res.statusCode, `${r.url} ${JSON.stringify(headers)}`).toBe(403);
+        expect(res.json()).toEqual({ error: expect.any(String) });
+        expect(res.rawPayload.subarray(0, 4).toString('latin1')).not.toBe('GIF8');
+      }
+    }
+    expect(ffmpegRuns.count).toBe(runs);
+    expect(await gifListing()).toEqual(before);
+    for (const r of requests) {
+      const ok = await app.inject({ ...r, headers: { host: '127.0.0.1:4300', origin: 'http://127.0.0.1:4300', 'sec-fetch-site': 'same-origin' } });
+      expect(ok.statusCode, r.url).toBe(200);
+    }
+  }, 60_000);
+
+  test('error responses of the gif routes carry no etag and no cache-control', async () => {
+    const app = await newApp();
+    const responses = [
+      await app.inject({ url: gifUrl('등록/_도구/움짤/없는 움짤.gif') }),
+      await app.inject({ url: gifUrl('../x.gif') }),
+      await app.inject({ url: `${base}/gif` }),
+      await app.inject({ method: 'POST', url: makeUrl(markedRel), payload: { from: 1, to: 30, speed: 3 } }),
+      await app.inject({ method: 'POST', url: makeUrl(markedRel), payload: { from: 80, to: 95, speed: 1 } }),
+      await app.inject({ method: 'POST', url: makeUrl(`${CLIPS}/없는 영상.mp4`), payload: { from: 0, to: 29, speed: 1 } }),
+    ];
+    expect(responses.map((r) => r.statusCode)).toEqual([404, 404, 400, 400, 400, 404]);
+    for (const [i, res] of responses.entries()) expectNotCached(res, String(i));
+    // ffmpeg이 없을 때도
+    const name = '움짤 ffmpeg 없음.mp4';
+    await makeVideo(clips(), still(name, 30));
+    process.env.CLUB_POST_MAKER_FFMPEG = path.join(os.tmpdir(), '없는 폴더', 'ffmpeg.exe');
+    const missing = await app.inject({ method: 'POST', url: makeUrl(`${CLIPS}/${name}`), payload: { from: 0, to: 29, speed: 1 } });
+    expect(missing.statusCode).toBe(500);
+    expect(missing.json()).toEqual({ error: FFMPEG_MISSING });
+    expectNotCached(missing, 'no ffmpeg');
   }, 60_000);
 });

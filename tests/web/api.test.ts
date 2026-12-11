@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { Story } from '../../src/core/types';
-import { api, ApiError, NETWORK_MESSAGE } from '../../src/web/api';
+import { api, ApiError, gifUrl, makeGif, NETWORK_MESSAGE } from '../../src/web/api';
 
 const ACTIVITY = '20260524 베르힐 영종 CC';
 const ENCODED = encodeURIComponent(ACTIVITY);
@@ -120,6 +120,26 @@ describe('api', () => {
     const [cutsUrl, cutsInit] = fetchFn.mock.calls[1]!;
     expect([cutsUrl, cutsInit?.method, JSON.parse(String(cutsInit?.body))])
       .toEqual([`/api/activities/${ENCODED}/video/cuts`, 'POST', { path: ref.path, frames: [10] }]);
+  });
+
+  test('makeGif posts the range to the video gif route; gifUrl only builds the address', async () => {
+    const ref = { root: 'activity', path: '영상 모음/스윙 #1 & 2.mp4' } as const;
+    const made = { src: { root: 'activity', path: '등록/_도구/움짤/스윙 #1 & 2-abcdef-f00020-00049-x1.gif' }, from: 20, to: 49, speed: 1, width: 360, height: 640, bytes: 1234 };
+    const fetchFn = stubFetch(json(200, made), json(400, { error: '움짤은 0.5초에서 10초 사이로 고르세요.' }));
+    await expect(makeGif(ACTIVITY, ref, { from: 20, to: 49, speed: 1 })).resolves.toEqual(made);
+    const [url, init] = fetchFn.mock.calls[0]!;
+    const parsed = new URL(url, 'http://127.0.0.1');
+    expect(parsed.pathname).toBe(`/api/activities/${ENCODED}/video/gif`);
+    expect(Object.fromEntries(parsed.searchParams)).toEqual({ path: ref.path });
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(String(init?.body))).toEqual({ from: 20, to: 49, speed: 1 });
+    await expect(api.makeGif(ACTIVITY, ref, { from: 0, to: 5, speed: 0.5 })).rejects.toMatchObject({ status: 400, message: '움짤은 0.5초에서 10초 사이로 고르세요.' });
+
+    const address = new URL(gifUrl(ACTIVITY, made.src as never), 'http://127.0.0.1');
+    expect(address.pathname).toBe(`/api/activities/${ENCODED}/gif`);
+    expect(Object.fromEntries(address.searchParams)).toEqual({ path: made.src.path });
+    expect(api.gifUrl(ACTIVITY, made.src as never)).toBe(gifUrl(ACTIVITY, made.src as never));
+    expect(fetchFn).toHaveBeenCalledTimes(2);
   });
 
   test('onRev listens to the events stream and the returned function closes it', () => {

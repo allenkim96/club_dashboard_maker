@@ -237,6 +237,7 @@ export function Editor(props: {
   const ctx = useMemo<RenderCtx>(() => ({
     assets: assetIndex,
     urlFor: (ref) => api.imageUrl(activity, ref, 1600),
+    gifUrl: (ref) => api.gifUrl(activity, ref),
     logoUrl: hasLogo ? api.logoUrl(logoVersion.current) : null,
   }), [assetIndex, activity, hasLogo]);
 
