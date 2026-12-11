@@ -23,33 +23,13 @@
 - 서버가 끝날 때 실행 중인 ffmpeg을 모두 끝낸다. 테스트는 ffmpeg 프로세스를 남기지 않는다.
 - 테스트용 영상은 테스트가 임시 폴더(이름에 한글과 공백)에 직접 만든다. 저장소에 영상 파일을 넣지 않는다. 사용자의 실제 폴더(`G:\`, 내려받기, 문서)는 읽지도 쓰지도 않는다.
 - 커밋은 `feat/stage2-sequence-cuts` 브랜치에 한다.
-- 화면을 만드는 Task 7, 8은 시작할 때 frontend-design 스킬을 불러 읽고, 1단계 계획의 "화면 디자인 방향"과 아래 "필름 띠 디자인"을 따른다. 시험용 동호회 폴더로 화면을 띄워 캡처를 보고 스스로 고친 뒤 끝낸다.
+- 화면을 만드는 Task 7, 8, 11은 시작할 때 frontend-design 스킬을 불러 읽고, `docs/superpowers/specs/2026-12-12-editor-ui-redesign-design.md`(스튜디오 디자인: 4절 편집 화면, 6절 움직임과 문구, 7절·7.1절 필름 띠와 움짤)를 따른다. 1단계 계획의 "화면 디자인 방향"은 그 문서가 대신했다. 시험용 동호회 폴더로 화면을 띄워 캡처를 보고 스스로 고친 뒤 끝낸다.
+- 움짤(Animated GIF)은 `docs/superpowers/specs/2026-12-12-animated-gif-design.md`를 따른다(Task 9, 10, 11). 움짤이 쓰는 곳은 `<활동 폴더>\등록\_도구\움짤\**`과, 내보낼 때의 `<활동 폴더>\등록\`(도구가 만든 파일만)이다. 움짤 블록은 혼자 한 행을 차지하고, 내보낼 때 그 자리에서 이미지가 위·아래로 나뉜다.
+- 실행 순서: Task 1~6(끝남) → 9 → 10 → 7 → 8 → 11.
 
 ## 필름 띠 디자인
 
-필름 띠는 창 전체를 덮는 작업 화면이다(`<dialog>`, Esc로 닫힘). 영상 하나를 고르는 동안에는 이야기가 보일 필요가 없다.
-
-**이 화면에서 눈에 띄는 것 하나: 초 눈금자.** 이야기 옆의 야드 눈금자가 이미지 길이를 픽셀로 재듯이, 필름 띠 아래에 가로 눈금자가 영상 길이를 초로 잰다. 1초마다 눈금과 숫자가 있고, 눈금자 위로 움직임 크기를 페어웨이 색 선 하나로 그린다. 컷 표시는 야드 눈금자의 블록 손잡이와 같은 둥근 티 마커에 번호를 적은 것이고, 고른 표시는 블루 티 색이다. 나머지는 조용하게 둔다.
-
-```
-┌ VID_20260524_101502.mp4  12.4초                                      [닫기] ┐
-│ ┌────────┐  넣을 모습                                                       │
-│ │        │  ┌───┬───┬───┬───┬───┐                                          │
-│ │ 고른   │  │ 1 │ 2 │ 3 │ 4 │ 5 │   (저장될 블록과 같은 배치: 같은 높이,   │
-│ │ 컷     │  └───┴───┴───┴───┴───┘    틈 없이 한 줄)                        │
-│ │ 480px  │  [컷 더하기] [이 컷 빼기]                                        │
-│ └────────┘  표시를 끌거나 ← → 키로 한 프레임씩 옮깁니다. Shift를 누르면 … │
-│ ▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢  영상 전체(시간 순서)         │
-│ ───╱╲──────────╱╲╲─────────────────  움직임 선                              │
-│ 0 ┬──①──┬─────┬──②──┬──③─④─┬──⑤──┬  초 눈금자와 표시                      │
-│                          [이 컷만 사진으로 넣기]   [연속 컷으로 넣기]       │
-└──────────────────────────────────────────────────────────────────────────────┘
-```
-
-- 모두 왼쪽 정렬이고, 구역은 선 하나로만 나눈다. 카드, 그림자, 색 띠를 쓰지 않는다. 그림(프레임)은 모서리가 각지다.
-- 제목·회원 입력은 이 화면에 두지 않는다. 넣은 뒤 오른쪽 설정 칸의 제목 칸에 초점이 가고 거기서 "이름 : 한 줄 평"을 쓴다.
-- 움직임은 없다. 끄는 대로 바로 따라온다.
-- 문구: 여는 중 `영상을 펼치는 중입니다`, 뽑는 중 `컷을 뽑는 중입니다`, 주요 버튼 `연속 컷으로 넣기`(다시 고를 때는 `컷 바꾸기`), 보조 버튼 `이 컷만 사진으로 넣기`, `컷 더하기`, `이 컷 빼기`. 컷이 4개보다 적으면 주요 버튼을 끄고 `연속 컷은 4~6컷입니다.`를 보여 준다. 오류는 무엇이 잘못됐고 어떻게 하면 되는지를 한 문장으로 쓴다.
+2026-12-12에 편집 화면이 "스튜디오" 디자인으로 바뀌었다. 필름 띠 화면의 모양은 `docs/superpowers/specs/2026-12-12-editor-ui-redesign-design.md`의 7절(1~8번)과 7.1절(8번)이 정하고, 이 절에 있던 옛 그림과 규칙은 쓰지 않는다. 문구, 키보드 동작, 단추 이름은 Task 7·8·11에 적힌 그대로다.
 
 ## Review Focus
 
@@ -460,7 +440,9 @@ test('closing the app stops running work', …);                                
 
 ---
 
-### Task 7: 필름 띠 화면
+### Task 7: 필름 띠 화면 (연속 컷 고르기, 움짤 구간 고르기)
+
+> 2026-12-12에 다시 썼다. 편집 화면이 "스튜디오" 디자인으로 바뀌어 `main`에서 이 브랜치로 합쳐졌고, 움짤 기능이 더해졌다. 실행 순서는 Task 9 → 10 → 7 → 8 → 11이다.
 
 **Files:**
 - Create: `src/web/FilmStrip.tsx`, `src/web/filmstrip.ts`
@@ -468,7 +450,7 @@ test('closing the app stops running work', …);                                
 - Test: `tests/web/filmstrip.test.tsx`, `tests/web/assetpane.test.tsx`
 
 **Interfaces:**
-- Consumes: Task 5, 6
+- Consumes: Task 5, 6, 9, 10 (`api.videoSheet`, `api.videoFrameUrl`, `api.videoPosterUrl`, `api.extractCuts`, `api.makeGif`, `estimateGifBytes`, `GIF_MIN_SECONDS`, `GIF_MAX_SECONDS`)
 - Produces:
 
 ```ts
@@ -478,28 +460,43 @@ export function moveMarker(markers: number[], index: number, to: number, frameCo
 export function addMarker(markers: number[], frameCount: number): { markers: number[]; added: number } | null;   // 가장 넓은 빈 구간의 가운데. 6개면 null
 export function removeMarker(markers: number[], index: number): number[] | null;                                // 1개면 null
 export function frameAtX(x: number, stripWidth: number, frameCount: number): number;
+export type Range = { from: number; to: number };                                                               // 프레임 번호, 둘 다 포함
+export function initialRange(candidates: number[], frameCount: number, fps: number): Range;
+// 첫 후보 − 0.3초 … 마지막 후보 + 0.3초를 0…frameCount−1과 0.5~10초 안으로 맞춘 것
+export function moveRange(range: Range, handle: 'from' | 'to' | 'both', to: number, frameCount: number, fps: number): Range;
+// 한쪽 손잡이를 옮기면 길이가 0.5초보다 짧아지거나 10초보다 길어지지 않는 곳에서 멈춘다. 'both'는 길이를 지키며 통째로 옮긴다.
 // FilmStrip.tsx
 export function FilmStrip(props: {
   activity: string; video: AssetInfo;
-  initialFrames?: number[];                       // 있으면 후보 대신 이것으로 시작(다시 고르기)
-  submitLabel?: string;                           // 기본 '연속 컷으로 넣기'
+  mode?: 'cuts' | 'gif';                          // 처음 보일 쪽. 기본 'cuts'
+  initialFrames?: number[];                       // 있으면 후보 대신 이것으로 시작(컷 바꾸기)
+  initialRange?: { from: number; to: number; speed: 1 | 0.5 };   // 있으면 이것으로 시작(구간 바꾸기)
+  lockMode?: boolean;                             // true면 연속 컷/움짤 단추 묶음을 그리지 않는다(바꾸기로 열었을 때)
+  submitLabel?: string;                           // 기본 '연속 컷으로 넣기' / '움짤로 넣기'
   onSequence(cuts: CutFile[]): void;              // 4~6컷
   onSinglePhoto?(cut: CutFile): void;             // '이 컷만 사진으로 넣기'. 없으면 버튼을 그리지 않는다
+  onGif(gif: GifFile): void;
   onClose(): void;
 }): React.JSX.Element;
 ```
 
+화면은 `docs/superpowers/specs/2026-12-12-editor-ui-redesign-design.md`의 4.1(면과 색), 4.2(글꼴과 아이콘), 6(움직임과 문구), **7(1~8번)**, **7.1의 8번**을 따른다. 이 계획의 옛 "필름 띠 디자인" 절은 그 문서가 대신한다. 요점:
+
+- 창 전체를 덮는 어두운 화면(`<dialog>`, `--chrome`). 색은 `tokens.css`의 변수만 쓴다.
+- 위쪽 가운데에 창 높이의 절반쯤 되는 큰 미리 보기, 그 아래 "넣을 모습", 그 아래 필름 띠, 필름 띠 바로 아래 초 눈금자와 움직임 선(`--go`).
+- 컷 표시는 필름 띠의 그 프레임에 얹은 틀과 번호다. 틀을 끌어 옮기고, 고른 틀은 더 굵다.
+- 위쪽에 `연속 컷` / `움짤` 단추 묶음. 움짤 쪽에서는 필름 띠 위에 시작·끝 두 손잡이가 달린 구간 틀을 끌어 정하고, 큰 미리 보기가 그 구간을 되풀이해 보여 준다(고른 속도로). 옆에 구간 길이(`2.4초`)와 예상 파일 크기(`약 3MB`), 속도 고르기(`보통 속도` / `느리게`).
+
 동작:
 
-- 왼쪽 자료 칸의 영상 조각에 대표 그림(`videoPosterUrl`, 늦게 불러오기)과 재생 표시를 보여 주고, 누르면(Enter·Space 포함) 필름 띠가 열린다. `다음 단계에서 지원` 문구는 없앤다.
+- 왼쪽 자료 칸의 영상 칸은 UI 설계 4.4의 모양(대표 그림 `videoPosterUrl`, 왼쪽 위 영상 아이콘, 오른쪽 아래 길이)이고, 누르면(Enter·Space 포함) 필름 띠가 열린다. "영상 컷은 다음 단계에서 넣을 수 있습니다" 알림은 없앤다. 길이는 영상 정보(`videoSheet`)를 이미 받은 영상만 적는다(자료 칸을 그리려고 영상을 펼치지 않는다).
 - 열리면 `videoSheet`를 부르고 그동안 `영상을 펼치는 중입니다`를 보여 준다. 실패하면 서버의 문장을 보여 주고 `닫기`만 남긴다.
-- 표시는 `sheet.candidates`(또는 `initialFrames`)로 시작한다. 고른 표시 하나가 있고 큰 미리보기는 그 프레임이다.
-- 표시를 끌면 `moveMarker` 규칙으로 움직이고 큰 미리보기와 "넣을 모습"이 바로 따라온다. ← →는 한 프레임, Shift와 함께는 10프레임. Tab으로 표시 사이를 옮긴다. 표시마다 `aria-label="컷 3, 7.9초"`.
-- 필름 띠(영상 전체의 작은 프레임들) 위에 마우스를 올리면 큰 미리보기가 그 프레임을 보여 주고, 벗어나면 고른 표시의 프레임으로 돌아온다. 띠를 누르면 가장 가까운 표시를 고른다(옮기지 않는다).
-- 고른 표시 앞뒤 3프레임은 미리 불러 둔다.
-- `연속 컷으로 넣기` → `컷을 뽑는 중입니다` → `api.extractCuts` → `onSequence`. 실패하면 문장을 보여 주고 화면은 그대로 둔다. 뽑는 동안에는 닫기와 Esc를 막는다.
-- 이 작업에서 `App`은 `onSequence`로 `insertSequence`를 이야기 맨 끝(로고 앞)에 보내고, 띠를 닫고, 새 블록을 고른다. `onSinglePhoto`와 다시 고르기는 Task 8이다.
-- `scripts/demo-club.ts`가 시험용 영상 2개(세로 1개는 회전 정보 포함, 스윙처럼 한 번 크게 움직이는 것 1개와 두 번 움직이는 것 1개)를 만들게 한다.
+- 연속 컷: 표시는 `sheet.candidates`(또는 `initialFrames`)로 시작한다. 표시를 끌면 `moveMarker` 규칙으로 움직이고 큰 미리 보기와 "넣을 모습"이 바로 따라온다. ← →는 한 프레임, Shift와 함께는 10프레임. Tab으로 표시 사이를 옮긴다. 표시마다 `aria-label="컷 3, 7.9초"`. `컷 더하기`, `이 컷 빼기`. 컷이 4개보다 적으면 주요 단추를 끄고 `연속 컷은 4~6컷입니다.`를 보여 준다.
+- 움짤: 구간은 `initialRange(...)`(또는 `props.initialRange`)로 시작한다. 손잡이마다 `aria-label="시작, 3.2초"` / `"끝, 5.6초"`, ← →로 한 프레임, Shift와 함께 10프레임. 구간 틀의 가운데를 끌면 통째로 옮긴다. 되풀이 미리 보기는 `prefers-reduced-motion`이면 멈춰 있고 `재생` 단추로만 돈다.
+- 필름 띠 위에 마우스를 올리면 큰 미리 보기가 그 프레임을 보여 주고, 벗어나면 원래대로 돌아온다. 고른 표시(또는 손잡이) 앞뒤 3프레임은 미리 불러 둔다.
+- `연속 컷으로 넣기` → `컷을 뽑는 중입니다` → `api.extractCuts` → `onSequence`. `움짤로 넣기` → `움짤을 만드는 중입니다` → `api.makeGif` → `onGif`. 실패하면 문장을 보여 주고 화면은 그대로 둔다. 만드는 동안에는 닫기와 Esc를 막는다.
+- 이 작업에서 `App`은 `onSequence`로 `insertSequence`를, `onGif`로 `insertGif`를 이야기 맨 끝(로고 앞)에 보내고, 띠를 닫고, 새 블록을 고른다. 자리 지정, 한 컷 사진, 바꾸기는 Task 8·11이다.
+- `scripts/demo-club.ts`가 시험용 영상 2개(세로 1개는 회전 정보 포함, 한 번 크게 움직이는 것 1개와 두 번 움직이는 것 1개)를 만들게 한다.
 
 - [ ] **Step 1: 실패하는 테스트 쓰기.**
 
@@ -516,59 +513,303 @@ test('addMarker fills the widest gap; six is the limit', () => {
 });
 test('removeMarker keeps at least one', …);
 test('frameAtX maps the strip width onto frames', …);
+test('moveRange keeps the range between half a second and ten seconds', () => {
+  expect(moveRange({ from: 30, to: 90 }, 'from', 85, 600, 30)).toEqual({ from: 76, to: 90 });     // 15프레임에서 멈춘다
+  expect(moveRange({ from: 30, to: 90 }, 'to', 500, 600, 30)).toEqual({ from: 30, to: 329 });      // 300프레임에서 멈춘다
+  expect(moveRange({ from: 30, to: 90 }, 'both', 560, 600, 30)).toEqual({ from: 539, to: 599 });   // 끝에서 멈추고 길이는 그대로
+  expect(moveRange({ from: 30, to: 90 }, 'from', -9, 600, 30)).toEqual({ from: 0, to: 90 });
+});
+test('initialRange wraps the candidates and respects the limits', …);
 test('opens with the candidates marked and the first one chosen', …);          // api를 흉내 낸다
 test('arrow keys move the chosen marker by one frame, shift by ten', …);
 test('dragging a marker updates the preview and the result row', …);
 test('with three cuts the main button is off and the rule is shown', …);       // '연속 컷은 4~6컷입니다.'
 test('연속 컷으로 넣기 extracts the marked frames and reports them', …);        // api.extractCuts(…, [frames]) → onSequence
+test('switching to 움짤 shows the range with its length and estimated size', …);
+test('arrow keys on a handle move it by one frame and stop at the limits', …);
+test('움짤로 넣기 makes the gif for the chosen range and speed and reports it', …);   // api.makeGif(…, { from, to, speed }) → onGif
+test('lockMode hides the 연속 컷 / 움짤 switch', …);
 test('a failed sheet shows the server sentence and only 닫기', …);
-test('Esc closes, but not while cuts are being extracted', …);
+test('Esc closes, but not while cuts or a gif are being made', …);
 test('a video tile shows a poster and opens the strip on click and on Enter', …);   // assetpane.test.tsx
 ```
 
-- [ ] **Step 2: 실패 확인 → Step 3: 구현.** frontend-design 스킬과 "필름 띠 디자인"을 따른다.
+- [ ] **Step 2: 실패 확인 → Step 3: 구현.** frontend-design 스킬과 UI 설계 문서를 따른다.
 - [ ] **Step 4: 통과 확인(전체 스위트, 타입 검사).**
-- [ ] **Step 5: 눈으로 확인.** `npx tsx scripts/demo-club.ts`로 만든 폴더로 실제 도구를 띄우고(임시 `CLUB_POST_MAKER_HOME`, `CLUB_POST_MAKER_NO_OPEN=1`) 1440×900에서 영상 열기 → 표시 끌기 → 키로 한 프레임 옮기기 → 넣기를 해 보며 캡처한다. 캡처를 열어 디자인 방향과 비교하고 고친다. 띄운 프로세스와 임시 폴더를 정리한다.
-- [ ] **Step 6: 커밋.** `git commit -m "feat: film strip for picking cuts"`
+- [ ] **Step 5: 눈으로 확인.** `npx tsx scripts/demo-club.ts`로 만든 폴더로 실제 도구를 띄우고(임시 `CLUB_POST_MAKER_HOME`, `CLUB_POST_MAKER_NO_OPEN=1`) 1440×900에서 영상 열기 → 표시 끌기 → 키로 한 프레임 옮기기 → 움짤로 바꿔 구간 끌기 → 넣기를 해 보며 캡처한다. 캡처를 열어 UI 설계 문서와 비교하고 고친다. 띄운 프로세스와 임시 폴더를 정리한다.
+- [ ] **Step 6: 커밋.** `git commit -m "feat: film strip for picking cuts and gif ranges"`
 
 ---
 
-### Task 8: 이야기와 잇기, 전체 흐름 검사, 안내 문서
+### Task 8: 연속 컷을 이야기와 잇기, 전체 흐름 검사
 
 **Files:**
-- Modify: `src/web/App.tsx`, `src/web/StoryPane.tsx`, `src/web/Inspector.tsx`, `src/web/AssetPane.tsx`, `src/web/app.css`, `README.md`
-- Test: `tests/web/editor.test.tsx`, `tests/web/inspector.test.tsx`, `tests/e2e/smoke.test.ts`
+- Modify: `src/web/App.tsx`, `src/web/StoryPane.tsx`, `src/web/Toolbar.tsx`, `src/web/TitlePanel.tsx`, `src/web/AssetPane.tsx`, `src/web/app.css`
+- Test: `tests/web/editor.test.tsx`, `tests/web/toolbar.test.tsx`, `tests/e2e/smoke.test.ts`
 
 **Interfaces:**
 - Consumes: Task 5, 6, 7
 
-동작:
+동작(화면 규칙은 UI 설계 문서 4.6, 4.7, 7의 5~7번):
 
-- 영상 조각을 이야기의 "여기에 넣기" 자리로 끌어다 놓으면 필름 띠가 열리고, 넣으면 그 자리에 들어간다. 눌러서 열었으면 맨 끝(로고 앞)이다.
+- 영상 칸을 이야기의 끼워 넣는 자리로 끌어다 놓으면 필름 띠가 열리고, 넣으면 그 자리에 들어간다. 눌러서 열었으면 맨 끝(로고 앞)이다.
 - `이 컷만 사진으로 넣기`: 고른 표시의 컷 하나를 뽑아 같은 자리에 사진 묶음(사진 1장)으로 넣는다(`insertPhotos`, 비율은 컷의 가로/세로, `takenAt`은 null). 넣은 뒤에는 보통 사진처럼 제목·자유 글자·보이는 부분 조정이 된다.
-- 연속 컷을 넣은 뒤 새 블록이 골라지고 설정 칸의 제목 칸에 초점이 간다. 제목 칸의 안내 글은 `이름 : 한 줄 평`.
-- 연속 컷 블록의 설정 칸: 제목, 회원(사진 묶음과 같은 `withMember` 규칙), 색, 크기, `컷 다시 고르기`, `지우기`. `컷 다시 고르기`는 그 블록의 영상과 컷(`round(t × 30)`)으로 필름 띠를 열고(`submitLabel`은 `컷 바꾸기`), 끝나면 `setSequenceCuts`를 보낸다. 영상이 자료 목록에 없으면 버튼을 끄고 `이 컷을 뽑은 영상을 찾을 수 없습니다.`를 보여 준다.
-- 연속 컷에 쓴 영상은 왼쪽 자료 칸에서 `사용됨` 표시가 붙는다.
-- 연속 컷 블록도 야드 눈금자의 손잡이로 옮기고 Delete로 지우고 되돌리기가 된다(기존 동작이 그대로 적용되는지 테스트로 확인).
-- README: 영상 기능 사용법 세 문장, ffmpeg을 설치할 때 함께 받는다는 것과 받지 못했을 때 하는 일(`CLUB_POST_MAKER_FFMPEG`), 영상 캐시 위치와 30일 뒤 자동으로 지워진다는 것, 뽑은 컷이 놓이는 곳, "아직 없는 것"에서 영상 연속 컷을 뺀다. ffmpeg의 사용 조건(GPL)과 이 도구가 그것을 다시 배포하지 않는다는 한 줄.
+- 연속 컷을 넣은 뒤 새 블록이 골라지고 그 도구 띠의 `제목` 판이 열린다. 제목 칸의 안내 글은 `이름 : 한 줄 평`.
+- 연속 컷 블록의 도구 띠: `컷 바꾸기` │ `제목` │ `회원` │ 지우기. `컷 바꾸기`는 그 블록의 영상과 컷(`round(t × 30)`)으로 필름 띠를 열고(`lockMode`, `submitLabel`은 `컷 바꾸기`), 끝나면 `setSequenceCuts`를 보낸다. 영상이 자료 목록에 없으면 단추를 끄고 `이 컷을 뽑은 영상을 찾을 수 없습니다.`를 보여 준다.
+- 글 블록의 `사진 위에 얹기`는 바로 위가 연속 컷 블록일 때도 나온다(`textToTitle`이 이미 받는다).
+- 연속 컷이나 움짤에 쓴 영상은 왼쪽 자료 칸에서 `사용됨` 표시가 붙는다.
+- 연속 컷 블록도 블록 손잡이로 옮기고 Delete로 지우고 되돌리기가 된다(테스트로 확인).
 
 - [ ] **Step 1: 실패하는 테스트 쓰기.**
 
 ```ts
 test('dropping a video on a slot opens the strip and inserts there', …);
 test('이 컷만 사진으로 넣기 inserts a one-photo bundle at the same place', …);
-test('after inserting a sequence the title field has focus', …);
-test('컷 다시 고르기 opens the strip with the block\'s frames and sends setSequenceCuts', …);
-test('컷 다시 고르기 is off when the video is gone', …);
+test('after inserting a sequence the block is selected and its 제목 panel is open', …);
+test('컷 바꾸기 opens the strip with the block\'s frames and sends setSequenceCuts', …);
+test('컷 바꾸기 is off when the video is gone', …);
+test('사진 위에 얹기 is offered for text right below a sequence block', …);
 test('a video used by a sequence block is marked 사용됨', …);
 test('a sequence block can be moved, deleted and brought back with undo', …);
 ```
 
-전체 흐름(`tests/e2e/smoke.test.ts`에 테스트 하나 추가): 한글·공백 경로의 동호회 폴더에 사진 2장과 HEVC 세로 영상(180×320, 90프레임, `mark: true`) 1개 → 실제 서버와 실제 브라우저 → 영상 조각 누르기 → 필름 띠가 열리고 표시 5개 → 세 번째 표시를 → 키로 두 프레임 옮기기 → `연속 컷으로 넣기` → 이야기에 연속 컷 블록(컷 5개) → 제목 쓰기 → PNG로 저장 → 저장된 이미지의 높이가 화면의 전체 길이와 같고, 저장된 이미지에서 블록의 다섯 칸을 잘라 `frameIndexOf`로 읽은 번호가 화면에서 고른 프레임들과 같다 → 활동 폴더의 원본(영상 포함)이 이름과 내용 해시 그대로이고 새로 생긴 것은 `등록` 아래뿐이다.
+전체 흐름(`tests/e2e/smoke.test.ts`에 테스트 하나 추가): 한글·공백 경로의 동호회 폴더에 사진 2장과 HEVC 세로 영상(180×320, 90프레임, `mark: true`) 1개 → 실제 서버와 실제 브라우저 → 영상 칸 누르기 → 필름 띠가 열리고 표시 5개 → 세 번째 표시를 → 키로 두 프레임 옮기기 → `연속 컷으로 넣기` → 이야기에 연속 컷 블록(컷 5개) → 제목 쓰기 → PNG로 저장 → 저장된 이미지의 높이가 화면의 전체 길이와 같고, 저장된 이미지에서 블록의 다섯 칸을 잘라 `frameIndexOf`로 읽은 번호가 화면에서 고른 프레임들과 같다 → 활동 폴더의 원본(영상 포함)이 이름과 내용 해시 그대로이고 새로 생긴 것은 `등록` 아래뿐이다.
 
 - [ ] **Step 2: 실패 확인 → Step 3: 구현 → Step 4: 통과 확인(전체 스위트, 타입 검사).**
-- [ ] **Step 5: 눈으로 확인.** Task 7과 같은 방법으로 실제 도구를 띄워 영상 2개로 연속 컷 블록 2개와 한 컷 사진 1개를 넣고, 제목을 쓰고, 컷을 다시 고르고, 긴 이미지로 저장한다. 이야기 칸 캡처와 저장된 이미지를 열어 같은지 비교한다. 프로세스와 임시 폴더를 정리한다.
-- [ ] **Step 6: 커밋.** `git commit -m "feat: sequence cuts in the story, e2e, readme"`
+- [ ] **Step 5: 눈으로 확인.** Task 7과 같은 방법으로 실제 도구를 띄워 영상 2개로 연속 컷 블록 2개와 한 컷 사진 1개를 넣고, 제목을 쓰고, 컷을 바꾸고, 긴 이미지로 저장한다. 이야기 칸 캡처와 저장된 이미지를 열어 같은지 비교한다. 프로세스와 임시 폴더를 정리한다.
+- [ ] **Step 6: 커밋.** `git commit -m "feat: sequence cuts in the story, e2e"`
+
+---
+
+### Task 9: 움짤 만들기 (영상 구간 → GIF 파일)
+
+**Spec:** `docs/superpowers/specs/2026-12-12-animated-gif-design.md` 4.2, 5
+
+**Files:**
+- Create: `src/core/gif.ts`
+- Modify: `src/core/paths.ts`(`gifsDir`), `src/core/video.ts`(프레임 사슬과 영상 식별 해시를 `gif.ts`가 함께 쓰도록 내보내기만)
+- Test: `tests/core/gif.test.ts`
+
+**Interfaces:**
+- Consumes: Task 1(`runFfmpeg`, `VideoError`), Task 3(`openVideo`, 프레임 사슬), Task 4(컷 이름의 해시 규칙 — `video.root`, `video.path`, 크기, 수정 시각)
+- Produces:
+
+```ts
+// paths.ts
+export function gifsDir(activityDir: string): string;      // <활동 폴더>\등록\_도구\움짤
+// gif.ts
+export const GIF_FPS = 15;
+export const GIF_MIN_SECONDS = 0.5;
+export const GIF_MAX_SECONDS = 10;
+export const GIF_PORTRAIT_WIDTH = 360;                      // 보는 방향으로 세로가 더 긴 영상
+export const GIF_LANDSCAPE_WIDTH = 640;
+export type GifSpeed = 1 | 0.5;
+export type GifFile = { src: AssetRef; from: number; to: number; speed: GifSpeed; width: number; height: number; bytes: number };
+export function gifSize(videoWidth: number, videoHeight: number): { width: number; height: number };
+// 폭은 위 상수(원본이 더 좁으면 원본 폭), 높이는 비율대로 반올림
+export function estimateGifBytes(width: number, height: number, frames: number): number;   // 화면의 "약 3MB"용 어림값
+export async function makeGif(roots: Roots, video: AssetRef, from: number, to: number, speed: GifSpeed): Promise<GifFile>;
+```
+
+규칙:
+
+- `from`, `to`는 30fps 미리보기의 프레임 번호이고 둘 다 포함한다. 프레임 고르기는 미리보기·컷과 같은 사슬(같은 입력 옵션, `fps=30`이 필터의 맨 앞, 그 뒤 프레임 번호로 고르기)이다. `-ss`로 건너뛰지 않는다.
+- GIF는 초당 15장으로 재생된다. 속도 1은 구간의 프레임을 하나 걸러 하나씩(`from`, `from+2`, …) 담고, 속도 0.5는 구간의 모든 프레임을 담는다(같은 장면이 두 배 시간 동안 보인다). 끝없이 되풀이한다.
+- 색상표는 그 구간 전체에서 한 번 뽑는다(`palettegen` → `paletteuse`). ffmpeg 실행 횟수는 한 번이다.
+- 보는 방향 그대로 바로 선다(회전 정보가 붙은 세로 영상이 눕지 않는다).
+- 검사는 아무것도 쓰기 전에 한다. 정수가 아니거나, `0 ≤ from < to < frameCount`를 벗어나면 `extractCuts`가 영상에 없는 프레임에 쓰는 것과 같은 문장. 구간 길이 `(to − from + 1) / 30`가 0.5초보다 짧거나 10초보다 길면 `움짤은 0.5초에서 10초 사이로 고르세요.`. 속도가 1, 0.5가 아니면 거절.
+- 파일 이름: `<영상 이름(확장자 뺀 것)>-<컷과 같은 해시 6자>-f<from 5자리>-<to 5자리>-<x1|x05>.gif`. 같은 영상·구간·속도의 파일이 이미 있고 읽을 수 있는 움직이는 GIF면 다시 만들지 않는다. 0바이트이거나 읽을 수 없으면 없는 것으로 보고 다시 만든다.
+- 쓰기는 `gifsDir` 안의 임시 이름으로 만든 뒤 이름을 바꾼다. 멈추거나 실패한 실행은 최종 이름의 파일을 남기지 않고 임시 파일도 지운다. 쓰는 곳은 `gifsDir`뿐이고 모든 쓰기는 `assertWritable`을 거친다. 원본 영상은 바뀌지 않는다.
+- 영어 라이브러리 오류가 밖으로 나가지 않는다(`VideoError`와 한글 문장).
+- `estimateGifBytes`는 이 작업에서 만든 시험 영상들의 실제 크기를 재어 정한 상수 하나로 계산한다(프레임 수 × 폭 × 높이 × 상수). 보고서에 잰 값과 상수를 적는다.
+
+- [ ] **Step 1: 실패하는 테스트 쓰기.** 시험 영상은 `tests/helpers/video.ts`의 `makeVideo`로 임시 폴더(한글·공백 이름)에 만든다. GIF의 장면은 sharp로 한 장씩 꺼내(`animated`/`pages`) `frameIndexOf`로 읽는다.
+
+```ts
+test('speed 1 keeps every other frame of the range, starting at from', …);        // mark: true, from 20, to 49 → 장면 15개, 번호 20, 22, …, 48
+test('speed 0.5 keeps every frame of the range', …);                              // from 20, to 49 → 장면 30개, 번호 20…49
+test('the gif plays at 15 frames a second and loops forever', …);                 // 장면 간격(delay)과 loop 값
+test('a portrait phone video gives an upright gif 360 wide', …);                  // 저장 320×180 + rotate 90 은 원본이 좁으므로 180×320 그대로; 1080×1920 은 360×640
+test('a landscape video gives a gif 640 wide', …);                                // 1280×720 → 640×360
+test('the file lands in 등록\\_도구\\움짤 with the range and speed in its name', …);
+test('the same range and speed is reused, not remade', …);                        // ffmpeg 실행 수, mtime, 바이트
+test('a zero-byte or garbage file under the final name is replaced', …);
+test('refuses a range outside the video, a reversed range and non-integers', …);
+test('refuses a range shorter than half a second or longer than ten seconds', …); // 14프레임, 301프레임
+test('a replaced video does not reuse the old gif', …);                           // 이름의 해시
+test('writes only under 움짤 and leaves the video untouched', …);                  // 폴더 전체 비교, 영상의 sha1
+test('a stopped run leaves no gif and no temp file, and a retry works', …);
+test('works on a path with Korean and spaces', …);
+test('estimateGifBytes is within a factor of three of the real size', …);         // 시험 영상 두 가지
+```
+
+- [ ] **Step 2: 실패 확인 → Step 3: 구현.** 쓰는 ffmpeg 옵션과 필터(`select`, `setpts`, `fps`, `scale`, `split`, `palettegen`, `paletteuse`, GIF 먹서의 `-loop`)는 받아 온 실행 파일의 도움말로 확인한다.
+- [ ] **Step 4: 통과 확인(전체 스위트, 타입 검사, 남은 ffmpeg 프로세스 없음).**
+- [ ] **Step 5: 재기.** 1080×1920 300프레임 시험 영상에서 3초(90프레임) 구간을 속도 1과 0.5로 만드는 데 걸리는 시간과 파일 크기를 보고서에 적는다.
+- [ ] **Step 6: 커밋.** `git commit -m "feat: animated gif from a video range"`
+
+---
+
+### Task 10: 움짤 블록, 내보내기 나눔, 서버 길
+
+**Spec:** `docs/superpowers/specs/2026-12-12-animated-gif-design.md` 4.1, 4.4, 5
+
+**Files:**
+- Modify: `src/core/types.ts`, `src/core/commands.ts`, `src/core/store.ts`, `src/core/export.ts`, `src/render/StoryView.tsx`, `src/render/story.css`, `src/server/app.ts`, `src/web/api.ts`
+- Modify(깨지지 않을 만큼만): `src/web/StoryPane.tsx`, `src/web/Toolbar.tsx`, `src/web/ExportDialog.tsx`
+- Test: `tests/core/commands.test.ts`, `tests/core/store.test.ts`, `tests/core/export.test.ts`, `tests/render/storyview.test.tsx`, `tests/server/video.test.ts`, `tests/server/export.test.ts`(있는 파일 이름을 따른다), `tests/web/api.test.ts`, `tests/web/editor.test.tsx`
+
+**Interfaces:**
+- Consumes: Task 9(`makeGif`, `GifFile`, `gifsDir`), Task 5(블록을 더하는 방식), Task 6(영상 길의 보호·오류 규칙)
+- Produces:
+
+```ts
+// types.ts
+export type GifBlock = {
+  id: string; type: 'gif';
+  video: AssetRef; from: number; to: number; speed: 1 | 0.5;
+  src: AssetRef; width: number; height: number; bytes: number;
+};
+export type Block = TextBlock | PhotosBlock | SequenceBlock | GifBlock | LogoBlock;
+// commands.ts
+type GifInput = Omit<GifBlock, 'id' | 'type'>;
+| { type: 'insertGif'; at: number; gif: GifInput }
+| { type: 'setGifRange'; blockId: string; gif: GifInput }      // 구간·속도를 바꿔 다시 만든 결과로 교체. video는 그대로여야 한다
+// export.ts
+export type ExportFile = …;   // 지금 모양 그대로. GIF 파일도 같은 모양으로 담는다
+// api.ts
+export function makeGif(activity: string, ref: AssetRef, range: { from: number; to: number; speed: 1 | 0.5 }): Promise<GifFile>;
+export function gifUrl(activity: string, src: AssetRef): string;
+```
+
+문서와 명령:
+
+- 문서 버전은 1 그대로다. `store.ts`의 아는 블록 종류에 `'gif'`를 더한다(Task 5의 "모르는 블록 종류" 테스트는 다른 이름으로 바꾼다).
+- `insertGif`의 자리는 다른 넣기 명령과 같은 규칙으로 맞춘다(로고는 늘 맨 끝). `removeBlock`, `moveBlock`은 그대로 된다.
+- 움짤 블록에는 제목·꾸밈 글자·사진이 없다. 사진·연속 컷용 명령(`addPhotosToBlock`, `removePhoto`, `setLayout`, `setFocus`, 글자 명령, `setTitle`, `setSequenceCuts`)은 움짤 블록을 거절하고, `textToTitle`은 바로 위가 움짤 블록이면 거절한다.
+- `GifInput`의 검사: `from < to`인 0 이상의 정수, 속도는 1이나 0.5, 폭·높이·바이트는 양의 정수, `src`는 `등록/_도구/움짤/` 아래의 `.gif`. 어긋나면 `CommandError`.
+
+그리기:
+
+- `StoryView`는 움짤 블록을 글 폭 가운데에 제 폭(글 폭보다 넓으면 글 폭)으로 `<img>` 하나로 그린다. 주소는 지금 사진과 같은 방식으로 호출하는 쪽이 준다(편집 화면은 `gifUrl`). 파일이 없을 때는 빠진 사진과 같은 자리 표시.
+- 편집 화면의 "종이가 갈라지는" 모습은 Task 11이다. 이 작업에서는 움짤 블록이 든 이야기가 깨지지 않고, 블록을 고르고 옮기고 지울 수 있으면 된다(도구 띠에는 지우기만).
+
+내보내기:
+
+- 움짤 블록은 반드시 끊는 자리다. 블록들을 위에서부터 묶어 `이미지, GIF, 이미지, …` 순서의 파일로 만든다. 움짤 블록 자체는 찍지 않는다.
+- 움짤이 없으면 결과가 지금과 바이트까지 같다(파일 수, 이름, 내용).
+- 움짤이 있으면 파일 이름에 올릴 순서대로 번호를 붙인다: `<이름>-1.png`, `<이름>-2.gif`, `<이름>-3.png`. 높이 제한으로 나누는 것은 이미지 묶음 안에서 지금처럼 적용하고, 번호는 전체를 통틀어 매긴다.
+- 움짤이 맨 위·맨 아래에 있거나 두 개가 붙어 있어도 빈 이미지를 만들지 않는다.
+- 끝에 로고 블록이 없으면 자동으로 붙이는 규칙은 그대로이고 로고는 마지막 이미지에 들어간다. 맨 끝 블록이 움짤이면 로고만 든 이미지가 하나 더 생긴다.
+- 내보내는 GIF는 `_도구\움짤\`의 파일과 바이트가 같다(다시 만들지 않는다).
+- GIF 파일이 없으면 `missing`에 넣고, 그 파일은 건너뛰되 끊는 자리는 그대로 두며, 번호는 실제로 쓰는 파일만 이어서 매긴다.
+- `등록\`에 쓴 GIF도 지금의 이미지와 같은 방식으로 "도구가 만든 파일"로 기록한다(다음 저장 때 덮어쓸 수 있는 것은 그 기록에 있는 파일뿐).
+- 저장 대화 상자는 받은 파일을 순서대로 모두 나열한다(모양 다듬기는 Task 11).
+
+서버 길(모두 기존 요청 보호를 거친다. 오류 규칙은 Task 6과 같다):
+
+- `POST /api/activities/:a/video/gif?path=<영상>` 본문 `{ from, to, speed }` → `GifFile`. 본문은 zod로 검사한다. 영상 경로는 Task 6과 같은 "자료 목록의 영상만" 규칙.
+- `GET /api/activities/:a/gif?path=<등록/_도구/움짤/….gif>` → GIF 바이트 그대로(`image/gif`). `gifsDir` 바로 아래의 `.gif`만 준다(`..`, 절대 경로, UNC, 다른 폴더, 다른 확장자는 404). 성공한 응답에만 캐시 표시(ETag)를 붙인다.
+
+- [ ] **Step 1: 실패하는 테스트 쓰기.**
+
+```ts
+// commands
+test('insertGif puts a gif block at the place and keeps the logo last', …);
+test('setGifRange replaces range, speed and file but keeps id and video', …);
+test('photo, sequence, label and title commands refuse a gif block', …);          // 명령마다
+test('textToTitle refuses when the block above is a gif', …);
+test('insertGif refuses a src outside 등록/_도구/움짤 and a bad range or speed', …);
+// store
+test('a story with a gif block survives save, undo, redo and reload', …);
+test('a document saved before gif blocks loads unchanged', …);
+// render
+test('a gif block is one centred image at its own width', …);
+test('a gif wider than the story is shown at the story width', …);
+// export
+test('without gif blocks the export is byte-identical to before', …);             // 파일 수, 이름, sha1
+test('a gif in the middle gives image, gif, image with numbered names', …);       // -1.png, -2.gif, -3.png; GIF 바이트가 원본과 같다
+test('the images above and below contain exactly their own blocks', …);           // 높이와 픽셀
+test('a gif at the top, at the bottom, and two gifs in a row make no empty image', …);
+test('the auto logo goes into the last image; after a trailing gif it is an image of its own', …);
+test('a height limit splits inside a run and numbering continues across files', …);
+test('a missing gif file is reported in missing and the rest is still written', …);
+test('exported gif names are recorded as made by the tool', …);
+// server
+test('POST video/gif makes the gif and returns its size', …);                     // 한글·공백 경로
+test('POST video/gif answers a bad body or range with 400 and a Korean sentence', …);
+test('GET gif serves the bytes as image/gif', …);
+test('GET gif refuses ../, absolute, UNC, another folder and another extension', …);
+test('both gif routes are refused for a foreign Origin, a wrong Host and cross-site', …);
+test('error responses of the gif routes carry no etag and no cache-control', …);
+// web
+test('a story with a gif block opens, and the block can be selected, moved and deleted', …);
+```
+
+- [ ] **Step 2: 실패 확인 → Step 3: 구현 → Step 4: 통과 확인(전체 스위트, 타입 검사, 남은 ffmpeg 프로세스 없음).**
+- [ ] **Step 5: 커밋.** `git commit -m "feat: gif block, split export, gif routes"`
+
+---
+
+### Task 11: 움짤을 이야기와 잇기 (갈라진 종이, 저장 화면), 전체 흐름 검사, 안내 문서
+
+**Spec:** `docs/superpowers/specs/2026-12-12-editor-ui-redesign-design.md` 7.1(1~7번, 9번), `docs/superpowers/specs/2026-12-12-animated-gif-design.md` 4.3, 4.4
+
+**Files:**
+- Modify: `src/web/App.tsx`, `src/web/StoryPane.tsx`, `src/web/BlockHandles.tsx`, `src/web/Toolbar.tsx`, `src/web/Minimap.tsx`, `src/web/ExportDialog.tsx`, `src/web/app.css`, `README.md`
+- Create(필요하면): `src/web/pieces.ts`(순수 함수: 블록 목록 → 파일 조각 목록)
+- Test: `tests/web/pieces.test.ts`, `tests/web/editor.test.tsx`, `tests/web/toolbar.test.tsx`, `tests/web/minimap.test.tsx`, `tests/web/exportdialog.test.tsx`, `tests/e2e/smoke.test.ts`
+
+**Interfaces:**
+- Consumes: Task 7, 8, 10
+- Produces:
+
+```ts
+// pieces.ts
+export type Piece = { kind: 'image' | 'gif'; number: number; blockIds: string[] };
+export function piecesOf(blocks: Block[]): Piece[];   // 내보내기의 나눔 규칙과 같다: 빈 이미지 조각 없음, 번호는 1부터
+```
+
+동작(UI 설계 문서 7.1 그대로):
+
+- 움짤 블록의 위와 아래에서 흰 종이가 끊기고 28px 틈으로 작업 면이 보인다. 조각마다 종이 그림자가 따로 진다. 움짤이 없으면 지금과 똑같이 종이 한 장이다.
+- 움짤 조각은 어두운 틀(`--chrome`)에 담겨 가운데에 제 폭으로 놓이고 실제로 움직인다.
+- 조각마다 블록 손잡이 줄에 `1 이미지`, `2 움짤`, `3 이미지` 딱지. 움짤 딱지에는 파일 크기(`3.2MB`).
+- 틈 가운데에 가위 아이콘, 점선, `여기서 파일이 나뉩니다`. 틈에 끌어다 놓은 글·사진은 가까운 조각에 붙는다.
+- 움짤 블록의 도구 띠: `구간 바꾸기` │ `보통 속도 / 느리게` │ 지우기. `구간 바꾸기`는 그 블록의 영상·구간·속도로 필름 띠를 열고(`mode: 'gif'`, `lockMode`, `submitLabel`은 `구간 바꾸기`), 끝나면 `setGifRange`. 속도 단추는 같은 구간으로 `api.makeGif`를 다시 부르고 `setGifRange`를 보낸다(`움짤을 만드는 중입니다`). 영상이 자료 목록에 없으면 두 단추를 끄고 `이 움짤을 만든 영상을 찾을 수 없습니다.`.
+- 영상 칸을 끼워 넣는 자리로 끌어다 놓고 필름 띠에서 `움짤`을 골라 넣으면 그 자리에 들어간다.
+- 미니맵: 조각 사이에 틈, 조각마다 번호, 움짤 조각은 `--go` 색 띠, 아래 숫자는 `이미지 2장, 움짤 1개`.
+- 머리줄의 저장 단추: 움짤이 있으면 `파일 3개로 저장`(수는 `piecesOf`의 길이).
+- 저장 대화 상자: 미리 보기를 같은 조각 모양으로 그리고, 저장한 뒤의 목록은 번호와 종류를 붙여 순서대로(`1 …-1.png`, `2 …-2.gif`, `3 …-3.png`), 위에 `이 순서대로 올리세요`.
+- 움직임(7.1의 9번): 넣으면 종이가 갈라지며 280ms 동안 벌어지고 움짤이 0.96배에서 커지며 나타난다. 지우면 다시 붙는다. `prefers-reduced-motion`에서는 바로 바뀐다.
+- README: 영상 기능 사용법(연속 컷, 한 컷 사진, 움짤) 다섯 문장 안팎, 움짤을 넣으면 파일이 여러 개로 저장되고 번호 순서대로 올린다는 것, ffmpeg을 설치할 때 함께 받는다는 것과 받지 못했을 때 하는 일(`CLUB_POST_MAKER_FFMPEG`), 영상 캐시 위치와 30일 뒤 자동으로 지워진다는 것, 뽑은 컷과 움짤이 놓이는 곳, "아직 없는 것"에서 영상 연속 컷을 뺀다. ffmpeg의 사용 조건(GPL)과 이 도구가 그것을 다시 배포하지 않는다는 한 줄.
+
+- [ ] **Step 1: 실패하는 테스트 쓰기.**
+
+```ts
+test('piecesOf: no gif is one image piece', …);
+test('piecesOf: a gif in the middle gives image 1, gif 2, image 3', …);
+test('piecesOf: gifs at the ends or in a row make no empty image piece', …);
+test('piecesOf agrees with the export on every arrangement', …);                 // 같은 블록 목록으로 내보내기의 파일 수·종류와 비교
+test('the paper is split around a gif block and each piece has its label', …);   // '1 이미지', '2 움짤 3.2MB', '3 이미지'
+test('the gap says 여기서 파일이 나뉩니다 and is not inside any paper piece', …);
+test('a story without gifs is still one paper with no labels', …);
+test('the gif toolbar offers 구간 바꾸기, speed and delete, and no title buttons', …);
+test('구간 바꾸기 opens the strip locked to 움짤 with the block\'s range and sends setGifRange', …);
+test('the speed button remakes the gif for the same range and sends setGifRange', …);
+test('the gif buttons are off when the video is gone', …);
+test('dropping a video on a slot and choosing 움짤 inserts the gif there', …);
+test('the minimap shows the pieces and counts 이미지 2장, 움짤 1개', …);
+test('the save button reads 파일 3개로 저장 when there is one gif in the middle', …);
+test('the save dialog lists the files in upload order under 이 순서대로 올리세요', …);
+```
+
+전체 흐름(`tests/e2e/smoke.test.ts`에 테스트 하나 추가): 한글·공백 경로의 동호회 폴더에 사진 2장과 영상(180×320, 90프레임, `mark: true`) 1개 → 실제 서버와 실제 브라우저 → 사진 묶음 넣기 → 영상 칸 누르기 → `움짤` 고르기 → 끝 손잡이를 ← 키로 세 프레임 옮기기 → `움짤로 넣기` → 사진 묶음 하나 더 넣기 → 화면에 조각 셋(`1 이미지`, `2 움짤`, `3 이미지`) → 저장 → `등록\`에 `…-1.png`, `…-2.gif`, `…-3.png` → GIF의 첫 장면과 마지막 장면을 `frameIndexOf`로 읽은 번호가 화면에서 고른 구간과 맞고, 두 PNG의 높이가 화면의 각 종이 조각 높이와 같다 → 원본(영상 포함)이 이름과 내용 해시 그대로이고 새로 생긴 것은 `등록` 아래뿐이다.
+
+- [ ] **Step 2: 실패 확인 → Step 3: 구현.** frontend-design 스킬과 UI 설계 문서를 따른다.
+- [ ] **Step 4: 통과 확인(전체 스위트, 타입 검사).**
+- [ ] **Step 5: 눈으로 확인.** 실제 도구를 띄워 사진 묶음 사이에 움짤을 넣고, 구간과 속도를 바꾸고, 옮기고, 지웠다 되돌리고, 저장한다. 이야기 칸·미니맵·저장 대화 상자 캡처를 UI 설계 문서 7.1과 비교하고, 저장된 PNG들이 화면의 종이 조각과 같은지 연다. 프로세스와 임시 폴더를 정리한다.
+- [ ] **Step 6: 커밋.** `git commit -m "feat: gif in the story as split paper, e2e, readme"`
 
 ---
 
@@ -579,3 +820,5 @@ test('a sequence block can be moved, deleted and brought back with undo', …);
 - 휴대폰 원본 영상(수십 MB, HEVC)을 처음 여는 데 걸리는 시간.
 - 후보 5컷이 "틀린 컷 하나를 고치는 데 끌기 한 번" 기준에 드는지. 안 들면 그 영상에서 어디가 틀렸는지를 알려 주면 계산식(Task 2)을 고친다.
 - 영상 40여 개가 있는 폴더에서 왼쪽 자료 칸의 대표 그림이 뜨는 속도.
+- 스윙 3초 움짤의 실제 파일 크기와 화질(기본 폭 360/640, 초당 15장이 맞는지), 화면의 예상 크기가 실제와 얼마나 다른지.
+- 대시보드가 GIF를 받는지, 크기 제한이 있는지, 폭이 다른 이미지와 GIF를 어떻게 보여 주는지.
