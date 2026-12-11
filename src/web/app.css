@@ -14,9 +14,9 @@ body,
 
 body {
   margin: 0;
-  background: var(--fog);
-  color: var(--ink);
-  font-family: var(--font-body);
+  background: var(--chrome);
+  color: var(--text);
+  font-family: var(--font);
   font-size: var(--fs-15);
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
@@ -60,7 +60,7 @@ ol {
 
 /* 키보드 초점: 블루 티 */
 :focus-visible {
-  outline: 2px solid var(--blue-tee);
+  outline: 2px solid var(--pick);
   outline-offset: 2px;
 }
 :focus:not(:focus-visible) {
@@ -420,59 +420,158 @@ ol {
   color: var(--ink-soft);
 }
 
-/* ---------- 편집 화면 ---------- */
+/* ---------- 편집 화면의 틀 ---------- */
 
 .editor {
   display: grid;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: 56px minmax(0, 1fr);
   height: 100%;
   min-width: 1100px;
+  background: var(--chrome);
+  color: var(--text);
 }
-.editor-head {
+.bar {
   display: flex;
   align-items: center;
-  gap: 20px;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--line);
+  gap: 10px;
+  padding: 0 14px 0 10px;
+  background: var(--chrome);
+  color: var(--text);
+  border-bottom: 1px solid var(--edge);
 }
-.editor-title {
-  flex: 1;
+.bar-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
   min-width: 0;
-  font-size: var(--fs-24);
+  font-size: var(--fs-15);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.bar-date {
+  color: var(--text-dim);
+  font-weight: 400;
+}
+.bar-place {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.save-state {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: 8px;
+  min-width: 0;
+  color: var(--text-dim);
+  font-size: var(--fs-13);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.editor-actions {
+.save-state::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--go);
+}
+.save-state.is-error {
+  color: #ff8f88;
+  font-weight: 600;
+}
+.save-state.is-error::before {
+  background: var(--danger);
+}
+.bar-actions {
   display: flex;
-  gap: 10px;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.bar-actions .btn-go {
+  margin-left: 10px;
 }
 .editor-error {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 12px;
-  padding: 32px 20px;
+  padding: 40px 32px;
+}
+.editor-error .error-line {
+  color: #ff8f88;
 }
 
-.editor-columns {
-  display: grid;
-  grid-template-columns: 312px minmax(0, 1fr) 320px;
+.editor-body {
+  position: relative;
+  display: flex;
   min-height: 0;
+}
+.tool-rail {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: 4px;
+  width: 64px;
+  padding: 10px 6px;
+  background: var(--chrome);
+}
+.rail-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 8px 0 6px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--fs-11);
+  cursor: pointer;
+}
+.rail-btn:hover:not(:disabled) {
+  background: var(--raise);
+  color: var(--text);
+}
+.rail-btn[aria-pressed='true'] {
+  background: var(--raise);
+  color: var(--text);
+}
+.rail-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.rail-gap {
+  flex: 1;
 }
 .col {
   min-height: 0;
   overflow-y: auto;
 }
-.col-assets {
+.assets {
+  flex: none;
+  width: 312px;
   overflow-x: hidden;
+  background: var(--panel);
+  border-left: 1px solid var(--edge);
 }
-.col + .col {
-  border-left: 1px solid var(--line);
+.stage {
+  flex: 1;
+  min-width: 0;
+  padding: 28px 28px 80px;
+  background: var(--canvas);
+  color: var(--ink);
 }
-.col-story,
+/* 임시 칸(계획 Task 6에서 없앤다) */
 .col-settings {
+  flex: none;
+  width: 300px;
   padding: 20px;
+  background: #f4f6f3;
+  color: var(--ink);
+  border-left: 1px solid var(--line);
 }
 .placeholder {
   color: var(--ink-soft);
@@ -1294,4 +1393,291 @@ ol {
   display: flex;
   gap: 10px;
   margin-top: 24px;
+}
+
+/* ==================== 스튜디오 화면의 공통 장치 ==================== */
+
+.icon {
+  flex: none;
+  display: block;
+}
+
+/* 도구 면 위의 단추 */
+.btn-ghost {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: var(--radius-control);
+  color: var(--text);
+  font-size: var(--fs-14);
+  font-weight: 500;
+}
+.btn-ghost:hover:not(:disabled) {
+  background: var(--raise);
+}
+.btn-ghost:disabled {
+  color: var(--text-dim);
+  opacity: 0.6;
+}
+.btn-go {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: var(--radius-control);
+  background: var(--go);
+  color: var(--on-go);
+  font-size: var(--fs-14);
+  font-weight: 700;
+}
+.btn-go:hover:not(:disabled) {
+  background: var(--go-deep);
+}
+.btn-go:disabled {
+  background: var(--raise);
+  color: var(--text-dim);
+}
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.icon-btn:hover:not(:disabled) {
+  background: var(--raise);
+}
+.icon-btn:disabled {
+  color: var(--text-dim);
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.icon-btn[aria-pressed='true'] {
+  background: var(--raise);
+  color: var(--go);
+}
+.icon-btn.is-danger:hover:not(:disabled) {
+  background: rgba(229, 83, 75, 0.16);
+  color: var(--danger);
+}
+
+/* 단추 묶음: 여러 개 가운데 하나 */
+.seg {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  border-radius: var(--radius-control);
+  background: var(--chrome);
+}
+.seg > button {
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--fs-13);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.seg > button:hover {
+  color: var(--text);
+}
+.seg > button[aria-pressed='true'] {
+  background: var(--raise);
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* 딱지: 회원 이름, 거르기 */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-13);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.chip:hover {
+  background: var(--raise);
+}
+.chip[aria-pressed='true'] {
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--chrome);
+  font-weight: 600;
+}
+
+/* 스위치: 체크 상자를 감추고 그린다 */
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  font-size: var(--fs-14);
+}
+.switch input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.switch-track {
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 20px;
+  border-radius: 10px;
+  background: var(--edge);
+}
+.switch-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text);
+  transition: transform 120ms ease;
+}
+.switch input:checked + .switch-track {
+  background: var(--go);
+}
+.switch input:checked + .switch-track::after {
+  transform: translateX(16px);
+  background: var(--on-go);
+}
+.switch input:focus-visible + .switch-track {
+  outline: 2px solid var(--pick);
+  outline-offset: 2px;
+}
+
+/* 도구 면 위의 입력 칸 */
+.field {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-control);
+  background: var(--raise);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-14);
+}
+.field::placeholder {
+  color: var(--text-dim);
+}
+.field:focus-visible {
+  outline-offset: 0;
+  border-color: var(--pick);
+}
+
+/* 뜨는 띠와 판 */
+.float {
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-float);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow-float);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .float {
+    animation: float-in 120ms ease-out;
+  }
+}
+@keyframes float-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .switch-track::after {
+    transition: none;
+  }
+}
+
+/* ---------- 움직임의 바탕 ---------- */
+
+button,
+.chip,
+.field {
+  transition: background-color var(--t-fast) ease, color var(--t-fast) ease, border-color var(--t-fast) ease,
+    transform 90ms ease, opacity var(--t-fast) ease;
+}
+button:active:not(:disabled) {
+  transform: scale(0.96);
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+/* 편집 화면이 열릴 때: 머리줄, 띠와 자료 칸, 작업 면이 차례로 */
+.editor > .bar {
+  animation: fade-in var(--t-slow) var(--ease-out) both;
+}
+.tool-rail,
+.assets {
+  animation: rise-in 240ms var(--ease-out) 60ms both;
+}
+.stage {
+  animation: fade-in 240ms var(--ease-out) 120ms both;
+}
+/* 저장 상태의 점: 저장하는 중에는 숨 쉬듯 */
+.save-state.is-busy::before {
+  animation: breathe 900ms ease-in-out infinite;
+}
+@keyframes breathe {
+  50% {
+    opacity: 0.25;
+    transform: scale(0.7);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 80ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 80ms !important;
+  }
+  button:active:not(:disabled) {
+    transform: none;
+  }
+  @keyframes rise-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes pop-in {
+    from {
+      opacity: 0;
+    }
+  }
 }

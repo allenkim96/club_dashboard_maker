@@ -16,11 +16,14 @@ export function useStory(activity: string): {
   undo(): void;
   redo(): void;
   error: string | null;
+  /** 보낸 명령이 답을 기다리는 중 */
+  busy: boolean;
 } {
   const [story, setStory] = useState<Story | null>(null);
   const [error, setError] = useState<string | null>(null);
   const current = useRef<Story | null>(null);
   const alive = useRef(true);
+  const [out, setOut] = useState(0);
 
   // rev는 늘기만 하므로, 늦게 도착한 옛 답은 버린다.
   const accept = useCallback((next: Story) => {
@@ -40,6 +43,7 @@ export function useStory(activity: string): {
     current.current = null;
     setStory(null);
     setError(null);
+    setOut(0);
     const load = () => api.story(activity).then(accept, (e: unknown) => {
       if (alive.current) setError(explain(e, current.current ? RETRY : '활동 목록에서 다시 고르세요'));
     });
@@ -54,10 +58,13 @@ export function useStory(activity: string): {
   }, [activity, accept]);
 
   const run = useCallback(async (cmd: Command) => {
+    setOut((n) => n + 1);
     try {
       accept(await api.command(activity, cmd));
     } catch (e) {
       fail(e);
+    } finally {
+      if (alive.current) setOut((n) => n - 1);
     }
   }, [activity, accept, fail]);
 
@@ -70,5 +77,5 @@ export function useStory(activity: string): {
   const undo = useCallback(() => step('undo'), [step]);
   const redo = useCallback(() => step('redo'), [step]);
 
-  return { story, run, undo, redo, error };
+  return { story, run, undo, redo, error, busy: out > 0 };
 }

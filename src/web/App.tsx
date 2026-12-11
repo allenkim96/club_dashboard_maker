@@ -4,10 +4,11 @@ import type { AssetInfo } from '../core/library';
 import type { Command } from '../core/commands';
 import type { AssetRef } from '../core/types';
 import { assetKey, type RenderCtx } from '../render/StoryView';
-import { ActivityPicker } from './ActivityPicker';
+import { ActivityPicker, splitActivityName } from './ActivityPicker';
 import { api, explain, type ConfigView } from './api';
 import { AssetPane, DRAG_TYPE } from './AssetPane';
 import { ExportDialog } from './ExportDialog';
+import { Icon } from './Icon';
 import { Inspector } from './Inspector';
 import { Setup } from './Setup';
 import { findSelection, isTextField, StoryPane, type Selection } from './StoryPane';
@@ -120,7 +121,7 @@ export function App(): React.JSX.Element {
 
 const NO_MEMBERS: string[] = [];
 
-/** 편집 화면의 틀: 위에 활동 이름과 저장, 아래에 자료 | 이야기 | 설정 세 칸. */
+/** 편집 화면의 틀: 위에 머리줄(활동 이름, 저장 상태, 되돌리기, 저장), 아래에 아이콘 띠 | 자료 칸 | 작업 면. */
 export function Editor(props: {
   activity: string;
   hasLogo: boolean;
@@ -132,7 +133,10 @@ export function Editor(props: {
   const members = props.members ?? NO_MEMBERS;
   const [assets, setAssets] = useState<AssetInfo[] | null>(null);
   const [assetError, setAssetError] = useState<string | null>(null);
-  const { story, run, undo, redo, error } = useStory(activity);
+  const { story, run, undo, redo, error, busy } = useStory(activity);
+  const [assetsOpen, setAssetsOpen] = useState(true);
+  const [writeKey, setWriteKey] = useState(0);
+  const { date, place } = splitActivityName(activity);
   const [selected, setSelected] = useState<Selection>(null);
   const [pending, setPending] = useState<AssetRef[]>([]);
   const [clearPick, setClearPick] = useState(0);
@@ -217,15 +221,30 @@ export function Editor(props: {
 
   return (
     <div className="editor">
-      <header className="editor-head">
-        <button type="button" className="btn btn-quiet" onClick={props.onBack}>활동 목록</button>
-        <h1 className="display editor-title">{activity}</h1>
-        <div className="editor-actions">
-          <button type="button" className="btn btn-quiet" onClick={props.onOpenSetup}>설정</button>
+      <header className="bar">
+        <button type="button" className="icon-btn" aria-label="활동 목록" title="활동 목록" onClick={props.onBack}>
+          <Icon name="back" size={20} />
+        </button>
+        <h1 className="bar-title" aria-label={activity} title={activity}>
+          {date !== null && <span className="bar-date num">{date}</span>}
+          <span className="bar-place">{place}</span>
+        </h1>
+        {!fatal && (
+          <p className={`save-state${error ? ' is-error' : busy ? ' is-busy' : ''}`} role={error ? 'alert' : 'status'}>
+            {error ?? (busy ? '저장하는 중' : '모두 저장됨')}
+          </p>
+        )}
+        <div className="bar-actions">
+          <button type="button" className="icon-btn" aria-label="되돌리기" title="되돌리기 (Ctrl+Z)" disabled={story === null} onClick={undo}>
+            <Icon name="undo" />
+          </button>
+          <button type="button" className="icon-btn" aria-label="다시 하기" title="다시 하기 (Ctrl+Y)" disabled={story === null} onClick={redo}>
+            <Icon name="redo" />
+          </button>
           <button
             ref={saveButton}
             type="button"
-            className="btn btn-primary"
+            className="btn btn-go"
             disabled={story === null || story.blocks.length === 0}
             onClick={() => setExporting(true)}
           >
@@ -246,19 +265,35 @@ export function Editor(props: {
       {fatal ? (
         <div className="editor-error">
           <p className="error-line" role="alert">{fatal}</p>
-          <button type="button" className="btn btn-quiet" onClick={props.onBack}>활동 목록</button>
+          <button type="button" className="btn btn-ghost" onClick={props.onBack}>활동 목록으로</button>
         </div>
       ) : (
-        <div className="editor-columns">
-          <aside className="col col-assets">
-            {assets === null ? (
-              <p className="pane-empty">사진을 읽는 중입니다.</p>
-            ) : (
-              <AssetPane activity={activity} assets={assets} used={used} onSelectionChange={setPending} clearKey={clearPick} />
-            )}
-          </aside>
-          <main className="col col-story" data-slot="story" aria-label="이야기">
-            {error && <p className="error-line story-error" role="alert">{error}</p>}
+        <div className="editor-body">
+          <nav className="tool-rail" aria-label="도구">
+            <button type="button" className="rail-btn" aria-pressed={assetsOpen} onClick={() => setAssetsOpen((v) => !v)}>
+              <Icon name="image" size={20} />
+              <span>자료</span>
+            </button>
+            <button type="button" className="rail-btn" disabled={story === null} onClick={() => setWriteKey((n) => n + 1)}>
+              <Icon name="type" size={20} />
+              <span>글</span>
+            </button>
+            <span className="rail-gap" />
+            <button type="button" className="rail-btn" onClick={props.onOpenSetup}>
+              <Icon name="gear" size={20} />
+              <span>설정</span>
+            </button>
+          </nav>
+          {assetsOpen && (
+            <aside className="assets col">
+              {assets === null ? (
+                <p className="pane-empty">사진을 읽는 중입니다.</p>
+              ) : (
+                <AssetPane activity={activity} assets={assets} used={used} onSelectionChange={setPending} clearKey={clearPick} />
+              )}
+            </aside>
+          )}
+          <main className="stage col" data-slot="story" aria-label="이야기">
             {story === null || assets === null ? (
               <p className="pane-empty" aria-busy="true">이야기를 읽는 중입니다.</p>
             ) : (
@@ -271,13 +306,13 @@ export function Editor(props: {
                 pendingAssets={pending}
                 onPlaced={placed}
                 preview={preview}
+                writeKey={writeKey}
               />
             )}
           </main>
-          <aside className="col col-settings" data-slot="settings" aria-label="블록 설정">
-            {story === null ? (
-              <p className="placeholder">블록을 고르면 여기에서 설정을 바꿉니다.</p>
-            ) : (
+          {/* 임시: 도구 띠(계획 Task 6)가 생기면 없앤다 */}
+          {story !== null && live !== null && (
+            <aside className="col col-settings" data-slot="settings" aria-label="블록 설정">
               <Inspector
                 story={story}
                 selected={live}
@@ -287,8 +322,8 @@ export function Editor(props: {
                 onPreview={setPreview}
                 assets={ctx.assets}
               />
-            )}
-          </aside>
+            </aside>
+          )}
         </div>
       )}
     </div>

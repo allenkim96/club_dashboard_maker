@@ -131,6 +131,8 @@ export function StoryPane(props: {
   onPlaced?(): void;
   /** 설정 칸에서 끄는 중인 값. 답이 올 때까지 종이에 얹어 보여 준다. */
   preview?: Command | null;
+  /** 바뀔 때마다 고른 블록 아래(없으면 맨 끝)에 글 쓰기 칸을 연다 */
+  writeKey?: number;
 }): React.JSX.Element {
   const { story, ctx, run, onSelect } = props;
   const root = useRef<HTMLDivElement>(null);
@@ -266,6 +268,17 @@ export function StoryPane(props: {
     if (paragraphs.length === 0) void run({ type: 'removeBlock', blockId: e.blockId });
     else if (paragraphs.join('\n\n') !== block.paragraphs.join('\n\n')) void run({ type: 'updateText', blockId: e.blockId, paragraphs });
   }, [run, story.blocks]);
+
+  // ---------- 아이콘 띠의 '글': 고른 블록 아래, 없으면 맨 끝에 쓴다 ----------
+  const writeAt = useRef({ selectedIndex, count: editable.length });
+  writeAt.current = { selectedIndex, count: editable.length };
+  const seenWrite = useRef(props.writeKey);
+  useEffect(() => {
+    if (props.writeKey === seenWrite.current) return;
+    seenWrite.current = props.writeKey;
+    const { selectedIndex: i, count } = writeAt.current;
+    setEntry({ kind: 'insert', at: i >= 0 ? i + 1 : count });
+  }, [props.writeKey]);
 
   // ---------- 키보드: 지우기, 옮기기, 글자 옮기기, 고른 것 풀기 ----------
   function nudgeLabel(sel: NonNullable<Selection>, label: Label, dx: number, dy: number) {

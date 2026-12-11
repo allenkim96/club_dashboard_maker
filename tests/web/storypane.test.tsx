@@ -354,13 +354,13 @@ describe('Editor with useStory', () => {
     storyFn.mockResolvedValue(without);
     act(() => fireRev(5));
     await waitFor(() => expect(document.querySelector('section[data-block-id="p1"]')).toBeNull());
-    expect(screen.getByText('블록을 고르면 여기에서 설정을 바꿉니다.')).toBeTruthy();
+    expect(document.querySelector('[data-slot="settings"]')).toBeNull();
 
     // 되돌려서 묶음이 다시 생겨도 예전 고른 것이 살아나지 않는다.
     storyFn.mockResolvedValue(story(6));
     act(() => fireRev(6));
     await waitFor(() => expect(document.querySelector('section[data-block-id="p1"]')).toBeTruthy());
-    expect(screen.getByText('블록을 고르면 여기에서 설정을 바꿉니다.')).toBeTruthy();
+    expect(document.querySelector('[data-slot="settings"]')).toBeNull();
     expect(document.querySelector('.mark-selected')).toBeNull();
   });
 
