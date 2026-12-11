@@ -24,7 +24,8 @@ const TOO_LONG = '2분보다 긴 영상은 펼칠 수 없습니다. 필요한 �
 const NOT_VIDEO = '영상을 읽을 수 없습니다. 파일이 깨졌거나 영상이 아닙니다.';
 const OUT_OF_RANGE = '영상 길이를 벗어난 프레임은 볼 수 없습니다.';
 const CUT_COUNT = '컷은 한 번에 1~6개까지 뽑을 수 있습니다.';
-const CUT_RANGE = '영상 길이를 벗어난 컷입니다.';
+/** 영상에 없는 프레임을 고른 요청(컷, 움짤 구간)에 쓰는 문장. */
+export const CUT_RANGE = '영상 길이를 벗어난 컷입니다.';
 const CUT_DUPLICATE = '같은 프레임을 두 번 고를 수 없습니다. 다른 프레임을 고르세요.';
 const CUT_UNSAVED = '컷을 저장하지 못했습니다. 다시 시도하세요.';
 
@@ -40,14 +41,14 @@ const CUT_QUALITY = 2; // mjpeg -q:v: 2가 가장 좋은 쪽(기본 qmin)이다.
  * 미리보기 프레임 번호의 정의. 입력은 자르지 않고(-ss 없음), 자동 회전을 켠 채 첫 영상 스트림을 풀어
  * 이 필터를 맨 앞에 둔다. n번째로 나온 프레임이 프레임 n(0부터)이다. 원본 크기 컷도 같은 앞부분에 select를 붙여 고른다.
  */
-const FRAME_CHAIN = `fps=${PREVIEW_FPS}`;
+export const FRAME_CHAIN = `fps=${PREVIEW_FPS}`;
 
 const cacheRoot = () => path.join(userDir(), 'cache', 'video');
 const cacheRoots = () => ({ clubRoot: userDir(), activityDir: userDir() });
 const sheetFile = (key: string) => path.join(cacheRoot(), key, 'sheet.json');
 const frameFile = (key: string, index: number) => path.join(cacheRoot(), key, `f-${String(index + 1).padStart(5, '0')}.jpg`);
 const posterFile = (key: string) => path.join(cacheRoot(), `poster-${key}.jpg`);
-const TEMP_PREFIX = '.tmp-';
+export const TEMP_PREFIX = '.tmp-';
 
 async function videoKey(absPath: string): Promise<string> {
   const st = await fs.stat(absPath);
@@ -127,7 +128,7 @@ class MonoY4mReader {
 
 const frameName = /^f-(\d{5})\.jpg$/;
 
-async function renameWithRetry(from: string, to: string): Promise<void> {
+export async function renameWithRetry(from: string, to: string): Promise<void> {
   // Windows에서는 방금 쓴 파일을 다른 프로그램(백신, 색인)이 잠깐 잡고 있어 이름 바꾸기가 실패할 수 있다.
   for (let attempt = 0; ; attempt++) {
     try {
@@ -247,6 +248,11 @@ export async function openVideo(absPath: string): Promise<VideoSheet> {
   }
 }
 
+/** 이번 실행에서 이미 펼친 영상이면 그 시트, 아니면 openVideo(캐시가 있으면 ffmpeg을 돌리지 않는다). */
+export async function videoSheet(absPath: string): Promise<VideoSheet> {
+  return opened.get(await videoKey(absPath)) ?? openVideo(absPath);
+}
+
 /** 미리보기 프레임 index(0부터)의 JPEG. */
 export async function previewFrame(absPath: string, index: number): Promise<Buffer> {
   const key = await videoKey(absPath);
@@ -271,8 +277,12 @@ export type CutFile = { src: AssetRef; t: number; width: number; height: number 
  * 절대 경로는 넣지 않는다(다른 PC에서는 같은 드라이브 폴더가 다른 드라이브 문자에 붙는다).
  */
 function cutName(video: AssetRef, st: { size: number; mtimeMs: number }, frame: number): string {
-  const hash = crypto.createHash('sha1').update(JSON.stringify([video.root, video.path, st.size, st.mtimeMs])).digest('hex').slice(0, 6);
-  return `${path.posix.parse(video.path).name}-${hash}-f${String(frame).padStart(5, '0')}.jpg`;
+  return `${path.posix.parse(video.path).name}-${videoNameHash(video, st)}-f${String(frame).padStart(5, '0')}.jpg`;
+}
+
+/** 영상에서 만든 파일(컷, 움짤) 이름에 넣는 6자 해시: root, 상대 경로, 바이트 수, 고친 시각. */
+export function videoNameHash(video: AssetRef, st: { size: number; mtimeMs: number }): string {
+  return crypto.createHash('sha1').update(JSON.stringify([video.root, video.path, st.size, st.mtimeMs])).digest('hex').slice(0, 6);
 }
 
 /** 쓸 수 있는 컷이면 크기, 없거나 비었거나 그림으로 읽히지 않으면(동기화 충돌, 깨진 파일) null. */
@@ -329,7 +339,7 @@ export async function extractCuts(roots: Roots, video: AssetRef, frames: number[
   if (!frames.every((f) => Number.isInteger(f) && f >= 0)) throw new VideoError(CUT_RANGE);
   if (new Set(frames).size !== frames.length) throw new VideoError(CUT_DUPLICATE);
   const abs = resolveAsset(video, roots);
-  const sheet = opened.get(await videoKey(abs)) ?? await openVideo(abs);
+  const sheet = await videoSheet(abs);
   if (frames.some((f) => f >= sheet.frameCount)) throw new VideoError(CUT_RANGE);
 
   const dir = cutsDir(roots.activityDir);

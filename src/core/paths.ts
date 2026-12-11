@@ -20,6 +20,11 @@ export function cutsDir(activityDir: string): string {
   return path.join(toolDir(activityDir), '컷');
 }
 
+/** 영상 구간으로 만든 움짤(GIF)이 모이는 곳. */
+export function gifsDir(activityDir: string): string {
+  return path.join(toolDir(activityDir), '움짤');
+}
+
 export function outputDir(activityDir: string): string {
   return path.join(path.resolve(activityDir), '등록');
 }
