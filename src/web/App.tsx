@@ -6,6 +6,7 @@ import { assetKey, type RenderCtx } from '../render/StoryView';
 import { ActivityPicker } from './ActivityPicker';
 import { api, explain, type ConfigView } from './api';
 import { AssetPane } from './AssetPane';
+import { ExportDialog } from './ExportDialog';
 import { Inspector } from './Inspector';
 import { Setup } from './Setup';
 import { findSelection, isTextField, StoryPane, type Selection } from './StoryPane';
@@ -113,6 +114,8 @@ export function Editor(props: {
   const [clearPick, setClearPick] = useState(0);
   const [preview, setPreview] = useState<Command | null>(null);
   const logoVersion = useRef(Date.now());
+  const [exporting, setExporting] = useState(false);
+  const saveButton = useRef<HTMLButtonElement>(null);
 
   // 고른 것이 문서에서 사라지면(되돌리기, 지우기, 바깥 변경) 고른 것을 푼다.
   const live = story !== null && findSelection(story, selected) !== null ? selected : null;
@@ -136,6 +139,7 @@ export function Editor(props: {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || isTextField(e.target)) return;
+      if (e.target instanceof Element && e.target.closest('dialog')) return; // 저장 대화 상자가 떠 있는 동안은 이야기를 바꾸지 않는다
       const key = e.key.toLowerCase();
       if (key === 'z' && !e.shiftKey) {
         e.preventDefault();
@@ -171,12 +175,26 @@ export function Editor(props: {
         <h1 className="display editor-title">{activity}</h1>
         <div className="editor-actions">
           <button type="button" className="btn btn-quiet" onClick={props.onOpenSetup}>설정</button>
-          {/* Task 12: 저장 대화 상자를 연다 */}
-          <button type="button" className="btn btn-primary" disabled title="다음 단계에서 지원">
+          <button
+            ref={saveButton}
+            type="button"
+            className="btn btn-primary"
+            disabled={story === null || story.blocks.length === 0}
+            onClick={() => setExporting(true)}
+          >
             긴 이미지로 저장
           </button>
         </div>
       </header>
+      {exporting && (
+        <ExportDialog
+          activity={activity}
+          onClose={() => {
+            setExporting(false);
+            saveButton.current?.focus();
+          }}
+        />
+      )}
 
       {fatal ? (
         <div className="editor-error">
