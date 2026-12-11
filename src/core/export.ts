@@ -5,6 +5,7 @@ import { chromium, type Browser, type Page, type Route } from 'playwright-core';
 import sharp from 'sharp';
 import { renderStoryHtml } from '../render/html';
 import { assetKey, type RenderCtx } from '../render/StoryView';
+import { indexAssets } from './assetIndex';
 import { readClub } from './config';
 import { listAssets } from './library';
 import { assertWritable, clubToolDir, outputDir, resolveAsset, userDir, type Roots } from './paths';
@@ -94,9 +95,10 @@ async function waitForAssets(page: Page): Promise<void> {
 }
 
 async function renderContext(story: Story, roots: Roots): Promise<{ story: Story; ctx: RenderCtx; allowed: Map<string, AssetRef> }> {
-  const assets = new Map((await listAssets(roots.activityDir)).map((a) => [assetKey(a.ref), a]));
+  const list = await listAssets(roots.activityDir);
+  const assets = indexAssets(list); // 내용이 같은 복사본의 경로로도 찾는다
   const allowed = new Map<string, AssetRef>();
-  for (const a of assets.values()) allowed.set(assetKey(a.ref), a.ref);
+  for (const a of list) for (const r of [a.ref, ...a.aliases]) allowed.set(assetKey(r), r);
 
   let logoUrl: string | null = null;
   const club = await readClub(roots.clubRoot);

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import exifr from 'exifr';
@@ -30,12 +31,17 @@ async function cacheFile(absPath: string, variant: string, ext: string): Promise
   return { file: path.join(userDir(), 'cache', `${key}${ext}`), mtimeMs: st.mtimeMs };
 }
 
+/** 캐시는 있으면 좋은 것이다: 쓰지 못해도(디스크, 권한, 잠금) 오류를 내지 않고 넘어간다. */
 async function writeCache(file: string, data: Buffer | string): Promise<void> {
-  assertWritable(file, cacheRoots());
-  await fs.mkdir(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  await fs.writeFile(tmp, data);
-  await fs.rename(tmp, file);
+  try {
+    assertWritable(file, cacheRoots());
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(tmp, data);
+    await fs.rename(tmp, file);
+  } catch {
+    await fs.rm(tmp, { force: true }).catch(() => undefined);
+  }
 }
 
 async function readCache(file: string): Promise<Buffer | null> {
@@ -99,6 +105,35 @@ export async function imageInfo(absPath: string): Promise<ImageInfo> {
   const info = await measure(absPath);
   await writeCache(file, JSON.stringify(info));
   return info;
+}
+
+/** 영상은 앞부분만 비교한다(바이트 수와 함께). 같은 크기의 긴 영상을 통째로 읽지 않는다. */
+export const VIDEO_HASH_BYTES = 1024 * 1024;
+
+function hashStream(absPath: string, limit: number | null): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha1');
+    const stream = limit === null
+      ? fsSync.createReadStream(absPath)
+      : fsSync.createReadStream(absPath, { start: 0, end: limit - 1 });
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', reject);
+    stream.on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
+/**
+ * 파일 내용의 해시. 사진은 파일 전체를, 영상은 앞 1 MB와 바이트 수를 스트림으로 읽는다.
+ * 결과는 (경로, 바이트 수, 수정 시각)을 키로 캐시에 둔다.
+ */
+export async function contentHash(absPath: string, kind: 'photo' | 'video'): Promise<string> {
+  const { file } = await cacheFile(absPath, `hash-${kind}`, '.txt');
+  const hit = (await readCache(file))?.toString('utf8');
+  if (hit && /^[0-9a-f]{40}(:\d+)?$/.test(hit)) return hit;
+  const size = (await fs.stat(absPath)).size;
+  const digest = kind === 'video' ? `${await hashStream(absPath, VIDEO_HASH_BYTES)}:${size}` : await hashStream(absPath, null);
+  await writeCache(file, digest);
+  return digest;
 }
 
 export async function thumbnail(absPath: string, size: 320 | 1600): Promise<Buffer> {

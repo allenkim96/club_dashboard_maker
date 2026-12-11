@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { indexAssets } from '../core/assetIndex';
 import type { AssetInfo } from '../core/library';
 import type { Command } from '../core/commands';
 import type { AssetRef } from '../core/types';
@@ -124,14 +125,26 @@ export function Editor(props: {
   }, [story, selected, live]);
   const placed = useCallback(() => setClearPick((n) => n + 1), []);
 
+  // 사진 목록은 처음에 한 번, 그리고 창으로 돌아올 때마다(폴더에 사진을 더 넣었을 수 있다)다시 읽는다.
   useEffect(() => {
     let alive = true;
-    api.assets(activity).then(
-      (a) => alive && setAssets(a),
-      (e: unknown) => alive && setAssetError(explain(e, '활동 목록에서 다시 고르세요')),
-    );
+    let loaded = false;
+    const load = () => {
+      api.assets(activity).then(
+        (a) => {
+          if (!alive) return;
+          loaded = true;
+          setAssets(a);
+        },
+        // 처음 읽기만 편집 화면을 막는다. 다시 읽기가 실패하면 있던 목록을 그대로 둔다.
+        (e: unknown) => alive && !loaded && setAssetError(explain(e, '활동 목록에서 다시 고르세요')),
+      );
+    };
+    load();
+    window.addEventListener('focus', load);
     return () => {
       alive = false;
+      window.removeEventListener('focus', load);
     };
   }, [activity]);
 
@@ -153,17 +166,28 @@ export function Editor(props: {
     return () => document.removeEventListener('keydown', onKey);
   }, [undo, redo]);
 
+  // 내용이 같은 복사본의 경로로도 사진을 찾는다(내보내기와 같은 표).
+  const assetIndex = useMemo(() => indexAssets(assets ?? []), [assets]);
+
+  // 이야기가 복사본을 가리켜도 목록에 남은 사진에 "사용됨"을 붙인다.
   const used = useMemo(() => {
     const keys = new Set<string>();
-    for (const b of story?.blocks ?? []) if (b.type === 'photos') for (const it of b.items) keys.add(assetKey(it.src));
+    for (const b of story?.blocks ?? []) {
+      if (b.type !== 'photos') continue;
+      for (const it of b.items) {
+        keys.add(assetKey(it.src));
+        const a = assetIndex.get(assetKey(it.src));
+        if (a) keys.add(assetKey(a.ref));
+      }
+    }
     return keys;
-  }, [story]);
+  }, [story, assetIndex]);
 
   const ctx = useMemo<RenderCtx>(() => ({
-    assets: new Map((assets ?? []).map((a) => [assetKey(a.ref), a])),
+    assets: assetIndex,
     urlFor: (ref) => api.imageUrl(activity, ref, 1600),
     logoUrl: hasLogo ? api.logoUrl(logoVersion.current) : null,
-  }), [assets, activity, hasLogo]);
+  }), [assetIndex, activity, hasLogo]);
 
   // 처음 읽기에 실패했을 때만 편집 화면 대신 오류를 보여 준다. 그 뒤의 실패는 한 줄로 알린다.
   const fatal = assetError ?? (story === null ? error : null);

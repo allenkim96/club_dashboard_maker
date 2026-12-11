@@ -16,7 +16,7 @@ import { StoryPane, type Selection } from '../../src/web/StoryPane';
 const ACTIVITY = '20260524 베르힐 영종 CC';
 const ref = (p: string): AssetRef => ({ root: 'activity', path: p });
 const photo = (name: string, w: number, h: number, takenAt: number | null): AssetInfo => ({
-  ref: ref(name), kind: 'photo', name, bytes: 10, width: w, height: h, takenAt, topLuma: 0.5,
+  ref: ref(name), aliases: [], kind: 'photo', name, bytes: 10, width: w, height: h, takenAt, topLuma: 0.5,
 });
 const assets = [photo('사진 1.jpg', 1600, 1200, 1000), photo('사진 2.jpg', 900, 1600, 2000), photo('사진 3.jpg', 1200, 1200, null)];
 

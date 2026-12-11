@@ -1,6 +1,8 @@
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { listActivities, listAssets } from '../../src/core/library';
 import { outputDir, resolveAsset, toolDir } from '../../src/core/paths';
 import { makeClub } from '../helpers/fixtures';
@@ -91,12 +93,121 @@ test('dedupes identical files', async () => {
   await fs.writeFile(path.join(activityDir, '등록', 'A copy.jpg'), bytes);
   const list = await listAssets(activityDir);
   expect(list.map((a) => a.ref.path)).toEqual(['20260508_194652.jpg']);
+  expect(list[0]!.aliases.map((r) => r.path).sort()).toEqual(['KakaoTalk_20260629_164744669_11.jpg', '등록/A copy.jpg'].sort());
+  expect(list[0]!.aliases.every((r) => r.root === 'activity')).toBe(true);
 
-  // 폴더 최상위 우선, 그다음 이름순: 하위 폴더의 복사본(A copy)보다 최상위 파일이 남고, 최상위끼리는 이름이 앞선 것이 남는다
+  // 폴더 최상위 우선, 그다음 짧은 이름: 하위 폴더의 복사본(A copy)보다 최상위 파일이 남고, 최상위끼리는 이름이 짧은 것이 남는다
   await fs.rm(path.join(activityDir, '20260508_194652.jpg'));
   await fs.writeFile(path.join(activityDir, 'Z last.jpg'), bytes);
   const again = await listAssets(activityDir);
-  expect(again.map((a) => a.ref.path)).toEqual(['KakaoTalk_20260629_164744669_11.jpg']);
+  expect(again.map((a) => a.ref.path)).toEqual(['Z last.jpg']);
+  expect(again[0]!.aliases.map((r) => r.path).sort()).toEqual(['KakaoTalk_20260629_164744669_11.jpg', '등록/A copy.jpg'].sort());
+});
+
+test('a re-downloaded copy keeps the original name and lists the copy as an alias', async () => {
+  const c = await makeClub({ photos: [{ name: 'foo.jpg', width: 40, height: 30, color: '#654321' }] });
+  cleanups.push(c.cleanup);
+  const { activityDir } = c.roots;
+  await fs.copyFile(path.join(activityDir, 'foo.jpg'), path.join(activityDir, 'foo (1).jpg'));
+  await fs.copyFile(path.join(activityDir, 'foo.jpg'), path.join(activityDir, 'foo (2).jpg'));
+  const list = await listAssets(activityDir);
+  expect(list).toHaveLength(1);
+  expect(list[0]!.ref.path).toBe('foo.jpg');
+  expect(list[0]!.aliases).toEqual([{ root: 'activity', path: 'foo (1).jpg' }, { root: 'activity', path: 'foo (2).jpg' }]);
+  // 같은 이름 길이면 이름순
+  const d2 = await makeClub({ photos: [{ name: 'b.jpg', width: 40, height: 30, color: '#123123' }] });
+  cleanups.push(d2.cleanup);
+  await fs.copyFile(path.join(d2.roots.activityDir, 'b.jpg'), path.join(d2.roots.activityDir, 'a.jpg'));
+  expect((await listAssets(d2.roots.activityDir)).map((a) => [a.ref.path, a.aliases.map((r) => r.path)])).toEqual([['a.jpg', ['b.jpg']]]);
+});
+
+test('files with no copy have empty aliases', async () => {
+  const c = await makeClub({ photos: [{ name: 'only.jpg', width: 40, height: 30, color: '#111111' }] });
+  cleanups.push(c.cleanup);
+  expect((await listAssets(c.roots.activityDir))[0]!.aliases).toEqual([]);
+});
+
+test('content hashes are cached by path, size and time, and read as a stream', async () => {
+  const c = await makeClub({ photos: [{ name: 'foo.jpg', width: 400, height: 300, color: '#345678' }] });
+  cleanups.push(c.cleanup);
+  const { activityDir } = c.roots;
+  const copy = path.join(activityDir, 'foo (1).jpg');
+  await fs.copyFile(path.join(activityDir, 'foo.jpg'), copy);
+  const reads = vi.spyOn(fs, 'readFile');
+  const streams = vi.spyOn(fsSync, 'createReadStream');
+  try {
+    await listAssets(activityDir);
+    const streamed = () => streams.mock.calls.map((call) => path.basename(String(call[0])));
+    expect(streamed().sort()).toEqual(['foo (1).jpg', 'foo.jpg']);
+    // 해시를 위해 파일 전체를 메모리로 읽지 않는다(복사본은 해시만 하고 설명하지 않는다).
+    expect(reads.mock.calls.some((call) => String(call[0]) === copy)).toBe(false);
+    streams.mockClear();
+    reads.mockClear();
+    const again = await listAssets(activityDir);
+    expect(again.map((a) => a.ref.path)).toEqual(['foo.jpg']);
+    expect(streams).not.toHaveBeenCalled();
+    const photoFiles = [path.join(activityDir, 'foo.jpg'), copy];
+    expect(reads.mock.calls.some((call) => photoFiles.includes(String(call[0])))).toBe(false);
+    // 파일이 바뀌면(시간이 달라지면) 다시 계산한다.
+    await fs.utimes(copy, new Date(2020, 0, 1), new Date(2020, 0, 1));
+    await listAssets(activityDir);
+    expect(streamed()).toEqual(['foo (1).jpg']);
+  } finally {
+    reads.mockRestore();
+    streams.mockRestore();
+  }
+});
+
+test('videos are compared by their first 1 MB and byte size', async () => {
+  const c = await makeClub();
+  cleanups.push(c.cleanup);
+  const { activityDir } = c.roots;
+  const head = Buffer.alloc(1024 * 1024, 7);
+  await fs.writeFile(path.join(activityDir, 'clip.mp4'), Buffer.concat([head, Buffer.alloc(2 * 1024 * 1024, 1)]));
+  await fs.writeFile(path.join(activityDir, 'clip (1).mp4'), Buffer.concat([head, Buffer.alloc(2 * 1024 * 1024, 2)]));
+  await fs.writeFile(path.join(activityDir, 'other.mp4'), Buffer.concat([Buffer.alloc(1024 * 1024, 9), Buffer.alloc(2 * 1024 * 1024, 1)]));
+  const streams = vi.spyOn(fsSync, 'createReadStream');
+  try {
+    const list = await listAssets(activityDir);
+    expect(list.map((a) => [a.ref.path, a.aliases.map((r) => r.path)]).sort()).toEqual([['clip.mp4', ['clip (1).mp4']], ['other.mp4', []]]);
+    for (const call of streams.mock.calls) expect(call[1]).toMatchObject({ start: 0, end: 1024 * 1024 - 1 });
+  } finally {
+    streams.mockRestore();
+  }
+});
+
+test('an unreadable subfolder is skipped, not thrown', async () => {
+  const c = await makeClub({ photos: [{ name: 'ok.jpg', width: 40, height: 30, color: '#123456' }] });
+  cleanups.push(c.cleanup);
+  const bad = path.join(c.roots.activityDir, '잠긴 폴더');
+  await fs.mkdir(bad);
+  const realReaddir = fs.readdir;
+  const spy = vi.spyOn(fs, 'readdir').mockImplementation((async (p: unknown, opts: unknown) => {
+    if (String(p) === bad) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    return (realReaddir as (a: unknown, b: unknown) => Promise<unknown>)(p, opts);
+  }) as typeof fs.readdir);
+  try {
+    expect((await listAssets(c.roots.activityDir)).map((a) => a.name)).toEqual(['ok.jpg']);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test('a failed cache write does not drop the photo', async () => {
+  const c = await makeClub({ photos: [{ name: 'ok.jpg', width: 40, height: 30, color: '#123456' }] });
+  cleanups.push(c.cleanup);
+  const before = process.env.CLUB_POST_MAKER_HOME;
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), '캐시 막힘 '));
+  await fs.writeFile(path.join(home, 'cache'), '폴더가 아니라 파일'); // cache 폴더를 만들 수 없다
+  process.env.CLUB_POST_MAKER_HOME = home;
+  try {
+    const list = await listAssets(c.roots.activityDir);
+    expect(list.map((a) => a.name)).toEqual(['ok.jpg']);
+    expect(list[0]).toMatchObject({ width: 40, height: 30 });
+  } finally {
+    process.env.CLUB_POST_MAKER_HOME = before;
+    await fs.rm(home, { recursive: true, force: true });
+  }
 });
 
 test('unreadable image is skipped, not thrown', async () => {

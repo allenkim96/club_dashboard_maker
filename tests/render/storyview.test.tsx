@@ -8,7 +8,7 @@ import { renderStoryHtml } from '../../src/render/html';
 
 const ref = (p: string): AssetRef => ({ root: 'activity', path: p });
 const info = (p: string, width: number, height: number, topLuma: number | null = 0.5): AssetInfo => ({
-  ref: ref(p), kind: 'photo', name: p, bytes: 1, width, height, takenAt: null, topLuma,
+  ref: ref(p), aliases: [], kind: 'photo', name: p, bytes: 1, width, height, takenAt: null, topLuma,
 });
 const item = (id: string, p: string, extra: Partial<PhotoItem> = {}): PhotoItem => ({
   id, src: ref(p), focus: { x: 0.5, y: 0.5 }, labels: [], ...extra,

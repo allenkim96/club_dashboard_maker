@@ -10,10 +10,10 @@ import { AssetPane, DRAG_TYPE } from '../../src/web/AssetPane';
 const ACTIVITY = '20260524 베르힐 영종 CC';
 const ref = (p: string): AssetRef => ({ root: 'activity', path: p });
 const photo = (name: string, takenAt: number): AssetInfo => ({
-  ref: ref(name), kind: 'photo', name, bytes: 10, width: 400, height: 300, takenAt, topLuma: 0.5,
+  ref: ref(name), aliases: [], kind: 'photo', name, bytes: 10, width: 400, height: 300, takenAt, topLuma: 0.5,
 });
 const video = (name: string, takenAt: number): AssetInfo => ({
-  ref: ref(name), kind: 'video', name, bytes: 10, width: 0, height: 0, takenAt, topLuma: null,
+  ref: ref(name), aliases: [], kind: 'video', name, bytes: 10, width: 0, height: 0, takenAt, topLuma: null,
 });
 
 // 서버가 주는 순서(찍은 시간 순) 그대로

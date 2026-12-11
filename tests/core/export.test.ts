@@ -216,6 +216,16 @@ describe('shootBlocks', () => {
     expect(withLogo.map((x) => x.blockId)).toEqual(['l', 't1']);
   }, 60_000);
 
+  test('a story photo that points at a duplicate copy is drawn, not shown as missing', async () => {
+    const c = await club({ photos: [{ name: 'foo.jpg', width: 1600, height: 1200, color: '#ff0000' }] });
+    await fs.copyFile(path.join(c.roots.activityDir, 'foo.jpg'), path.join(c.roots.activityDir, 'foo (1).jpg'));
+    expect((await listAssets(c.roots.activityDir)).map((a) => a.ref.path)).toEqual(['foo.jpg']); // 복사본은 목록에서 빠진다
+    const s = story([{ id: 'p1', type: 'photos', layout: 'auto', items: [item('i1', 'foo (1).jpg')] }]);
+    const [x] = await shootBlocks(s, c.roots);
+    expect(x!.height).toBe(computeLayout([4 / 3], 'auto', 1200).height + 24);
+    expect(near(await pixel(x!.png, 600, 12 + 450), [255, 0, 0])).toBe(true);
+  }, 60_000);
+
   test('missing photo still exports with placeholder', async () => {
     const c = await club();
     const s = story([{ id: 'p1', type: 'photos', layout: 'auto', items: [item('i1', '없는 사진.jpg')] }]);

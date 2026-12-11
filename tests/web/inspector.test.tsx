@@ -12,7 +12,7 @@ import { StoryPane, type Selection } from '../../src/web/StoryPane';
 
 const ref = (p: string): AssetRef => ({ root: 'activity', path: p });
 const photo = (name: string, w: number, h: number): AssetInfo => ({
-  ref: ref(name), kind: 'photo', name, bytes: 10, width: w, height: h, takenAt: null, topLuma: 0.5,
+  ref: ref(name), aliases: [], kind: 'photo', name, bytes: 10, width: w, height: h, takenAt: null, topLuma: 0.5,
 });
 const assets = [photo('가로.jpg', 1600, 1200), photo('세로.jpg', 900, 1600)];
 const ctx: RenderCtx = {

@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { afterEach, expect, test } from 'vitest';
@@ -93,4 +94,20 @@ test('thumbnail fits 320, is never enlarged, and is cached', async () => {
   const small = await one({ name: 'small.jpg', width: 100, height: 50, color: '#4080c0' });
   const m2 = await sharp(await thumbnail(small, 1600)).metadata();
   expect([m2.width, m2.height]).toEqual([100, 50]);
+});
+
+test('info and thumbnail still answer when the cache cannot be written', async () => {
+  const f = await one({ name: '막힌 캐시.jpg', width: 640, height: 480, color: '#4080c0' });
+  const before = process.env.CLUB_POST_MAKER_HOME;
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), '캐시 막힘 '));
+  await fs.writeFile(path.join(home, 'cache'), '폴더가 아니라 파일');
+  process.env.CLUB_POST_MAKER_HOME = home;
+  try {
+    expect(await imageInfo(f)).toMatchObject({ width: 640, height: 480 });
+    expect((await sharp(await thumbnail(f, 320)).metadata()).width).toBe(320);
+    expect(await fs.readdir(home)).toEqual(['cache']); // 임시 파일도 남기지 않는다
+  } finally {
+    process.env.CLUB_POST_MAKER_HOME = before;
+    await fs.rm(home, { recursive: true, force: true });
+  }
 });

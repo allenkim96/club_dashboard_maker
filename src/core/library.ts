@@ -1,13 +1,13 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { imageInfo, takenAtFromName } from './images';
+import { contentHash, imageInfo, takenAtFromName } from './images';
 import { outputDir, toolDir } from './paths';
 import type { AssetRef } from './types';
 
 export type Activity = { name: string; dir: string; hasStory: boolean };
+/** aliases: 내용이 같아 목록에서 뺀 다른 파일들(없으면 빈 배열). 이야기가 그 경로를 가리켜도 이 사진으로 찾는다. */
 export type AssetInfo = {
-  ref: AssetRef; kind: 'photo' | 'video'; name: string; bytes: number;
+  ref: AssetRef; aliases: AssetRef[]; kind: 'photo' | 'video'; name: string; bytes: number;
   width: number; height: number; takenAt: number | null; topLuma: number | null;
 };
 
@@ -46,9 +46,16 @@ async function readExports(activityDir: string): Promise<Set<string>> {
 }
 
 type Found = { abs: string; rel: string; name: string; depth: number; kind: 'photo' | 'video'; bytes: number; mtimeMs: number };
+type Kept = Found & { aliases: Found[] };
 
 async function walk(activityDir: string, dir: string, depth: number, skip: Set<string>, out: Found[]): Promise<void> {
-  const entries = await fs.readdir(dir, { withFileTypes: true });
+  let entries;
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch (e) {
+    if (depth === 0) throw e; // 활동 폴더 자체를 못 읽으면 알린다
+    return; // 읽을 수 없는 하위 폴더는 건너뛴다
+  }
   for (const e of entries) {
     const abs = path.join(dir, e.name);
     if (e.isDirectory()) {
@@ -58,7 +65,8 @@ async function walk(activityDir: string, dir: string, depth: number, skip: Set<s
       const ext = path.extname(e.name).toLowerCase();
       const kind = PHOTO_EXT.has(ext) ? 'photo' : VIDEO_EXT.has(ext) ? 'video' : null;
       if (!kind || skip.has(abs)) continue;
-      const st = await fs.stat(abs);
+      const st = await fs.stat(abs).catch(() => null);
+      if (!st) continue;
       out.push({
         abs, name: e.name, depth, kind, bytes: st.size, mtimeMs: st.mtimeMs,
         rel: path.relative(activityDir, abs).split(path.sep).join('/'),
@@ -67,34 +75,39 @@ async function walk(activityDir: string, dir: string, depth: number, skip: Set<s
   }
 }
 
-async function hashFile(abs: string): Promise<string> {
-  return crypto.createHash('sha1').update(await fs.readFile(abs)).digest('hex');
-}
+const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
+/** 남길 파일: 활동 폴더 바로 아래 → 짧은 파일 이름("사진 (1).jpg"보다 "사진.jpg") → 이름순 → 경로순. */
 const byPreference = (a: Found, b: Found) =>
-  (a.depth === 0 ? 0 : 1) - (b.depth === 0 ? 0 : 1) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) || (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0);
+  (a.depth === 0 ? 0 : 1) - (b.depth === 0 ? 0 : 1) || a.name.length - b.name.length || order(a.name, b.name) || order(a.rel, b.rel);
 
-/** 내용이 같은 파일은 하나만 남긴다. 바이트 수가 같은 파일끼리만 해시를 계산한다. */
-async function dedupe(files: Found[]): Promise<Found[]> {
-  const bySize = new Map<number, Found[]>();
-  for (const f of files) bySize.set(f.bytes, [...(bySize.get(f.bytes) ?? []), f]);
-  const kept: Found[] = [];
+/** 내용이 같은 파일은 하나만 남기고 나머지는 aliases로 기록한다. 바이트 수가 같은 파일끼리만 해시를 계산한다. */
+async function dedupe(files: Found[]): Promise<Kept[]> {
+  const bySize = new Map<string, Found[]>();
+  for (const f of files) {
+    const key = `${f.kind}:${f.bytes}`;
+    bySize.set(key, [...(bySize.get(key) ?? []), f]);
+  }
+  const kept: Kept[] = [];
   for (const group of bySize.values()) {
     if (group.length === 1) {
-      kept.push(group[0]!);
+      kept.push({ ...group[0]!, aliases: [] });
       continue;
     }
     const byHash = new Map<string, Found[]>();
     for (const f of group) {
       let h: string;
       try {
-        h = await hashFile(f.abs);
+        h = await contentHash(f.abs, f.kind);
       } catch {
         h = `unreadable:${f.abs}`;
       }
       byHash.set(h, [...(byHash.get(h) ?? []), f]);
     }
-    for (const same of byHash.values()) kept.push([...same].sort(byPreference)[0]!);
+    for (const same of byHash.values()) {
+      const [first, ...rest] = [...same].sort(byPreference);
+      kept.push({ ...first!, aliases: rest });
+    }
   }
   return kept;
 }
@@ -113,11 +126,14 @@ async function mapLimited<T, R>(items: T[], limit: number, fn: (item: T) => Prom
   return results;
 }
 
-async function describe(f: Found): Promise<AssetInfo | null> {
-  const ref: AssetRef = { root: 'activity', path: f.rel };
+const refOf = (f: Found): AssetRef => ({ root: 'activity', path: f.rel });
+
+async function describe(f: Kept): Promise<AssetInfo | null> {
+  const ref = refOf(f);
+  const aliases = f.aliases.map(refOf);
   if (f.kind === 'video') {
     return {
-      ref, kind: 'video', name: f.name, bytes: f.bytes, width: 0, height: 0, topLuma: null,
+      ref, aliases, kind: 'video', name: f.name, bytes: f.bytes, width: 0, height: 0, topLuma: null,
       takenAt: takenAtFromName(f.name) ?? Math.round(f.mtimeMs),
     };
   }
@@ -125,7 +141,7 @@ async function describe(f: Found): Promise<AssetInfo | null> {
     const info = await imageInfo(f.abs);
     if (!info.width || !info.height) return null;
     return {
-      ref, kind: 'photo', name: f.name, bytes: f.bytes, width: info.width, height: info.height,
+      ref, aliases, kind: 'photo', name: f.name, bytes: f.bytes, width: info.width, height: info.height,
       takenAt: info.takenAt, topLuma: info.topLuma,
     };
   } catch {
