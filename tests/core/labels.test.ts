@@ -63,6 +63,7 @@ test.each<[Command, string]>([
   [{ type: 'turnPhoto', blockId: 'p', itemId: 'i' }, '사진 돌림'],
   [{ type: 'tidyBlock', blockId: 'p' }, '빈틈 정리함'],
   [{ type: 'reorderPhoto', blockId: 'p', itemId: 'i', to: 1 }, '사진 순서 바꿈'],
+  [{ type: 'swapPhotos', blockId: 'p', a: 'i', b: 'j' }, '사진 자리 맞바꿈'],
   [{ type: 'movePhoto', blockId: 'p', itemId: 'i', to: { blockId: 'q' }, aspect: 1 }, '사진을 다른 묶음으로 옮김'],
   [{ type: 'movePhoto', blockId: 'p', itemId: 'i', to: { at: 0 }, aspect: 1 }, '사진을 새 묶음으로 옮김'],
 ])('%j → %s', (cmd, label) => {

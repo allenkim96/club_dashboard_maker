@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { groupPhotos, type PhotoInput } from './arrange';
-import { bundleBottom, bundleBoxes, cleanZoom, fitBox, hits, isFree, MAX_BUNDLE_HEIGHT, orderAfter, placeBelow, readingOrder, repairBoxes, round4, safeAspect, tidyBoxes, turnedAspect, turnedBox } from './place';
+import { bundleBottom, bundleBoxes, bundleGeometry, cleanZoom, fitBox, hits, isFree, MAX_BUNDLE_HEIGHT, orderAfter, placeBelow, readingOrder, repairBoxes, round4, safeAspect, tidyBoxes, turnedAspect, turnedBox } from './place';
 import {
   docVersion, type AssetRef, type Block, type Box, type GifBlock, type Label, type LayoutKind, type Overlay, type PhotoItem, type PhotosBlock,
   type SequenceBlock, type SequenceCut, type Story, type TextBlock,
@@ -45,6 +45,8 @@ export type Command =
   | { type: 'tidyBlock'; blockId: string }
   /** to: 보이는 순서에서의 새 자리. 템플릿 묶음은 aspects가 필요하다. */
   | { type: 'reorderPhoto'; blockId: string; itemId: string; to: number; aspects?: Aspects }
+  /** 한 묶음의 두 사진이 자리를 맞바꾼다. 템플릿 묶음은 aspects가 필요하다. */
+  | { type: 'swapPhotos'; blockId: string; a: string; b: string; aspects?: Aspects }
   /**
    * 사진 하나를 다른 묶음의 끝으로(to.blockId), 또는 한 장짜리 새 묶음으로(to.at) 옮긴다. box는 따라가지 않는다.
    * at: 명령을 하기 전 블록 목록의 경계 번호(경계 i는 blocks[i]의 바로 앞, n은 맨 끝). aspect: 그 사진의 돌리기 전 비율.
@@ -115,6 +117,10 @@ export const CommandSchema: z.ZodType<Command> = z.discriminatedUnion('type', [
   z.object({ type: z.literal('tidyBlock'), blockId: id }),
   z.object({
     type: z.literal('reorderPhoto'), blockId: id, itemId: id, to: z.number(),
+    aspects: z.record(z.string(), z.number()).optional(),
+  }),
+  z.object({
+    type: z.literal('swapPhotos'), blockId: id, a: id, b: id,
     aspects: z.record(z.string(), z.number()).optional(),
   }),
   z.object({
@@ -362,7 +368,7 @@ function touchedBundles(before: Story, cmd: Command): string[] {
   switch (cmd.type) {
     case 'setItemBox': case 'setLayout': case 'addPhotosToBlock': case 'removePhoto': case 'setFocus': case 'setTitle':
     case 'addLabel': case 'updateLabel': case 'removeLabel': case 'titleToText': case 'tidyBlock': case 'reorderPhoto':
-    case 'replacePhoto': case 'setZoom': case 'turnPhoto':
+    case 'swapPhotos': case 'replacePhoto': case 'setZoom': case 'turnPhoto':
       return [cmd.blockId];
     case 'movePhoto': // 떠나는 묶음과 가는 묶음 둘 다(새 묶음이나 지워진 묶음은 끝에서 건너뛴다)
       return 'blockId' in cmd.to ? [cmd.blockId, cmd.to.blockId] : [cmd.blockId];
@@ -580,6 +586,32 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
         order.forEach((id, k) => { byId.get(id)!.box = slots[k]!; });
       }
       block.items = order.map((id) => byId.get(id)!);
+      break;
+    }
+    case 'swapPhotos': {
+      if (cmd.a === cmd.b) throw new CommandError('같은 사진입니다');
+      const block = photosBlock(s, cmd.blockId);
+      const first = photoItem(s, cmd.blockId, cmd.a);
+      const second = photoItem(s, cmd.blockId, cmd.b);
+      const boxes = frozenBoxes(block, cmd.aspects, s.width);
+      const i = block.items.indexOf(first);
+      const j = block.items.indexOf(second);
+      if (isFree(block)) {
+        // 칸은 그대로 두고 두 사진이 칸을 맞바꾼다. items 순서는 그대로다.
+        first.box = boxes[j]!;
+        second.box = boxes[i]!;
+      } else {
+        const aspects = block.items.map((it) => safeAspect(cmd.aspects?.[it.id]));
+        const visible = (b: PhotosBlock, a: number[]) => readingOrder(bundleGeometry(b, a, s.width).rects).map((k) => b.items[k]!.id);
+        const seen = visible(block, aspects);
+        const items = block.items.slice();
+        const swapped = aspects.slice();
+        [items[i], items[j]] = [items[j]!, items[i]!];
+        [swapped[i], swapped[j]] = [swapped[j]!, swapped[i]!];
+        const after = visible({ ...block, items }, swapped);
+        if (after.every((id, k) => id === seen[k])) throw new CommandError('사진의 순서가 그대로입니다');
+        block.items = items;
+      }
       break;
     }
     case 'movePhoto': {

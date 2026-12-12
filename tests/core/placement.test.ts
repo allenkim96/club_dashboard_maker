@@ -379,6 +379,43 @@ describe('reorderPhoto and tidyBlock', () => {
   });
 });
 
+describe('swapPhotos', () => {
+  const swap = (s: Story, a: string, b: string, aspects?: Aspects) =>
+    applyCommand(s, { type: 'swapPhotos', blockId: 'p', a, b, aspects }, ids());
+  const order = (s: Story) => (s.blocks[0] as PhotosBlock).items.map((i) => i.id);
+  const refuse = (fn: () => unknown, message: string) => {
+    try { fn(); } catch (e) { expect(e).toBeInstanceOf(CommandError); expect((e as Error).message).toBe(message); return; }
+    throw new Error(`expected refusal: ${message}`);
+  };
+
+  test('swapPhotos in a template bundle swaps the two places in items and writes no box', () => {
+    const grid = storyOf(bundle('p', ['a', 'b', 'c', 'd'].map((i) => photoItem(i)), 'grid'));
+    const G = { a: 1, b: 1, c: 1, d: 1 };
+    const out = swap(grid, 'a', 'd', G);
+    expect(order(out)).toEqual(['d', 'b', 'c', 'a']);
+    for (const it of (out.blocks[0] as PhotosBlock).items) expect('box' in it).toBe(false);
+    expect(out.version).toBe(1);
+    refuse(() => swap(grid, 'a', 'd'), '묶음의 사진이 바뀌었습니다. 다시 해 보세요');
+  });
+
+  test('swapPhotos in a free bundle swaps the two boxes and leaves items alone', () => {
+    const s = storyOf(freeBundle('p', { a: B(0,0,400,300), b: B(400,0,800,600) }));
+    const out = swap(s, 'a', 'b');
+    expect(boxesOf(out, 'p')).toEqual({ a: B(400,0,800,600), b: B(0,0,400,300) });
+    expect(order(out)).toEqual(['a', 'b']);
+    expect(out.version).toBe(2);
+    expect(storyFault(out)).toBeNull();
+    expect(CommandSchema.safeParse({ type: 'swapPhotos', blockId: 'p', a: 'a', b: 'b', aspects: { a: 1 } }).success).toBe(true);
+  });
+
+  test('swapPhotos refusals', () => {
+    refuse(() => swap(tpl, 'a', 'a', A), '같은 사진입니다');
+    const big = storyOf(bundle('p', [photoItem('P1'), photoItem('L2'), photoItem('P3')], 'bigTop'));
+    refuse(() => swap(big, 'P1', 'L2', { P1: 0.75, L2: 1.5, P3: 0.75 }), '사진의 순서가 그대로입니다');
+    refuse(() => swap(tpl, 'a', 'zzz', A), '사진을 찾을 수 없습니다');
+  });
+});
+
 describe('movePhoto', () => {
   const txt = (id: string): TextBlock => ({ id, type: 'text', paragraphs: ['글'] });
   const four = (n: 1 | 2) => storyOf(txt('t0'), bundle('p1', n === 1 ? [photoItem('x')] : [photoItem('x'), photoItem('y')]), txt('t2'), bundle('p3', [photoItem('z')]));
