@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
-import { chromium, type Browser } from 'playwright-core';
+import { chromium, type Browser, type Locator, type Page } from 'playwright-core';
 import sharp from 'sharp';
 import { build } from 'vite';
 import { expect, test } from 'vitest';
@@ -476,12 +476,41 @@ function expectColour(got: RGB, want: RGB, tolerance: number, what: string): voi
   for (let c = 0; c < 3; c++) expect(Math.abs(got[c]! - want[c]!), `${what}: ${got.join(',')} ≠ ${want.join(',')}`).toBeLessThan(tolerance);
 }
 
+/** 움직임(미끄러짐, 날아오는 사진, 돌기, 띠의 자리 옮김)이 모두 끝나고 종이의 그림이 다 읽혔을 때. 끝없이 도는 표시(읽는 중)는 보지 않는다 */
+function settledOn(page: Page): Promise<void> {
+  return expect.poll(() => page.evaluate(() =>
+    document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)
+    && [...document.querySelectorAll<HTMLImageElement>('.paper img')].every((i) => i.complete && i.naturalWidth > 0)), { timeout: 10_000 }).toBe(true);
+}
+
+/** 자르기의 밀대를 마우스로 누른 채 값이 want가 되는 자리를 찾아 놓는다(놓을 때 setZoom 하나). 띠가 자리를 잡은 뒤에 부른다. */
+async function slideTo(page: Page, slider: Locator, want: number): Promise<void> {
+  const track = (await slider.boundingBox())!;
+  const cy = track.y + track.height / 2;
+  await page.mouse.move(track.x + 1, cy);
+  await page.mouse.down();
+  let lo = track.x;
+  let hi = track.x + track.width;
+  for (let i = 0; i < 40; i++) {
+    const x = (lo + hi) / 2;
+    await page.mouse.move(x, cy);
+    const v = Number(await slider.inputValue());
+    if (v === want) break;
+    if (v < want) lo = x;
+    else hi = x;
+  }
+  expect(Number(await slider.inputValue())).toBe(want);
+  await page.mouse.up();
+}
+
 test('what I placed is what is saved', async () => {
-  const webRoot = await fs.mkdtemp(path.join(os.tmpdir(), '화면 빌드 '));
-  const club = await makeClub({ photos: SOLID });
+  let webRoot: string | undefined;
+  let club: Awaited<ReturnType<typeof makeClub>> | undefined;
   let app: FastifyInstance | undefined;
   let browser: Browser | undefined;
   try {
+    webRoot = await fs.mkdtemp(path.join(os.tmpdir(), '화면 빌드 '));
+    club = await makeClub({ photos: SOLID });
     const { activityDir, clubRoot } = club.roots;
     await writeQuad(activityDir);
     // 1. 원본 폴더의 파일 목록과 크기·고친 시각(내용까지)을 적어 둔다
@@ -540,10 +569,7 @@ test('what I placed is what is saved', async () => {
     type Look = Awaited<ReturnType<typeof look>>;
     const fig = (l: Look, name: string) => l.figures.find((f) => f.name === name)!;
     const centre = (r: { left: number; top: number; width: number; height: number }) => ({ x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) });
-    // 움직임(미끄러짐, 날아오는 사진, 돌기, 띠의 자리 옮김)이 모두 끝나고 종이의 그림이 다 읽혔을 때. 끝없이 도는 표시(읽는 중)는 보지 않는다
-    const settled = () => expect.poll(() => page.evaluate(() =>
-      document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)
-      && [...document.querySelectorAll<HTMLImageElement>('.paper img')].every((i) => i.complete && i.naturalWidth > 0)), { timeout: 10_000 }).toBe(true);
+    const settled = () => settledOn(page);
     // 보낸 명령이 서버의 작업 기록에 닿을 때까지(손짓마다 기다리는 것은 시간이 아니라 기록의 길이다)
     const commands = (n: number) => expect.poll(undoLength, { timeout: 10_000 }).toBe(n);
     const stage = page.locator('main.stage');
@@ -600,15 +626,15 @@ test('what I placed is what is saved', async () => {
     }
     expect(Math.abs(fig(seen, green).client.top - g0.client.top - 200), '가운데 사진이 내려간 거리').toBeLessThanOrEqual(7); // 맞춤 거리 6px 안
 
-    // 3. 오른쪽 아래 손잡이로 그 사진을 (+60, +60) 키운다
+    // 3. 오른쪽 아래 손잡이로 그 사진을 (+60, +60) 키운다.
+    //    아래 수는 1440×900 창을 전제로 한다: 폭에 맞춘 배율 0.4라 화면 60px = 이야기 150px.
+    //    폭은 그대로다: 오른쪽 이웃(파랑)에서 멈춘다(설계 9.3). 높이만 150 자란다(아래로는 묶음이 자란다).
+    expect(seen.scale).toBe(0.4);
     const g1 = await boxOf(green);
     const handle = (await page.getByRole('button', { name: '오른쪽 아래 모서리, 끌어서 크기 바꾸기' }).boundingBox())!;
     await dragBy(centre({ left: handle.x, top: handle.y, width: handle.width, height: handle.height }), 60, 60);
     await commands(n0 + 2);
-    const g2 = await boxOf(green);
-    expect({ x: g2.x, y: g2.y }).toEqual({ x: g1.x, y: g1.y });
-    expect(g2.w).toBeGreaterThanOrEqual(g1.w);
-    expect(g2.h).toBeGreaterThan(g1.h);
+    expect(await boxOf(green)).toEqual({ ...g1, h: g1.h + 150 });
     await settled();
 
     //    '네칸.jpg'를 새 묶음으로 넣어 돌리기 한 번
@@ -630,36 +656,21 @@ test('what I placed is what is saved', async () => {
     const slider = page.getByRole('slider', { name: '확대' });
     await slider.waitFor();
     await settled(); // 자르기 띠가 자리를 잡은 뒤에 밀대의 자리를 잰다
-    const track = (await slider.boundingBox())!;
-    const cy = track.y + track.height / 2;
-    await page.mouse.move(track.x + 1, cy);
-    await page.mouse.down();
-    let lo = track.x;
-    let hi = track.x + track.width;
-    for (let i = 0; i < 40; i++) {
-      const x = (lo + hi) / 2;
-      await page.mouse.move(x, cy);
-      const v = Number(await slider.inputValue());
-      if (v === 2) break;
-      if (v < 2) lo = x;
-      else hi = x;
-    }
-    expect(Number(await slider.inputValue())).toBe(2);
-    await page.mouse.up();
+    await slideTo(page, slider, 2);
     await commands(n0 + 5);
     expect(itemNamed(await readStory(), QUAD_NAME).zoom).toBe(2);
     await settled();
 
-    //    이어서 그 사진 위에서 휠을 한 칸만 굴린다: 작업 면의 scrollTop이 같다(이 한 칸도 0.4초 뒤 setZoom 하나)
+    //    이어서 그 사진 위에서 휠을 한 칸만 위로 굴린다(확대 +0.1): 작업 면의 scrollTop이 같다(이 한 칸도 0.4초 뒤 setZoom 하나)
     const over = centre(fig(await look(), QUAD_NAME).client);
     await page.mouse.move(over.x, over.y);
-    const scroll0 = await stage.evaluate((el) => ({ top: el.scrollTop, max: el.scrollHeight - el.clientHeight }));
-    expect(scroll0.max, '작업 면이 굴러갈 수 있어야 휠이 막혔는지 잴 수 있다').toBeGreaterThan(0);
-    const up = scroll0.top > 0; // 굴러갈 수 있는 쪽으로 굴린다: 막지 않으면 scrollTop이 바뀐다
-    await page.mouse.wheel(0, up ? -100 : 100);
+    const scrollTop0 = await stage.evaluate((el) => el.scrollTop);
+    // 네칸은 둘째 묶음이고 bringIn이 작업 면의 가운데로 굴렸다: 위로 굴러갈 수 있으니, 휠을 막지 않으면 scrollTop이 줄어든다
+    expect(scrollTop0, '작업 면이 위로 굴러갈 수 있어야 휠이 막혔는지 잴 수 있다').toBeGreaterThan(0);
+    await page.mouse.wheel(0, -100);
     await commands(n0 + 6);
-    expect(itemNamed(await readStory(), QUAD_NAME).zoom).toBe(up ? 2.1 : 1.9);
-    expect(await stage.evaluate((el) => el.scrollTop)).toBe(scroll0.top);
+    expect(itemNamed(await readStory(), QUAD_NAME).zoom).toBe(2.1);
+    expect(await stage.evaluate((el) => el.scrollTop)).toBe(scrollTop0);
     await page.getByRole('toolbar', { name: '자르기 도구' }).getByRole('button', { name: '완료' }).click();
     await photoBar.waitFor();
 
@@ -699,8 +710,9 @@ test('what I placed is what is saved', async () => {
       const i = (py * grab.info.width + px) * grab.info.channels;
       return [grab.data[i]!, grab.data[i + 1]!, grab.data[i + 2]!];
     });
-    // 시계 방향으로 한 번 돌리고 가운데를 확대했다: 왼쪽 위부터 파랑, 빨강, 노랑(왼쪽 아래), 초록(오른쪽 아래)
-    [QUAD.blue, QUAD.red, QUAD.yellow, QUAD.green].forEach((want, k) => expectColour(screenColours[k]!, want, 40, `화면의 네칸 귀퉁이 ${k}`));
+    // 시계 방향으로 한 번 돌리고 가운데를 확대했다: 왼쪽 위부터 파랑, 빨강, 노랑(왼쪽 아래), 초록(오른쪽 아래).
+    // 잰 오차(Chrome, 세 번): 채널마다 최대 0. 한도 3은 그보다 조금 위다(JPEG 풀기·색 처리의 작은 차이만 받는다)
+    [QUAD.blue, QUAD.red, QUAD.yellow, QUAD.green].forEach((want, k) => expectColour(screenColours[k]!, want, 3, `화면의 네칸 귀퉁이 ${k}`));
 
     // 5. 저장(PNG). 높이 = 블록 높이의 합
     await page.getByRole('button', { name: '긴 이미지로 저장' }).click();
@@ -719,15 +731,15 @@ test('what I placed is what is saved', async () => {
       const i = (Math.round(y) * png.info.width + Math.round(x)) * png.info.channels;
       return [png.data[i]!, png.data[i + 1]!, png.data[i + 2]!];
     };
-    //    단색 사진마다 가운데 픽셀이 그 색
+    //    단색 사진마다 가운데 픽셀이 그 색. 잰 오차(세 번): 채널마다 최대 1(JPEG). 한도 3
     for (const p of SOLID) {
       const f = fig(shot, p.name);
-      expectColour(pixel(f.x + f.w / 2, f.y + f.h / 2), hex(p.color) as RGB, 24, `${p.name} 가운데`);
+      expectColour(pixel(f.x + f.w / 2, f.y + f.h / 2), hex(p.color) as RGB, 3, `${p.name} 가운데`);
     }
     //    비워 둔 자리(가운데 사진이 있던 곳)의 픽셀이 흰색
     expect(pixel(g0.x + g0.w / 2, (g0.y + fig(shot, green).y) / 2)).toEqual([255, 255, 255]);
-    //    돌리고 확대한 '네칸.jpg': 네 귀퉁이 안쪽 20px의 색이 화면과 같다
-    corners.forEach(([x, y], k) => expectColour(pixel(x, y), screenColours[k]!, 24, `저장한 네칸 귀퉁이 ${k}`));
+    //    돌리고 확대한 '네칸.jpg': 네 귀퉁이 안쪽 20px의 색이 화면과 같다. 잰 오차(세 번): 채널마다 최대 0. 한도 3
+    corners.forEach(([x, y], k) => expectColour(pixel(x, y), screenColours[k]!, 3, `저장한 네칸 귀퉁이 ${k}`));
 
     // 6. 문서: 첫 묶음의 모든 사진에 box가 있고 서로 겹치지 않는다. 버전 2. 화면이 그린 칸이 그 box다
     const placed = await readStory();
@@ -808,7 +820,140 @@ test('what I placed is what is saved', async () => {
   } finally {
     await browser?.close().catch(() => undefined);
     await app?.close().catch(() => undefined);
-    await fs.rm(webRoot, { recursive: true, force: true }).catch(() => undefined);
-    await club.cleanup().catch(() => undefined);
+    if (webRoot) await fs.rm(webRoot, { recursive: true, force: true }).catch(() => undefined);
+    await club?.cleanup().catch(() => undefined);
+  }
+}, 180_000);
+
+// ---------- 자유 배치: 줄이고 2배로 키운 사진이 저장에서 흐려지지 않는다(설계 8.6, 자유 배치 Task 6의 조건, 판정 P4) ----------
+
+/** 3600×2400, 폭 1px의 검정·흰색 세로 줄이 번갈아(짝수 열 검정). PNG라 줄이 섞이지 않는다. */
+async function writeStripes(file: string): Promise<void> {
+  const w = 3600;
+  const h = 2400;
+  const raw = Buffer.alloc(w * h);
+  for (let y = 0; y < h; y++) for (let x = 1; x < w; x += 2) raw[y * w + x] = 255;
+  await sharp(raw, { raw: { width: w, height: h, channels: 1 } }).png().toFile(file);
+}
+
+test('the saved file stays sharp after shrinking and 2x zoom', async () => {
+  let webRoot: string | undefined;
+  let club: Awaited<ReturnType<typeof makeClub>> | undefined;
+  let app: FastifyInstance | undefined;
+  let browser: Browser | undefined;
+  try {
+    webRoot = await fs.mkdtemp(path.join(os.tmpdir(), '화면 빌드 '));
+    club = await makeClub();
+    const { activityDir, clubRoot } = club.roots;
+    const STRIPES = '줄무늬.png';
+    await writeStripes(path.join(activityDir, STRIPES));
+
+    await build({ root: REPO, configFile: path.join(REPO, 'vite.config.ts'), logLevel: 'silent', build: { outDir: webRoot, emptyOutDir: true } });
+    app = await buildApp({ webRoot, pollMs: 100 });
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const base = `http://127.0.0.1:${(app.server.address() as net.AddressInfo).port}`;
+    const api = async <T>(method: string, url: string, body?: unknown): Promise<T> => {
+      const res = await fetch(`${base}${url}`, {
+        method,
+        headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      expect(res.ok, `${method} ${url} → ${res.status}`).toBe(true);
+      return res.json() as Promise<T>;
+    };
+    await api('PUT', '/api/config', { clubRoot });
+    const activityApi = `/api/activities/${encodeURIComponent(ACTIVITY)}`;
+    const readStory = () => api<Story>('GET', `${activityApi}/story`);
+    const readHistory = () => api<{ undo: { label: string }[] }>('GET', `${activityApi}/history`);
+    const commands = (n: number) => expect.poll(async () => (await readHistory()).undo.length, { timeout: 10_000 }).toBe(n);
+    const stripes = async () => (await readStory()).blocks.filter((b): b is PhotosBlock => b.type === 'photos')[0]!.items[0]!;
+
+    browser = await launchBrowser();
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.goto(base);
+    await page.getByRole('button', { name: new RegExp('베르힐 영종 CC') }).click();
+    await page.getByText('왼쪽에서 사진을 끌어다 놓거나, 여기를 눌러 글을 쓰세요.').waitFor();
+    /** 종이의 배율과, 그 사진 칸의 화면 자리(client px)·종이 위 자리(이야기 px) */
+    const cell = () => page.evaluate(() => {
+      const storyEl = document.querySelector('.paper .story') as HTMLElement;
+      const box = storyEl.getBoundingClientRect();
+      const scale = box.width / storyEl.offsetWidth;
+      const r = storyEl.querySelector('figure[data-item-id]')!.getBoundingClientRect();
+      return {
+        scale,
+        client: { x: r.left + r.width / 2, y: r.top + r.height / 2 },
+        story: { x: (r.left - box.left) / scale, y: (r.top - box.top) / scale, w: r.width / scale, h: r.height / scale },
+      };
+    });
+
+    // 줄무늬 사진 한 장을 묶음으로 넣는다(자동: 한 장 가로 → 1200×800 칸)
+    await page.getByRole('button', { name: /묶음으로 넣기$/ }).click();
+    await commands(1);
+    await settledOn(page);
+    const placedAt = await cell();
+    // 아래 화면 px는 1440×900 창을 전제로 한다(폭에 맞춘 배율 0.4)
+    expect(placedAt.scale).toBe(0.4);
+    await page.mouse.click(placedAt.client.x, placedAt.client.y);
+    const photoBar = page.getByRole('toolbar', { name: '사진 도구' });
+    await photoBar.waitFor();
+
+    // 오른쪽 아래 손잡이로 300×1200 칸까지 줄인다: 폭 −900, 높이 +400(이야기 px). Alt: 맞춤 없이
+    const handle = (await page.getByRole('button', { name: '오른쪽 아래 모서리, 끌어서 크기 바꾸기' }).boundingBox())!;
+    const from = { x: Math.round(handle.x + handle.width / 2), y: Math.round(handle.y + handle.height / 2) };
+    await page.mouse.move(from.x, from.y);
+    await page.keyboard.down('Alt');
+    await page.mouse.down();
+    await page.mouse.move(from.x - 900 * placedAt.scale, from.y + 400 * placedAt.scale, { steps: 20 });
+    await page.mouse.up();
+    await page.keyboard.up('Alt');
+    await commands(2);
+    expect((await stripes()).box).toEqual({ x: 0, y: 0, w: 300, h: 1200 });
+    await settledOn(page);
+
+    // 자르기의 밀대로 2배(놓을 때 setZoom 하나). focus는 가운데 그대로
+    await photoBar.getByRole('button', { name: '자르기', exact: true }).click();
+    const slider = page.getByRole('slider', { name: '확대' });
+    await slider.waitFor();
+    await settledOn(page); // 자르기 띠가 자리를 잡은 뒤에 밀대의 자리를 잰다
+    await slideTo(page, slider, 2);
+    await commands(3);
+    const zoomed = await stripes();
+    expect({ box: zoomed.box, zoom: zoomed.zoom, focus: zoomed.focus }).toEqual({ box: { x: 0, y: 0, w: 300, h: 1200 }, zoom: 2, focus: { x: 0.5, y: 0.5 } });
+    expect((await readHistory()).undo[0]!.label).toBe('사진 확대 바꿈');
+    await page.getByRole('toolbar', { name: '자르기 도구' }).getByRole('button', { name: '완료' }).click();
+    await page.keyboard.press('Escape');
+    await photoBar.waitFor({ state: 'detached' });
+    await settledOn(page);
+    const drawn = (await cell()).story;
+
+    // 저장(PNG)
+    await page.getByRole('button', { name: '긴 이미지로 저장' }).click();
+    const dialog = page.getByRole('dialog', { name: '긴 이미지로 저장' });
+    await dialog.getByText(/^1200 × /).waitFor({ timeout: 60_000 });
+    await dialog.getByRole('button', { name: '저장', exact: true }).click();
+    await dialog.getByText('저장했습니다').waitFor({ timeout: 60_000 });
+    const png = await sharp(await fs.readFile(path.join(activityDir, '등록', `${ACTIVITY}.png`))).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    expect(png.info.width).toBe(1200);
+
+    // 덮는 그림은 3600×2400(원본 1px = 저장한 1px): 칸의 가운데 한 줄에서 1px 줄이 살아 있다.
+    // 내보내기가 사진마다의 한도를 버리고 옛 한도 2400을 쓰면 줄이 섞여 최솟값이 126이 된다(잰 값).
+    // 한도가 확대만 빼먹으면(2 × 1800 = 3600 = 원본 폭) 이 조건에서는 줄어들지 않아 그대로 통과한다: 그것은 tests/core/export.test.ts의 imageLimits가 잡는다
+    const y = Math.round(drawn.y + drawn.h / 2);
+    let min = 255;
+    let max = 0;
+    for (let x = Math.round(drawn.x); x < Math.round(drawn.x + drawn.w); x++) {
+      const i = (y * png.info.width + x) * png.info.channels;
+      const luma = 0.299 * png.data[i]! + 0.587 * png.data[i + 1]! + 0.114 * png.data[i + 2]!;
+      min = Math.min(min, luma);
+      max = Math.max(max, luma);
+    }
+    expect(Math.round(drawn.w)).toBe(300);
+    expect(min, `줄 y=${y}의 가장 어두운 밝기`).toBeLessThan(64);
+    expect(max, `줄 y=${y}의 가장 밝은 밝기`).toBeGreaterThan(192);
+  } finally {
+    await browser?.close().catch(() => undefined);
+    await app?.close().catch(() => undefined);
+    if (webRoot) await fs.rm(webRoot, { recursive: true, force: true }).catch(() => undefined);
+    await club?.cleanup().catch(() => undefined);
   }
 }, 180_000);
