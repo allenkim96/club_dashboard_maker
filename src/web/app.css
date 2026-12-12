@@ -82,10 +82,6 @@ ol {
 .btn:disabled {
   cursor: not-allowed;
 }
-.file-btn:focus-within {
-  outline: 2px solid var(--pick);
-  outline-offset: 2px;
-}
 .error-line {
   color: var(--danger);
   font-weight: 600;
@@ -386,47 +382,6 @@ ol {
 }
 .member-input::placeholder {
   color: var(--text-dim);
-}
-/* 로고: 밝은 사진 위와 어두운 사진 위에서 어떻게 보이는지 나란히 */
-.logo-pair {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-.logo-box {
-  display: grid;
-  gap: 8px;
-  justify-items: center;
-  margin: 0;
-  padding: 22px 16px 12px;
-  border: 1px solid var(--edge);
-  border-radius: var(--radius-control);
-  animation: fade-in var(--t-slow) ease both;
-}
-.logo-box.is-light {
-  background: #fff;
-  color: #4a5552;
-}
-.logo-box.is-dark {
-  background: #101514;
-  color: var(--text-dim);
-  animation-delay: 80ms;
-}
-.logo-box figcaption {
-  font-size: var(--fs-12);
-}
-.logo-preview {
-  max-width: 100%;
-  height: 96px;
-  object-fit: contain;
-}
-.logo-none {
-  padding: 36px 16px;
-  border: 1px dashed var(--edge);
-  border-radius: var(--radius-control);
-  color: var(--text-dim);
-  font-size: var(--fs-14);
-  text-align: center;
 }
 @media (max-width: 720px) {
   .setup-body {

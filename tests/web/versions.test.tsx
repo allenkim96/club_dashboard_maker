@@ -133,7 +133,7 @@ describe('Editor and the 버전 기록', () => {
     vi.spyOn(api, 'version').mockResolvedValue(story(3, '14시 5분의 글'));
   }
   const show = async () => {
-    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await waitFor(() => expect(screen.getByText('지금 글')).toBeTruthy());
   };
   const openVersion = async () => {

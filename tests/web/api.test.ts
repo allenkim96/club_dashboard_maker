@@ -71,17 +71,6 @@ describe('api', () => {
     expect([clubUrl, clubInit?.method, JSON.parse(String(clubInit?.body))]).toEqual(['/api/club', 'PUT', { members: ['Theo'] }]);
   });
 
-  test('uploadLogo posts the file itself with its own content type', async () => {
-    const fetchFn = stubFetch(json(200, { members: [], logo: 'logo.png' }));
-    const file = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' });
-    await expect(api.uploadLogo(file)).resolves.toEqual({ members: [], logo: 'logo.png' });
-    const [url, init] = fetchFn.mock.calls[0]!;
-    expect(url).toBe('/api/club/logo');
-    expect(init?.method).toBe('POST');
-    expect(init?.body).toBe(file);
-    expect(new Headers(init?.headers).get('Content-Type')).toBe('image/png');
-  });
-
   test('imageUrl only builds the address', () => {
     const fetchFn = stubFetch();
     const url = api.imageUrl(ACTIVITY, { root: 'activity', path: '하위 폴더/사진 1.jpg' }, 320);

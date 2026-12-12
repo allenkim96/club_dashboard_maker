@@ -233,7 +233,7 @@ describe('Editor and the 작업 파일', () => {
     vi.spyOn(api, 'workFiles').mockResolvedValue(LIST);
     vi.spyOn(api, 'checkWork').mockResolvedValue(CHECK);
     vi.spyOn(api, 'loadWork').mockResolvedValue(story(9, '불러온 글'));
-    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await waitFor(() => expect(screen.getByText('지금 글')).toBeTruthy());
     await userEvent.click(screen.getByRole('button', { name: '작업 파일' }));
     await userEvent.click(screen.getByRole('menuitem', { name: '작업 파일 불러오기…' }));

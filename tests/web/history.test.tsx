@@ -123,7 +123,7 @@ describe('Editor and the 작업 내역', () => {
     return view instanceof Error ? vi.spyOn(api, 'history').mockRejectedValue(view) : vi.spyOn(api, 'history').mockResolvedValue(view);
   }
   const show = async () => {
-    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await waitFor(() => expect(document.querySelector('.paper section[data-block-id="t1"]')).not.toBeNull());
   };
 

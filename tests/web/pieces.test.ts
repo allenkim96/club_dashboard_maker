@@ -43,10 +43,9 @@ describe('piecesOf', () => {
     expect(shape([text('t1'), gif('g2'), logo], noLogo)).toEqual(['1:image:t1', '2:gif:g2']);
   });
 
-  test('moving a gif from the middle to the end re-forms the pieces; the auto logo stays last', () => {
+  test('moving a gif from the middle to the end re-forms the pieces', () => {
     expect(shape([text('t1'), gif('g1'), text('t2')])).toEqual(['1:image:t1', '2:gif:g1', '3:image:t2']);
     expect(shape([text('t1'), text('t2'), gif('g1')])).toEqual(['1:image:t1,t2', '2:gif:g1']);
-    expect(shape([text('t1'), text('t2'), gif('g1'), logo])).toEqual(['1:image:t1,t2', '2:gif:g1', '3:image:logo']);
   });
 
   test('unsavedIn: a logo without a picture and a gif missing from the asset list', () => {
@@ -88,14 +87,13 @@ describe('piecesOf and the export', () => {
       [gif('g1'), text('t1'), { id: 'own-logo', type: 'logo' }],
     ];
     const assets = new Map((await listAssets(c.roots.activityDir)).map((a) => [assetKey(a.ref), a]));
-    // 화면과 같은 판단: 자료 목록과 로고 그림(이 동호회에는 있다)
+    // 화면과 같은 판단: 자료 목록을 보고, 로고는 그리지 않는다(로고는 뺐다). 예전 문서에 남은 로고 블록도 아무것도 저장하지 않는다.
     const ctx: RenderCtx = { assets, urlFor: () => '', logoUrl: null };
     for (const blocks of arrangements) {
       const story: Story = { version: 1, rev: 1, title: 't', width: 1200, blocks, exports: [] };
       const { parts } = await shootStory(story, c.roots);
       const exported = parts.map((p) => (p.kind === 'gif' ? `gif:${p.blockId}` : `image:${p.shots.map((s) => s.blockId).join(',')}`));
-      const shown = blocks; // 로고는 더 이상 붙지 않는다
-      const pieces = piecesOf(shown, unsavedIn(ctx)).map((p) => `${p.kind}:${p.blockIds.join(',')}`);
+      const pieces = piecesOf(blocks, unsavedIn(ctx)).map((p) => `${p.kind}:${p.blockIds.join(',')}`);
       expect(pieces, JSON.stringify(blocks.map((b) => b.id))).toEqual(exported);
     }
   }, 120_000);

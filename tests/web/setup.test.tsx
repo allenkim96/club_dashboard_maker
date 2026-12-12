@@ -73,7 +73,7 @@ describe('Setup', () => {
     const dirs = vi.spyOn(api, 'dirs').mockImplementation(async (p) => ({ path: p === '' ? '' : p, parent: p === '' ? null : '', dirs: ['20260524 베르힐 영종 CC'] }));
     render(<Setup config={config([])} firstRun onChange={vi.fn()} onClose={vi.fn()} />);
     const steps = within(screen.getByRole('navigation', { name: '설정 단계' })).getAllByRole('button');
-    expect(steps.map((s) => s.textContent)).toEqual(['1동호회 폴더300야드 동호회', '2회원 이름없음', '3로고없음']);
+    expect(steps.map((s) => s.textContent)).toEqual(['1동호회 폴더300야드 동호회', '2회원 이름없음']);
     const crumbs = await screen.findByRole('navigation', { name: '지금 폴더' });
     expect(within(crumbs).getAllByRole('button').map((b) => b.textContent)).toEqual(['내 PC', 'C:', '내 드라이브', '300야드 동호회']);
     await user.click(within(crumbs).getByRole('button', { name: '내 드라이브' }));
@@ -101,12 +101,38 @@ describe('Setup', () => {
     expect(onChange).toHaveBeenCalled();
   });
 
-  test('a registered logo is shown on a light and a dark ground', async () => {
-    const user = userEvent.setup();
+  test('there is no logo step, even for a club that registered a logo before', () => {
     render(<Setup config={config(['Theo'], 'logo.png')} firstRun={false} onChange={vi.fn()} onClose={vi.fn()} />);
-    await user.click(screen.getByRole('button', { name: /로고/ }));
-    expect(document.querySelectorAll('.logo-box.is-light img, .logo-box.is-dark img')).toHaveLength(2);
-    expect(screen.getByText('밝은 사진 위')).toBeTruthy();
-    expect(screen.getByText('어두운 사진 위')).toBeTruthy();
+    const steps = within(screen.getByRole('navigation', { name: '설정 단계' })).getAllByRole('button');
+    expect(steps.map((s) => s.textContent)).toEqual(['1동호회 폴더300야드 동호회', '2회원 이름1명']);
+    expect(screen.queryByText(/로고/)).toBeNull();
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+  });
+
+  test('on first run the names step is the last: saving finishes the setup', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'dirs').mockResolvedValue({ path: ROOT, parent: 'C:\\내 드라이브', dirs: [] });
+    const setMembers = vi.spyOn(api, 'setMembers').mockImplementation(async (m) => ({ members: m, logo: null }));
+    const onChange = vi.fn();
+    const onClose = vi.fn();
+    render(<Setup config={config(['Theo'])} firstRun onChange={onChange} onClose={onClose} />);
+    await user.click(screen.getByRole('button', { name: /회원 이름/ }));
+    await user.type(screen.getByRole('textbox', { name: '회원 이름 더하기' }), 'Eaton');
+    await user.click(screen.getByRole('button', { name: '저장하고 마치기' }));
+    expect(setMembers).toHaveBeenCalledWith(['Theo', 'Eaton']);
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(onChange).toHaveBeenCalledWith({ clubRoot: ROOT, club: { members: ['Theo', 'Eaton'], logo: null } });
+  });
+
+  test('on first run skipping the names finishes the setup without saving', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'dirs').mockResolvedValue({ path: ROOT, parent: 'C:\\내 드라이브', dirs: [] });
+    const setMembers = vi.spyOn(api, 'setMembers');
+    const onClose = vi.fn();
+    render(<Setup config={config([])} firstRun onChange={vi.fn()} onClose={onClose} />);
+    await user.click(screen.getByRole('button', { name: /회원 이름/ }));
+    await user.click(screen.getByRole('button', { name: '건너뛰기' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(setMembers).not.toHaveBeenCalled();
   });
 });

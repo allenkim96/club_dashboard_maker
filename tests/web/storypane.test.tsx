@@ -242,7 +242,7 @@ describe('Editor with useStory', () => {
   }
 
   const renderEditor = () =>
-    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
 
   test('Ctrl+Z calls undo, but not while a text field has focus', async () => {
     const user = userEvent.setup();
@@ -344,7 +344,7 @@ describe('Editor with useStory', () => {
   test('the selection is dropped when its block disappears', async () => {
     const user = userEvent.setup();
     const { storyFn, fireRev } = stubApi(story(3));
-    render(<Editor activity={ACTIVITY} hasLogo={false} members={['Theo']} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    render(<Editor activity={ACTIVITY} members={['Theo']} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await screen.findByText('첫 문단');
     await user.click(document.querySelector('figure[data-item-id="i2"]') as HTMLElement);
     await user.click(screen.getByRole('button', { name: '회원' }));

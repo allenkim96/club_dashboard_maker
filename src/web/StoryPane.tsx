@@ -42,8 +42,6 @@ export function withPreview(story: Story, cmd: Command | null | undefined): Stor
   }
 }
 
-/** 내보내기처럼 로고 블록이 없으면 끝에 로고를 붙여 보여 준다. 문서에는 들어가지 않는다. */
-const END_LOGO_ID = '__end-logo';
 const EDGE_BAND = 0.18; // 사진 묶음의 위·아래 이만큼은 "묶음 사이에 넣기"로 본다
 const SETTLE_MS = 260;
 const SETTLE_FORGET_MS = 500; // 명령이 답한 뒤 이만큼 지나도 새 블록이 없으면(실패) 잊는다
@@ -137,12 +135,6 @@ function unionOf(geo: Geometry, ids: string[]): Box | null {
   return { x, y, w: Math.max(...boxes.map((b) => b.x + b.w)) - x, h: Math.max(...boxes.map((b) => b.y + b.h)) - y };
 }
 
-/** 내보내기처럼 로고 블록이 없으면 끝에 로고를 붙여 보여 준다. 문서에는 들어가지 않는다. */
-export function withEndLogo(story: Story, ctx: RenderCtx): Story {
-  if (ctx.logoUrl === null || story.blocks.some((b) => b.type === 'logo')) return story;
-  return { ...story, blocks: [...story.blocks, { id: END_LOGO_ID, type: 'logo' }] };
-}
-
 /**
  * 작업 면의 종이: 저장될 이미지 그대로의 이야기(story.width로 그려 scale만큼 통째로 줄인다),
  * 그 위에 겹친 편집 장치(넣기 자리, 고른 것 테두리, 입력 칸, 글자 손잡이, 보이는 부분 끌기), 왼쪽 바깥의 블록 손잡이.
@@ -206,14 +198,10 @@ export function StoryPane(props: {
   // 끄는 중인 값은 문서 위에 얹어 그린다. 답이 오면 걷어 내므로 종이는 다시 문서 그대로다.
   const display = useMemo(() => withPreview(story, dragPreview ?? props.preview), [story, dragPreview, props.preview]);
 
-  // 로고 블록은 있으면 늘 맨 끝이다. 옮기거나 고를 수 있는 블록은 그 앞까지.
+  // 예전 문서에 남은 로고 블록(맨 끝)은 그리지 않고 고를 수도 없다(로고는 뺐다). 옮기거나 고를 수 있는 블록은 그 앞까지.
   const editable = useMemo(() => story.blocks.filter((b) => b.type !== 'logo'), [story]);
-  const logoBlock: Block | undefined = story.blocks.find((b) => b.type === 'logo');
-  const shown = useMemo<Story>(() => withEndLogo(display, ctx), [display, ctx]);
-  const logoId = logoBlock?.id ?? (shown !== display ? END_LOGO_ID : null);
-  const logoTop = logoId !== null && ctx.logoUrl !== null ? (geo.blocks[logoId]?.y ?? null) : null;
   const blockTops = editable.map((b) => geo.blocks[b.id]?.y ?? 0);
-  const endY = logoTop ?? geo.total;
+  const endY = geo.total;
   /** 경계 i(i번째 블록 앞)의 이미지 y: 사이에 틈(움짤 위·아래)이 있으면 틈의 가운데. */
   const boundaryY = (i: number) => {
     const next = i < editable.length ? blockTops[i]! : endY;
@@ -222,14 +210,14 @@ export function StoryPane(props: {
   };
 
   // ---------- 움짤이 있으면 종이가 조각(저장되는 파일 하나)으로 갈라진다 ----------
-  const split = shown.blocks.some((b) => b.type === 'gif');
+  const split = display.blocks.some((b) => b.type === 'gif');
   const unsaved = useMemo(() => unsavedIn(ctx), [ctx]);
-  const pieces = useMemo(() => piecesOf(shown.blocks, unsaved), [shown, unsaved]);
+  const pieces = useMemo(() => piecesOf(display.blocks, unsaved), [display, unsaved]);
   const sheets: Sheet[] = [];
   const gaps: { key: string; y: number }[] = [];
   if (split) {
     const firstOf = new Map(pieces.map((p) => [p.blockIds[0]!, p]));
-    const placed = shown.blocks.filter((b) => geo.blocks[b.id] !== undefined);
+    const placed = display.blocks.filter((b) => geo.blocks[b.id] !== undefined);
     for (const b of placed) {
       const p = firstOf.get(b.id);
       const ids = p?.blockIds ?? (b.type === 'gif' ? [b.id] : null);
@@ -247,7 +235,7 @@ export function StoryPane(props: {
     });
   }
   const tags: PieceTag[] = sheets.map((sh) => {
-    const block = sh.kind === 'gif' ? shown.blocks.find((b): b is GifBlock => b.id === sh.blockIds[0] && b.type === 'gif') : undefined;
+    const block = sh.kind === 'gif' ? display.blocks.find((b): b is GifBlock => b.id === sh.blockIds[0] && b.type === 'gif') : undefined;
     return { key: sh.key, top: sh.box.y, kind: sh.kind, number: sh.number, size: block && sh.number !== null ? formatBytes(block.bytes) : undefined };
   });
   const pieceBoxes: PieceBox[] = sheets.flatMap((sh) => (sh.number === null ? [] : [{ kind: sh.kind, number: sh.number, blockIds: sh.blockIds, top: sh.box.y, height: sh.box.h }]));
@@ -284,12 +272,12 @@ export function StoryPane(props: {
   }, []);
 
   // 틈의 크기는 배율에 따라 이미지 px로 바뀐다: 배율이 바뀌어도 다시 잰다.
-  useLayoutEffect(remeasure, [shown, ctx, remeasure, scale]);
+  useLayoutEffect(remeasure, [display, ctx, remeasure, scale]);
 
   useEffect(() => {
     const storyEl = paper.current?.querySelector('.story');
     if (!storyEl || typeof ResizeObserver === 'undefined') return;
-    // 로고 그림이나 글꼴이 늦게 읽혀 높이가 바뀌면 다시 잰다.
+    // 그림이나 글꼴이 늦게 읽혀 높이가 바뀌면 다시 잰다.
     const ro = new ResizeObserver(remeasure);
     ro.observe(storyEl);
     return () => ro.disconnect();
@@ -864,7 +852,7 @@ export function StoryPane(props: {
               ref={paper}
               style={{ width: `${story.width}px`, transform: `scale(${s})`, ...(split ? { '--split-gap': `${SPLIT_GAP / s}px` } as CSSProperties : {}) }}
             >
-              <StoryView story={shown} ctx={ctx} />
+              <StoryView story={display} ctx={ctx} />
             </div>
           </div>
           {gaps.map((g) => (

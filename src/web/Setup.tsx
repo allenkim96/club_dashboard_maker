@@ -2,11 +2,10 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, explain, type ConfigView, type DirListing } from './api';
 import { Icon } from './Icon';
 
-type Step = 'folder' | 'members' | 'logo';
+type Step = 'folder' | 'members';
 const STEPS: { id: Step; label: string }[] = [
   { id: 'folder', label: '동호회 폴더' },
   { id: 'members', label: '회원 이름' },
-  { id: 'logo', label: '로고' },
 ];
 
 const baseName = (p: string) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
@@ -33,8 +32,8 @@ export function addMembers(current: string[], typed: string): string[] {
 }
 
 /**
- * 처음 설정(spec 4.8). 동호회 폴더 → 회원 이름 → 로고. 폴더만 건너뛸 수 없다.
- * 나중에 머리줄의 "설정"으로 다시 열면 지금 값을 보여 준다.
+ * 처음 설정(spec 4.8). 동호회 폴더 → 회원 이름. 폴더만 건너뛸 수 없다. 처음에는 회원 이름을 저장하거나 건너뛰면 끝난다.
+ * 나중에 머리줄의 "설정"으로 다시 열면 지금 값을 보여 준다. 로고 단계는 뺐다(사용자 요청, 2026-12-12).
  */
 export function Setup(props: {
   config: ConfigView;
@@ -45,7 +44,6 @@ export function Setup(props: {
   const { config, firstRun, onChange, onClose } = props;
   const hasFolder = config.clubRoot !== null && config.club !== null;
   const [step, setStep] = useState<Step>(hasFolder && !firstRun ? 'members' : 'folder');
-  const [logoVersion, setLogoVersion] = useState(() => Date.now());
   const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
@@ -75,9 +73,7 @@ export function Setup(props: {
               const summary =
                 s.id === 'folder'
                   ? hasFolder ? baseName(config.clubRoot!) : '아직 고르지 않음'
-                  : s.id === 'members'
-                    ? club && club.members.length > 0 ? `${club.members.length}명` : '없음'
-                    : club?.logo ? '등록함' : '없음';
+                  : club && club.members.length > 0 ? `${club.members.length}명` : '없음';
               return (
                 <li key={s.id} className={current ? 'tee-step is-current' : 'tee-step'}>
                   <button
@@ -114,22 +110,9 @@ export function Setup(props: {
               firstRun={firstRun}
               onSaved={(members) => {
                 onChange({ ...config, club: { ...club, members } });
-                next('logo');
+                if (firstRun) onClose(); // 마지막 단계
               }}
-              onSkip={() => setStep('logo')}
-            />
-          )}
-          {step === 'logo' && club && (
-            <LogoStep
-              headingRef={heading}
-              hasLogo={club.logo !== null}
-              logoVersion={logoVersion}
-              firstRun={firstRun}
-              onUploaded={(c) => {
-                setLogoVersion(Date.now());
-                onChange({ ...config, club: c });
-              }}
-              onDone={onClose}
+              onSkip={onClose}
             />
           )}
         </main>
@@ -353,72 +336,12 @@ function MembersStep(props: {
       <ErrorLine text={error} />
       <div className="step-actions">
         <button type="button" className="btn btn-go" onClick={() => void save()}>
-          {props.firstRun ? '저장하고 다음' : '저장'}
+          {props.firstRun ? '저장하고 마치기' : '저장'}
         </button>
         {props.firstRun && (
           <button type="button" className="btn btn-ghost" onClick={props.onSkip}>건너뛰기</button>
         )}
         {saved && !props.firstRun && <span className="step-done" role="status">저장했습니다.</span>}
-      </div>
-    </section>
-  );
-}
-
-function LogoStep(props: {
-  headingRef: HeadingRef; hasLogo: boolean; logoVersion: number; firstRun: boolean;
-  onUploaded(c: NonNullable<ConfigView['club']>): void; onDone(): void;
-}): React.JSX.Element {
-  const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
-
-  async function upload(file: File | undefined) {
-    if (!file) return;
-    setError(null);
-    try {
-      props.onUploaded(await api.uploadLogo(file));
-      setDone(true);
-    } catch (e) {
-      setError(explain(e, 'PNG나 JPG 이미지를 고르세요'));
-    } finally {
-      if (input.current) input.current.value = '';
-    }
-  }
-
-  return (
-    <section className="step">
-      <StepHeading headingRef={props.headingRef}>로고</StepHeading>
-      <p className="step-lead">긴 이미지의 맨 끝에 붙습니다. 배경이 투명한 PNG가 가장 잘 어울립니다.</p>
-      {props.hasLogo ? (
-        <div className="logo-pair">
-          <figure className="logo-box is-light">
-            <img className="logo-preview" src={api.logoUrl(props.logoVersion)} alt="지금 등록된 로고" />
-            <figcaption>밝은 사진 위</figcaption>
-          </figure>
-          <figure className="logo-box is-dark">
-            <img className="logo-preview" src={api.logoUrl(props.logoVersion)} alt="" />
-            <figcaption>어두운 사진 위</figcaption>
-          </figure>
-        </div>
-      ) : (
-        <p className="logo-none">등록된 로고가 없습니다.</p>
-      )}
-      <ErrorLine text={error} />
-      <div className="step-actions">
-        <label className="btn btn-ghost file-btn">
-          {props.hasLogo ? '다른 이미지로 바꾸기' : '로고 이미지 고르기'}
-          <input
-            ref={input}
-            type="file"
-            accept="image/png,image/jpeg,image/gif,image/webp"
-            className="sr-only"
-            onChange={(e) => void upload(e.target.files?.[0])}
-          />
-        </label>
-        <button type="button" className="btn btn-go" onClick={props.onDone}>
-          {props.firstRun ? '마치기' : '닫기'}
-        </button>
-        {done && <span className="step-done" role="status">로고를 등록했습니다.</span>}
       </div>
     </section>
   );
