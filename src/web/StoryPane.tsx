@@ -324,6 +324,7 @@ export function StoryPane(props: {
   const keyBurst = useRef<{ blockId: string; itemId: string; start: Box; min: { w: number; h: number }; maxBottom: number } | null>(null);
   /** 읽어 주는 알림 줄의 글(설계 9.9) */
   const [announce, setAnnounce] = useState('');
+  const lastStop = useRef<string | null>(null); // 지난 키가 막힌 까닭의 글(누르고 있는 키가 되풀이해 말하지 않게)
   const sayTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   /** 알림 줄을 비웠다가 다음 틈에 채운다: 같은 글이 다시 와도 읽어 주는 쪽이 새 알림으로 안다. */
   const say = useCallback((text: string) => {
@@ -987,7 +988,7 @@ export function StoryPane(props: {
    * moveStep·resizeStep이고(맞춤은 없다), 한계(start, min, maxBottom)는 이 키 묶음을 시작할 때의 칸에서 정한다(손잡이와 같다).
    * 칸이 바뀌면 holdPreview로 모으고 알린다. 바뀌지 않으면 모으지 않고 까닭을 알린다.
    */
-  function nudgePhoto(sel: NonNullable<Selection>, k: PhotoKey) {
+  function nudgePhoto(sel: NonNullable<Selection>, k: PhotoKey, repeat = false) {
     const itemId = sel.itemId;
     const shownBlock = display.blocks.find((b) => b.id === sel.blockId);
     const docBlk = story.blocks.find((b) => b.id === sel.blockId);
@@ -997,8 +998,7 @@ export function StoryPane(props: {
     const boxes = bundleBoxes(shownBlock, aspectList(shownBlock, ctx.assets), story.width);
     const held = nudge.current?.cmd;
     const mine = held?.type === 'setItemBox' && held.blockId === sel.blockId && held.itemId === itemId ? held : null;
-    // 다른 사진의 값이 기다리고 있으면 먼저 보낸다(holdPreview는 기다리는 값 하나만 둔다)
-    if (nudge.current && !mine) void flushPending().catch(() => {});
+    // (다른 사진의 값이 기다리는 일은 없다: 고른 사진이 바뀌면 위의 효과가 먼저 보낸다)
     const cur = mine ? mine.box : boxes[index]!;
     let burst = keyBurst.current;
     if (!mine || burst?.blockId !== sel.blockId || burst.itemId !== itemId) {
@@ -1023,12 +1023,16 @@ export function StoryPane(props: {
       next = resizeStep(others, cur, 'se', want, width, { min, maxBottom, keepRatio: ratio, start });
     }
     if (sameBox(next, cur)) {
-      say(STUCK_SAYS[stuckReason(want, width, { min, maxBottom })]);
+      const why = STUCK_SAYS[stuckReason(want, width, { min, maxBottom })];
+      // 키를 누르고 있는 동안 같은 까닭은 한 번만 말한다
+      if (!(repeat && lastStop.current === why)) say(why);
+      lastStop.current = why;
       return;
     }
+    lastStop.current = null;
     const docBox = bundleBoxes(docBlk, aspectList(docBlk, ctx.assets), width)[index]!;
-    if (isFree(docBlk) && sameBox(next, docBox) && !inflight.current) {
-      // 키 묶음이 처음 자리로 돌아왔다: 보낼 것이 없다
+    if (sameBox(next, docBox) && !inflight.current) {
+      // 키 묶음이 처음 자리로 돌아왔다: 보낼 것이 없다(템플릿 묶음도: 얼려도 자리가 그대로면 명령이 거절한다)
       const n = nudge.current;
       if (n) {
         clearTimeout(n.timer);
@@ -1038,13 +1042,11 @@ export function StoryPane(props: {
       keyBurst.current = null;
       return;
     }
-    let labels: { id: string; x: number; y: number }[] = [];
-    if (!('move' in k)) {
-      labels = shownBlock.items[index]!.labels.flatMap((l) => {
-        const at = clampLabelCenter({ x: l.x, y: l.y }, geo.labels[l.id] ?? { w: 0, h: 0 }, l.rotate, { w: next.w, h: next.h });
-        return at.x === l.x && at.y === l.y ? [] : [{ id: l.id, ...at }];
-      });
-    }
+    // 글자는 늘 문서의 자리에서 새 칸에 견준다(마우스 손잡이와 같다): 미리 보기가 이미 당겨 둔 자리와 견주면 섞인 키 묶음에서 당김이 사라진다
+    const labels = docBlk.items[index]!.labels.flatMap((l) => {
+      const at = clampLabelCenter({ x: l.x, y: l.y }, geo.labels[l.id] ?? { w: 0, h: 0 }, l.rotate, { w: next.w, h: next.h });
+      return at.x === l.x && at.y === l.y ? [] : [{ id: l.id, ...at }];
+    });
     holdPreview({
       type: 'setItemBox', blockId: sel.blockId, itemId, box: next,
       ...(isFree(docBlk) ? {} : { aspects: aspectsOf(docBlk, ctx.assets) }),
@@ -1135,12 +1137,12 @@ export function StoryPane(props: {
       const big = e.shiftKey || e.key === '{' || e.key === '}' ? NUDGE_PX_BIG : 1;
       if (dir) {
         e.preventDefault();
-        if (!e.ctrlKey) movePhoto(sel, { move: [dir[0]! * big, dir[1]! * big] });
-        else if (dir[0] !== 0) movePhoto(sel, { edge: 'e', by: dir[0]! * big });
-        else movePhoto(sel, { edge: 's', by: dir[1]! * big });
+        if (!e.ctrlKey) movePhoto(sel, { move: [dir[0]! * big, dir[1]! * big] }, e.repeat);
+        else if (dir[0] !== 0) movePhoto(sel, { edge: 'e', by: dir[0]! * big }, e.repeat);
+        else movePhoto(sel, { edge: 's', by: dir[1]! * big }, e.repeat);
       } else if (!e.ctrlKey && (e.key === '[' || e.key === ']' || e.key === '{' || e.key === '}')) {
         e.preventDefault();
-        movePhoto(sel, { ratio: (e.key === ']' || e.key === '}' ? 1 : -1) * big });
+        movePhoto(sel, { ratio: (e.key === ']' || e.key === '}' ? 1 : -1) * big }, e.repeat);
       }
     };
     document.addEventListener('keydown', onKey);

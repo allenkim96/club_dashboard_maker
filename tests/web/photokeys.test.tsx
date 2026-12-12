@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { AssetInfo } from '../../src/core/library';
@@ -115,11 +117,7 @@ describe('moving and resizing a selected photo with the keys', () => {
     await wait(400);
     expect(first.run).toHaveBeenCalledTimes(1);
     expect(first.run.mock.calls[0]![0]).toMatchObject({ box: { x: 0, y: 0, w: 402, h: 310 } });
-    key('ArrowLeft', { ctrlKey: true });
-    key('ArrowUp', { ctrlKey: true });
-    await wait(400);
-    // 서버가 답하지 않은 가짜 run이라 문서는 그대로: 새 묶음에서 시작한다(아래)
-    cleanup();
+    cleanup(); // 가짜 run은 문서를 바꾸지 않는다: 다음은 새 묶음에서 시작한다
 
     const second = renderPane(twoFree(), A, ctx);
     key(']');
@@ -248,7 +246,7 @@ describe('moving and resizing a selected photo with the keys', () => {
 });
 
 describe('the photo pick buttons', () => {
-  test('each photo has a pick button in visible order; Enter on it selects, and on the already selected photo enters crop', async () => {
+  test('each photo has a pick button in visible order; Enter on one selects that photo', async () => {
     // bigTop: 가로 사진이 위에 크게, 세로 둘은 아래에. items 순서는 P1, L2, P3
     const story = storyOf(bundle('p', [
       photoItem('p1', { src: ref('세로.jpg') }), photoItem('l2', { src: ref('가로.jpg') }), photoItem('p3', { src: ref('세로.jpg') }),
@@ -291,6 +289,46 @@ describe('the photo pick buttons', () => {
     show(story, A);
     expect(picks()).toHaveLength(2);
     expect(picks()[0]!.getAttribute('tabindex')).toBeNull();
+    const css = readFileSync(path.join(__dirname, '../../src/web/app.css'), 'utf8');
+    expect(/\.photo-pick \{[^}]*pointer-events: none/.test(css)).toBe(true);
+  });
+
+  test('a template bundle: a burst that returns to its start sends nothing and announces nothing', async () => {
+    const story = storyOf(bundle('p', [photoItem('a'), photoItem('b')], 'row'), text);
+    for (const [out, back] of [[['ArrowDown', {}], ['ArrowUp', {}]], [['ArrowDown', { ctrlKey: true }], ['ArrowUp', { ctrlKey: true }]], [['[', {}], [']', {}]]] as [string, object][][]) {
+      const { run } = renderPane(story, A, ctx);
+      key(out![0]!, out![1]);
+      key(back![0]!, back![1]);
+      await wait(1000);
+      expect(run, out![0]).not.toHaveBeenCalled();
+      expect(said()).toBe('');
+      cleanup();
+    }
+  });
+
+  test('labels are pulled in on every key of a burst, from the document labels', async () => {
+    const label: Label = { id: 'L1', text: '예스~', x: 0.9, y: 0.5, rotate: 0, color: '#F2792B', size: 34 };
+    const base = storyOf(freeBundle('p', { a: B(0, 0, 400, 300), b: B(600, 0, 400, 300) }), text);
+    const withLabel: Story = {
+      ...base,
+      blocks: base.blocks.map((b) => (b.type === 'photos' ? { ...b, items: b.items.map((it: PhotoItem) => (it.id === 'a' ? { ...it, labels: [label] } : it)) } : b)),
+    };
+    // 글자 상자를 폭 100px로 재게 한다(jsdom은 배치를 하지 않는다)
+    const wide = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('label') ? 100 : this.style.width.endsWith('px') ? parseFloat(this.style.width) : 0;
+    });
+    for (const second of [['ArrowRight', {}], ['ArrowUp', { ctrlKey: true }]] as [string, object][]) {
+      const { run } = renderPane(withLabel, A, ctx);
+      for (let i = 0; i < 20; i++) key('ArrowLeft', { ctrlKey: true, shiftKey: true });
+      key(second[0], second[1]);
+      await wait(400);
+      expect(run).toHaveBeenCalledTimes(1);
+      const cmd = run.mock.calls[0]![0] as { labels?: { id: string; x: number }[] };
+      expect(cmd.labels?.[0]?.id, second[0]).toBe('L1');
+      expect(cmd.labels![0]!.x).toBeLessThan(0.9);
+      cleanup();
+    }
+    wide.mockRestore();
   });
 });
 
