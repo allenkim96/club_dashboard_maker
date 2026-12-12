@@ -4,6 +4,19 @@ import type { Box, PhotoItem, PhotosBlock, Turn } from './types';
 
 /** 비율을 모르는 사진(읽지 못한 파일)의 비율. */
 export const MISSING_ASPECT = 4 / 3;
+/** 손으로 줄일 때 한 변의 한계(px). 이미 더 작은 변은 더 줄이지 못할 뿐 그대로 둔다. */
+export const MIN_SIDE = 80;
+/** 손과 명령이 늘릴 수 있는 묶음 높이(px). 칸의 아래 끝은 max(이 값, 지금 묶음 높이)를 넘지 못한다. */
+export const MAX_BUNDLE_HEIGHT = 20000;
+/** 부르는 쪽이 보낸 비율을 이 범위로 자른다(20:1 파노라마, 1:20 긴 화면 캡처까지). */
+export const MIN_ASPECT = 0.05;
+export const MAX_ASPECT = 20;
+
+/** 부르는 쪽(명령의 aspects·aspect)이 보낸 비율. 유한하고 0보다 크면 [0.05, 20]으로 자른 값, 아니면 4/3. 그리기는 쓰지 않는다. */
+export function safeAspect(a?: number): number {
+  if (a === undefined || !Number.isFinite(a) || a <= 0) return MISSING_ASPECT;
+  return Math.min(MAX_ASPECT, Math.max(MIN_ASPECT, a));
+}
 
 /** 돌린 뒤의 비율. 90·270도면 가로와 세로가 바뀐다. */
 export function turnedAspect(aspect: number, turn?: Turn): number {
@@ -41,6 +54,15 @@ export function repairBoxes(boxes: Box[], width: number): Box[] {
     out.push(pushDown(out, { x, y, w, h }));
   }
   return out;
+}
+
+/**
+ * 템플릿의 칸을 box로 적을 수 있게 다듬는다: w = max(1, min(w, width − x)), h = max(1, h), 끝에 repairBoxes.
+ * 보통은 아무것도 바꾸지 않는다. 폭을 넘는 부분은 .photos가 이미 잘라 그리므로 보이는 모습이 같다.
+ */
+export function freezeRects(layout: Layout, width: number): Box[] {
+  const cut = layout.rects.map((r) => ({ x: r.x, y: r.y, w: Math.max(1, Math.min(r.w, width - r.x)), h: Math.max(1, r.h) }));
+  return repairBoxes(cut, width);
 }
 
 /** aspects: items 순서의, 돌리기 전 비율. */

@@ -1,0 +1,162 @@
+import { describe, expect, test } from 'vitest';
+import { applyCommand, CommandError, CommandSchema, storyFault, type Aspects } from '../../src/core/commands';
+import { isFree, repairBoxes } from '../../src/core/place';
+import { StorySchema, type Box, type Label, type LayoutKind, type PhotoItem, type PhotosBlock, type Story } from '../../src/core/types';
+import { B, boxesOf, bundle, freeBundle, ids, photoItem, ref, storyOf } from '../helpers/bundles';
+
+const tpl = storyOf(bundle('p', [photoItem('a'), photoItem('b'), photoItem('c')], 'row'));
+const A = { a: 0.5, b: 0.5, c: 0.5 };
+const move = (s: Story, itemId: string, box: Box, aspects?: Aspects) => applyCommand(s, { type: 'setItemBox', blockId: 'p', itemId, box, aspects }, ids());
+
+/** 한 줄 묶음 a(0.1)·b·c·d(1.5): 얼리면 a의 폭이 26px이다. */
+const narrowTpl = () => storyOf(bundle('p', ['a', 'b', 'c', 'd'].map((i) => photoItem(i)), 'row'));
+const N = { a: 0.1, b: 1.5, c: 1.5, d: 1.5 };
+
+describe('setItemBox', () => {
+  test('the first touch freezes every photo where the template drew it', () => {
+    const s = move(tpl, 'b', B(400,300,400,800), A);
+    expect(boxesOf(s, 'p')).toEqual({ a: B(0,0,400,800), b: B(400,300,400,800), c: B(800,0,400,800) });
+    expect(s.version).toBe(2);
+  });
+
+  test('refusals, each with its sentence', () => {
+    expect(() => move(tpl, 'b', B(400,300,400,800))).toThrow('묶음의 사진이 바뀌었습니다. 다시 해 보세요');
+    expect(() => move(tpl, 'b', B(400,300,400,800), { a: 0.5, b: 0.5 })).toThrow('묶음의 사진이 바뀌었습니다. 다시 해 보세요');
+    expect(() => move(tpl, 'b', B(400,0,400,800), A)).toThrow('사진의 자리가 그대로입니다');
+    expect(() => move(tpl, 'b', B(300,0,400,800), A)).toThrow('다른 사진과 겹쳐서 그 자리에 놓을 수 없습니다');
+    expect(() => move(tpl, 'b', B(400,19300,400,800), A)).toThrow('묶음이 너무 길어집니다. 사진을 다른 묶음으로 나누세요');
+  });
+
+  test('aspects for a photo that is no longer in the bundle do not pair either (design 6.2: a photo was removed)', () => {
+    expect(() => move(tpl, 'b', B(400,300,400,800), { ...A, gone: 1.5 })).toThrow('묶음의 사진이 바뀌었습니다. 다시 해 보세요');
+  });
+
+  test('a mixed bundle is frozen like a template bundle, its stray box ignored', () => {
+    const s = structuredClone(tpl);
+    (s.blocks[0] as PhotosBlock).items[0]!.box = B(5, 5, 10, 10);
+    expect(() => move(s, 'b', B(400,300,400,800))).toThrow('묶음의 사진이 바뀌었습니다. 다시 해 보세요');
+    expect(boxesOf(move(s, 'b', B(400,300,400,800), A), 'p')).toEqual({ a: B(0,0,400,800), b: B(400,300,400,800), c: B(800,0,400,800) });
+  });
+
+  test('the height limit is the larger of 20000 and the bundle as it is', () => {
+    const tall = storyOf(freeBundle('p', { a: B(0, 0, 400, 300), b: B(400, 30000, 400, 300) }));
+    expect(boxesOf(move(tall, 'a', B(0, 29900, 400, 400)), 'p').a).toEqual(B(0, 29900, 400, 400));
+    expect(() => move(tall, 'a', B(0, 30001, 400, 300))).toThrow('묶음이 너무 길어집니다. 사진을 다른 묶음으로 나누세요');
+    expect(boxesOf(move(tpl, 'b', B(400,19200,400,800), A), 'p').b).toEqual(B(400,19200,400,800));
+  });
+
+  test('what a hand would not send is fixed, not refused', () => {
+    const one = storyOf(freeBundle('p', { a: B(0,0,400,300) }));
+    expect(boxesOf(move(one, 'a', B(900.4,-3,400,300)), 'p').a).toEqual(B(800,0,400,300));
+    expect(boxesOf(move(one, 'a', B(0,0,30,20)), 'p').a).toEqual(B(0,0,80,80));
+    expect(boxesOf(move(one, 'a', B(0,0,5000,300)), 'p').a).toEqual(B(0,0,1200,300));
+  });
+
+  test('a side already under 80 stays but cannot shrink', () => {
+    const s = narrowTpl();
+    expect(boxesOf(move(s, 'a', B(0,300,26,260), N), 'p').a).toEqual(B(0,300,26,260));
+    expect(boxesOf(move(s, 'a', B(0,300,10,260), N), 'p').a).toEqual(B(0,300,26,260));
+  });
+
+  test('a free bundle does not look at aspects', () => {
+    const free = storyOf(freeBundle('p', { a: B(0, 0, 400, 300), b: B(400, 0, 400, 300) }));
+    const want = move(free, 'b', B(400, 300, 400, 300));
+    expect(boxesOf(want, 'p')).toEqual({ a: B(0, 0, 400, 300), b: B(400, 300, 400, 300) });
+    expect(move(free, 'b', B(400, 300, 400, 300), { a: -1, zz: 1e9 })).toEqual(want);
+    expect(move(free, 'b', B(400, 300, 400, 300), {})).toEqual(want);
+  });
+
+  test('labels ride along clamped to 0..1; unknown ids are skipped', () => {
+    const lab = (id: string, x: number, y: number): Label => ({ id, text: id, x, y, rotate: 0, color: '#fff', size: 34 });
+    const s = storyOf(freeBundle('p', { a: B(0, 0, 400, 300), b: B(400, 0, 400, 300) }));
+    const [a, b] = (s.blocks[0] as PhotosBlock).items;
+    a!.labels = [lab('L1', 0.5, 0.5), lab('L2', 0.2, 0.8), lab('L4', 0.6, 0.6)];
+    b!.labels = [lab('L3', 0.5, 0.5)];
+    const out = applyCommand(s, {
+      type: 'setItemBox', blockId: 'p', itemId: 'a', box: B(0, 300, 200, 300),
+      labels: [{ id: 'L1', x: 1.4, y: -0.2 }, { id: 'L2', x: 0.25, y: 0.75 }, { id: 'L3', x: 0.1, y: 0.1 }, { id: 'nope', x: 0.3, y: 0.3 }],
+    }, ids());
+    const [a2, b2] = (out.blocks[0] as PhotosBlock).items;
+    expect(a2!.box).toEqual(B(0, 300, 200, 300));
+    expect(a2!.labels).toEqual([lab('L1', 1, 0), lab('L2', 0.25, 0.75), lab('L4', 0.6, 0.6)]);
+    expect(b2!.labels).toEqual([lab('L3', 0.5, 0.5)]); // 다른 사진의 글자는 이 사진의 글자가 아니다
+  });
+
+  const LAYOUTS: LayoutKind[] = ['auto', 'row', 'column', 'bigTop', 'grid', 'half'];
+  const TARGETS = [B(0, 0, 100, 100), B(1100, 0, 100, 100), B(0, 0, 1200, 100), B(0, 2000, 1200, 100), B(600, 25000, 600, 100), B(-50, -50, 5000, 5000)];
+
+  test.each([0, -1, 1e9, 0.0001, Infinity, NaN])('aspect %s: the schema refuses it or every written box is a fixed point of repairBoxes', (v) => {
+    let sent = 0;
+    let schemaRefused = 0;
+    let written = 0;
+    for (const layout of LAYOUTS) {
+      for (const n of [1, 3, 4]) {
+        const items = ['a', 'b', 'c', 'd'].slice(0, n).map((i) => photoItem(i));
+        const s = storyOf(bundle('p', items, layout));
+        const aspects = Object.fromEntries(items.map((it, i) => [it.id, i % 2 === 0 ? v : 1.5]));
+        for (const box of TARGETS) {
+          sent++;
+          const parsed = CommandSchema.safeParse({ type: 'setItemBox', blockId: 'p', itemId: items[n - 1]!.id, box, aspects });
+          if (!parsed.success) { schemaRefused++; continue; }
+          let out: Story;
+          try {
+            out = applyCommand(s, parsed.data, ids());
+          } catch (e) {
+            expect(e).toBeInstanceOf(CommandError);
+            continue;
+          }
+          const block = out.blocks[0] as PhotosBlock;
+          expect(isFree(block)).toBe(true);
+          const boxes = block.items.map((it) => it.box!);
+          expect(repairBoxes(boxes, 1200), JSON.stringify({ layout, n, box })).toEqual(boxes);
+          expect(storyFault(out)).toBeNull();
+          written++;
+        }
+      }
+    }
+    // 유한한 수는 스키마가 받는다(z.number()): 그때는 적힌 문서가 하나는 있어야 이 시험이 무언가를 잰다.
+    if (Number.isFinite(v)) expect(written).toBeGreaterThan(0);
+    else expect(schemaRefused === sent || written > 0).toBe(true);
+  });
+
+  test('setItemBox on text, sequence and gif blocks says 사진 블록이 아닙니다; it never mutates its input; the result passes StorySchema', () => {
+    const s = storyOf(
+      { id: 't', type: 'text', paragraphs: ['글'] },
+      { id: 's', type: 'sequence', video: ref('v.mp4'), cuts: [1, 2, 3, 4].map((k) => ({ id: `c${k}`, src: ref(`등록/_도구/컷/${k}.jpg`), t: k })) },
+      { id: 'g', type: 'gif', video: ref('v.mp4'), from: 0, to: 29, speed: 1, src: ref('등록/_도구/움짤/a.gif'), width: 360, height: 480, bytes: 1000 },
+      bundle('p', [photoItem('a'), photoItem('b'), photoItem('c')], 'row'),
+    );
+    const cmd = (blockId: string, itemId = 'b') => ({ type: 'setItemBox' as const, blockId, itemId, box: B(400, 300, 400, 800), aspects: A });
+    for (const blockId of ['t', 's', 'g']) expect(() => applyCommand(s, cmd(blockId), ids())).toThrow('사진 블록이 아닙니다');
+    expect(() => applyCommand(s, cmd('nope'), ids())).toThrow('블록을 찾을 수 없습니다');
+    expect(() => applyCommand(s, cmd('p', 'zz'), ids())).toThrow('사진을 찾을 수 없습니다');
+
+    const before = structuredClone(s);
+    const out = applyCommand(s, cmd('p'), ids());
+    expect(s).toEqual(before);
+    const again = applyCommand(out, { ...cmd('p'), box: B(400, 900, 400, 800) }, ids());
+    expect(boxesOf(out, 'p').b).toEqual(B(400, 300, 400, 800));
+    expect(boxesOf(again, 'p').b).toEqual(B(400, 900, 400, 800));
+    for (const doc of [out, again]) {
+      const parsed = StorySchema.safeParse(doc);
+      expect(parsed.success).toBe(true);
+      expect(parsed.data).toEqual(doc); // 스키마가 지우는 키가 없다
+    }
+  });
+
+  test('storyFault accepts what setItemBox writes and refuses what it cannot write', () => {
+    const frozen = move(tpl, 'b', B(400,300,400,800), A);
+    expect(storyFault(frozen)).toBeNull();
+    const narrow = move(narrowTpl(), 'a', B(0,300,26,260), N);
+    expect(boxesOf(narrow, 'p').a).toEqual(B(0,300,26,260));
+    expect(storyFault(narrow)).toBeNull();
+    const edit = (fn: (items: PhotoItem[]) => void) => { const s = structuredClone(frozen); fn((s.blocks[0] as PhotosBlock).items); return storyFault(s); };
+    expect(edit((it) => { delete it[0]!.box; })).toBe('사진 자리');             // 섞인 묶음
+    expect(edit((it) => { it[1]!.box = { ...it[0]!.box! }; })).toBe('사진 자리'); // 겹침
+    expect(edit((it) => { it[2]!.box = B(1000,0,400,800); })).toBe('사진 자리');  // 폭 밖
+    expect(edit((it) => { it[2]!.box = B(800.5,0,399,800); })).toBe('사진 자리'); // 소수
+    expect(edit((it) => { it[2]!.box = B(800,0,400,0); })).toBe('사진 자리');     // 0 크기
+    expect(edit((it) => { it[2]!.box = B(800,0,400,25000); })).toBeNull();       // 높이는 보지 않는다
+    expect(edit((it) => { for (const i of it) delete i.box; })).toBeNull();      // 템플릿 묶음
+  });
+});

@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import { computeLayout } from '../../src/core/layout';
 import {
-  MISSING_ASPECT, bundleGeometry, coverSize, hits, isFree, pushDown, repairBoxes, round4, turnFrame, turnedAspect, turnedFocus, zoomOf,
+  MAX_ASPECT, MAX_BUNDLE_HEIGHT, MIN_ASPECT, MIN_SIDE, MISSING_ASPECT, bundleGeometry, coverSize, freezeRects, hits, isFree, pushDown,
+  repairBoxes, round4, safeAspect, turnFrame, turnedAspect, turnedFocus, zoomOf,
 } from '../../src/core/place';
 import { B, bundle, freeBundle, photoItem, seeded } from '../helpers/bundles';
 
@@ -95,6 +96,18 @@ describe('place: reading a bundle', () => {
     expect(isFree(bundle('t', [photoItem('a')]))).toBe(false);
     expect(isFree(bundle('m', [photoItem('a', { box: B(0, 0, 1, 1) }), photoItem('b')]))).toBe(false);
     expect(isFree(freeBundle('f', { a: B(0, 0, 10, 10), b: B(10, 0, 10, 10) }))).toBe(true);
+  });
+});
+
+describe('place: freezing a template bundle', () => {
+  test('the limits', () => expect([MIN_SIDE, MAX_BUNDLE_HEIGHT, MIN_ASPECT, MAX_ASPECT]).toEqual([80, 20000, 0.05, 20]));
+
+  test('safeAspect', () => expect([0, -1, NaN, Infinity, undefined, 1e9, 0.0001, 1.5].map(safeAspect)).toEqual([4/3, 4/3, 4/3, 4/3, 4/3, 20, 0.05, 1.5]));
+
+  test('freezeRects keeps a 26px box and cuts what passes the width', () => {
+    const l = computeLayout([0.1,1.5,1.5,1.5], 'row', 1200);
+    expect(freezeRects(l, 1200)).toEqual([B(0,0,26,260), B(26,0,390,260), B(416,0,390,260), B(806,0,394,260)]);
+    expect(freezeRects({ height: 300, rects: [B(900,0,400,300)] }, 1200)).toEqual([B(900,0,300,300)]);
   });
 });
 

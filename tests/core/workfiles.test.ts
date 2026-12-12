@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { RefusedError } from '../../src/core/errors';
 import { workFilesDir, type Roots } from '../../src/core/paths';
 import { StoryStore, StoryVersionError } from '../../src/core/store';
-import { emptyStory, type Story } from '../../src/core/types';
+import { emptyStory, type PhotosBlock, type Story } from '../../src/core/types';
 import {
   checkWorkFile, listWorkFiles, parseWorkFile, readWorkFileByName, WORK_CONTENT_LIMIT, workFileName, writeWorkFile,
 } from '../../src/core/workfiles';
@@ -195,6 +195,30 @@ test('round trip: export → change → load gives the same story, exports from 
   const loaded = await store.importStory(parsed.story);
   expect({ ...loaded, rev: 0, exports: [] }).toEqual({ ...saved, rev: 0, exports: [] });
   expect(loaded.exports).toEqual(['나중.png']);
+});
+
+test('a work file written from a free bundle with a 26px box loads again', async () => {
+  const red = { root: 'activity' as const, path: '빨강.jpg' };
+  const ratios = [0.1, 1.5, 1.5, 1.5];
+  const inserted = await store.apply({ type: 'insertPhotos', at: 0, photos: ratios.map((aspect) => ({ src: red, takenAt: null, aspect })) });
+  const p = inserted.blocks[0] as PhotosBlock;
+  await store.apply({ type: 'setLayout', blockId: p.id, layout: 'row' });
+  const aspects = Object.fromEntries(p.items.map((it, k) => [it.id, ratios[k]!]));
+  const placed = await store.apply({ type: 'setItemBox', blockId: p.id, itemId: p.items[0]!.id, box: { x: 0, y: 300, w: 26, h: 260 }, aspects });
+  const boxes = (s: Story) => (s.blocks[0] as PhotosBlock).items.map((it) => it.box);
+  const want = [{ x: 0, y: 300, w: 26, h: 260 }, { x: 26, y: 0, w: 390, h: 260 }, { x: 416, y: 0, w: 390, h: 260 }, { x: 806, y: 0, w: 394, h: 260 }];
+  expect(boxes(placed)).toEqual(want);
+
+  await writeWorkFile(roots, store, '자유 배치', false, now);
+  const parsed = parseWorkFile(await readWorkFileByName(roots, '자유 배치'), roots);
+  expect(parsed.story.version).toBe(2);
+  expect(parsed.story.blocks).toEqual(placed.blocks);
+
+  await store.apply({ type: 'setTitleText', title: '바뀐 제목' });
+  const loaded = await store.importStory(parsed.story);
+  expect(loaded.version).toBe(2);
+  expect(boxes(loaded)).toEqual(want);
+  expect(loaded.blocks).toEqual(placed.blocks);
 });
 
 test('export refuses an existing name unless overwrite, and never replaces a foreign file', async () => {

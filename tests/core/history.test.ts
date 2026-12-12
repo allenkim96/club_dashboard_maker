@@ -531,6 +531,63 @@ test('importing a story whose version does not match its content writes the comp
   expect(JSON.parse(await fs.readFile(storyFile(), 'utf8')).version).toBe(2);
 });
 
+// ---------- 사진 자리(setItemBox) ----------
+
+const insertThree = () => store.apply({
+  type: 'insertPhotos', at: 0,
+  photos: ['a', 'b', 'c'].map((k) => ({ src: { root: 'activity' as const, path: `${k}.jpg` }, takenAt: null, aspect: 0.5 })),
+});
+const bundleOf = (s: Story) => s.blocks[0] as PhotosBlock;
+const aspectsOf = (s: Story) => Object.fromEntries(bundleOf(s).items.map((i) => [i.id, 0.5]));
+
+test('undo of the first touch gives back a version-1 story with no box; redo brings the boxes back; the history file keeps them', async () => {
+  const inserted = await insertThree();
+  const p = bundleOf(inserted);
+  tick();
+  const touched = await store.apply({ type: 'setItemBox', blockId: p.id, itemId: p.items[1]!.id, box: { x: 400, y: 300, w: 400, h: 800 }, aspects: aspectsOf(inserted) });
+  const frozen = [{ x: 0, y: 0, w: 400, h: 800 }, { x: 400, y: 300, w: 400, h: 800 }, { x: 800, y: 0, w: 400, h: 800 }];
+  expect(boxes(touched)).toEqual(frozen);
+  expect(touched.version).toBe(2);
+
+  const back = (await store.undo())!;
+  expect(back.version).toBe(1);
+  expect(back.blocks).toEqual(inserted.blocks);
+  expect(bundleOf(back).items.some((i) => 'box' in i)).toBe(false);
+  expect(JSON.parse(await fs.readFile(storyFile(), 'utf8')).version).toBe(1);
+  const afterUndo = JSON.parse(await fs.readFile(historyFile(), 'utf8')) as { redo: { story: Story }[] };
+  expect(afterUndo.redo.at(-1)!.story.version).toBe(2);
+  expect(boxes(afterUndo.redo.at(-1)!.story)).toEqual(frozen);
+
+  const again = (await store.redo())!;
+  expect(again.version).toBe(2);
+  expect(boxes(again)).toEqual(frozen);
+  const afterRedo = JSON.parse(await fs.readFile(historyFile(), 'utf8')) as { undo: { story: Story }[] };
+  expect(afterRedo.undo.at(-1)!.story.version).toBe(1);
+
+  const fresh = new StoryStore(roots, { now }); // 파일만 읽는 새 저장소
+  expect(boxes(await fresh.load())).toEqual(frozen);
+  expect(boxes((await fresh.undo())!)).toEqual([undefined, undefined, undefined]);
+  expect(boxes((await fresh.redo())!)).toEqual(frozen);
+});
+
+test('after 11 moves the template state is out of undo', async () => {
+  const inserted = await insertThree();
+  const p = bundleOf(inserted);
+  const b = p.items[1]!.id;
+  // 화면처럼 늘 aspects를 싣는다. 쓰이는 것은 첫 번뿐이다(그 뒤로는 직접 놓은 묶음이다).
+  for (let k = 1; k <= 11; k++) {
+    tick();
+    await store.apply({ type: 'setItemBox', blockId: p.id, itemId: b, box: { x: 400, y: 10 * k, w: 400, h: 800 }, aspects: aspectsOf(inserted) });
+  }
+  expect((await store.history()).undo).toHaveLength(10);
+  for (let i = 0; i < 10; i++) expect(await store.undo()).not.toBeNull();
+  const oldest = await store.load();
+  expect(bundleOf(oldest).items.find((i) => i.id === b)!.box!.y).toBe(10);
+  expect(bundleOf(oldest).items.every((i) => i.box !== undefined)).toBe(true);
+  expect(oldest.version).toBe(2);
+  expect(await store.undo()).toBeNull();
+});
+
 test('a story file with version 3 is refused and nothing is written', async () => {
   await writeStoryFile({ ...v2(), version: 3 });
   const before = (await fs.readdir(toolDir(roots.activityDir))).sort();

@@ -57,6 +57,7 @@ test.each<[Command, string]>([
   [{ type: 'removeLabel', blockId: 'p', itemId: 'i', labelId: 'x' }, '사진 위 글자 지움'],
   [{ type: 'addLogo' }, '로고 넣음'],
   [{ type: 'setTitleText', title: '새 활동 제목' }, '활동 제목 고침'],
+  [{ type: 'setItemBox', blockId: 'p', itemId: 'i', box: { x: 0, y: 0, w: 100, h: 100 } }, '사진 자리·크기 바꿈'],
 ])('%j → %s', (cmd, label) => {
   expect(commandLabel(story, cmd)).toBe(label);
 });
