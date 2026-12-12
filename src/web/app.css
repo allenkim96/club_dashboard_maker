@@ -1674,9 +1674,13 @@ ol {
  * 묶음 안에서 사진 끌기(자유 배치 설계 9.1, 9.4, 9.10). 승인된 샘플처럼 끄는 사진은 꾸미지 않는다: 그림자도 흐림도 없이
  * 포인터를 바로 따라오고, 맞았다는 표시는 분홍 안내선 하나가 한다. 고른 것의 파란 테두리와 묶음의 높이, 종이도 늦지 않고 따라온다.
  */
-/* :where로 세기를 .paper figure와 같게 둔다: 끄는 동안의 grabbing(.paper-box.is-moving *)이 이긴다 */
-.paper :where(section[data-block-type='photos'] > .photos) > figure {
+/*
+ * 끌 수 있는 사진: grab, 터치로 누르고 끌어도 화면이 굴러가지 않는다(다른 포인터 끌기 면과 같다). 자르는 동안(is-cropping)은 끌지 않으므로
+ * 평소의 pointer로 둔다. :where로 세기를 .paper figure와 같게 둔다: 끄는 동안의 grabbing(.paper-box.is-moving *)이 이긴다
+ */
+:where(.paper-box:not(.is-cropping)) .paper :where(section[data-block-type='photos'] > .photos) > figure {
   cursor: grab;
+  touch-action: none;
 }
 .paper figure.is-live {
   z-index: 1; /* 이웃 사진의 가장자리에 붙을 때 뒤에 그려진 이웃에 덮이지 않게 */

@@ -72,13 +72,18 @@ export function fitBox(box: Box, now: Box, width: number): Box {
   return { x: Math.min(width - w, Math.max(0, Math.round(box.x))), y: Math.max(0, Math.round(box.y)), w, h };
 }
 
+/** 직접 놓은 묶음의 높이: 칸들 가운데 가장 낮은 아래 끝(칸이 없으면 0). 화면의 끌기도 이것으로 잰다. */
+export function bundleBottom(boxes: Box[]): number {
+  return Math.max(0, ...boxes.map((b) => b.y + b.h));
+}
+
 /** aspects: items 순서의, 돌리기 전 비율. */
 export function bundleGeometry(block: PhotosBlock, aspects: number[], width: number): Layout {
   if (!isFree(block)) {
     return computeLayout(block.items.map((it, i) => turnedAspect(aspects[i]!, it.turn)), block.layout, width);
   }
   const rects = repairBoxes(block.items.map((it) => it.box!), width);
-  return { height: Math.max(...rects.map((r) => r.y + r.h)), rects };
+  return { height: bundleBottom(rects), rects };
 }
 
 /** 칸을 덮는 그림의 크기. aspect는 돌린 비율. */
@@ -218,7 +223,7 @@ export function cropNudge(focus: Point, dx: number, dy: number, w: number, h: nu
  * aspects는 safeAspect와 turnedAspect를 지난 값(돌린 비율)이다.
  */
 export function placeBelow(existing: Box[], aspects: number[], width: number): Box[] {
-  const bottom = existing.length === 0 ? 0 : Math.max(...existing.map((b) => b.y + b.h));
+  const bottom = bundleBottom(existing);
   const fresh = freezeRects(computeLayout(aspects, 'auto', width), width).map((b) => ({ ...b, y: b.y + bottom }));
   return repairBoxes([...existing, ...fresh], width).slice(existing.length);
 }

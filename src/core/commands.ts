@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { groupPhotos, type PhotoInput } from './arrange';
-import { bundleBoxes, cleanZoom, fitBox, hits, isFree, MAX_BUNDLE_HEIGHT, orderAfter, placeBelow, readingOrder, repairBoxes, round4, safeAspect, tidyBoxes, turnedAspect, turnedBox } from './place';
+import { bundleBottom, bundleBoxes, cleanZoom, fitBox, hits, isFree, MAX_BUNDLE_HEIGHT, orderAfter, placeBelow, readingOrder, repairBoxes, round4, safeAspect, tidyBoxes, turnedAspect, turnedBox } from './place';
 import {
   docVersion, type AssetRef, type Block, type Box, type GifBlock, type Label, type LayoutKind, type Overlay, type PhotoItem, type PhotosBlock,
   type SequenceBlock, type SequenceCut, type Story, type TextBlock,
@@ -545,7 +545,7 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       const next = fitBox(cmd.box, now, s.width);
       if (sameBox(next, now)) throw new CommandError('사진의 자리가 그대로입니다');
       if (boxes.some((b, i) => i !== index && hits(b, next))) throw new CommandError('다른 사진과 겹쳐서 그 자리에 놓을 수 없습니다');
-      const height = Math.max(...boxes.map((b) => b.y + b.h));
+      const height = bundleBottom(boxes);
       if (next.y + next.h > Math.max(MAX_BUNDLE_HEIGHT, height)) throw new CommandError('묶음이 너무 길어집니다. 사진을 다른 묶음으로 나누세요');
       block.items.forEach((it, i) => { it.box = i === index ? next : boxes[i]!; });
       for (const want of cmd.labels ?? []) {
@@ -641,7 +641,7 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
         const boxes = repairBoxes(block.items.map((it) => it.box!), s.width);
         const index = block.items.indexOf(item);
         const next = turnedBox(boxes[index]!);
-        const height = Math.max(...boxes.map((b) => b.y + b.h));
+        const height = bundleBottom(boxes);
         const fits = next.x >= 0 && next.x + next.w <= s.width && next.y >= 0
           && !boxes.some((b, i) => i !== index && hits(b, next))
           && next.y + next.h <= Math.max(MAX_BUNDLE_HEIGHT, height);

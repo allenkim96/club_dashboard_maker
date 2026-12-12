@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { MAX_BUNDLE_HEIGHT, MISSING_ASPECT } from '../../src/core/place';
@@ -88,6 +90,7 @@ describe('dragging a photo inside its bundle', () => {
     expect(run).not.toHaveBeenCalled();
     expect(fig('b').style.top).toBe('300px'); // 바로 따라온다
     expect(photosOf('p').style.height).toBe('1100px'); // 묶음도 함께 자란다
+    expect((guide('x') as HTMLElement).style.height).toBe('1100px'); // a의 오른쪽 끝(400)에 선 안내선도 자란 묶음의 끝까지
     expect(fig('b').classList.contains('is-live')).toBe(true);
     expect(sectionOf('p').hasAttribute('data-dragging')).toBe(true);
     expect(fig('a').classList.contains('is-live')).toBe(false);
@@ -393,6 +396,104 @@ describe('dragging a photo inside its bundle', () => {
     up(fig('b'), 500, 400);
     await settle();
     expect(totals()).toEqual([1100]);
+  });
+
+  test('a value that starts late does not cover the preview of a drag that is live now', async () => {
+    // 앞의 값이 가는 중에 놓은 끌기 1은 그 답을 기다렸다가 시작한다. 그사이 시작한 끌기 2의 미리 보기는 끌기 2의 것이다
+    const answers: ((ok: unknown) => void)[] = [];
+    const run = vi.fn((_cmd: unknown) => new Promise<unknown>((done) => answers.push(done)));
+    renderPane(rowStory(), B_SELECTED, ctx, { run });
+    pull(fig('b'), [500, 100], [[500, 400]]); // 끌기 0: 보냈고 답을 기다린다
+    expect(run).toHaveBeenCalledTimes(1);
+    pull(fig('a'), [200, 100], [[200, 300]]); // 끌기 1: 끌기 0의 답 뒤로 줄을 선다
+    expect(run).toHaveBeenCalledTimes(1);
+    pull(fig('c'), [1000, 100], [[1000, 250]], { up: false }); // 끌기 2: 끄는 중
+    expect(fig('c').style.top).toBe('150px');
+    await act(async () => answers[0]!(true)); // 끌기 1이 이제 시작한다
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run.mock.calls[1]![0]).toMatchObject({ type: 'setItemBox', itemId: 'a', box: { x: 0, y: 200, w: 400, h: 800 } });
+    expect(fig('c').style.top).toBe('150px');
+    await act(async () => answers[1]!(true)); // 끌기 1의 답: 끌기 2의 미리 보기는 그대로
+    expect(fig('c').style.top).toBe('150px');
+    up(fig('c'), 1000, 250);
+    await settle();
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(run.mock.calls[2]![0]).toMatchObject({ type: 'setItemBox', itemId: 'c', box: { x: 800, y: 150, w: 400, h: 800 } });
+    expect(fig('c').style.top).toBe('150px'); // 답을 기다리는 동안 놓은 자리에
+    await act(async () => answers[2]!(true));
+  });
+
+  test('a value that starts late does not cover a label being dragged either; the label sends its own value after', async () => {
+    const tag: Label = { id: 'L1', text: '예스~', x: 0.5, y: 0.5, rotate: 0, color: '#F2792B', size: 34 };
+    const answers: ((ok: unknown) => void)[] = [];
+    const run = vi.fn((_cmd: unknown) => new Promise<unknown>((done) => answers.push(done)));
+    renderPane(rowStory({ b: { labels: [tag] } }), B_SELECTED, ctx, { run });
+    const drawn = () => document.querySelector('.paper .label[data-label-id="L1"]') as HTMLElement;
+    pull(fig('a'), [200, 100], [[200, 300]]); // 사진 a: 보냈고 답을 기다린다
+    pull(fig('c'), [1000, 100], [[1000, 250]]); // 사진 c: 그 답 뒤로 줄을 선다
+    expect(run).toHaveBeenCalledTimes(1);
+    // b의 글자를 끈다(화면에 400×800으로 그려진 b): 가운데에서 왼쪽으로 100 → x 0.25
+    const layer = document.querySelector('.label-layer') as HTMLElement;
+    layer.getBoundingClientRect = () => ({ left: 400, top: 0, right: 800, bottom: 800, width: 400, height: 800, x: 400, y: 0, toJSON: () => ({}) }) as DOMRect;
+    const handle = screen.getByRole('button', { name: /예스~/ });
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 600, clientY: 400 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 500, clientY: 400 });
+    expect(drawn().style.left).toBe('25%');
+    await act(async () => answers[0]!(true)); // 사진 c가 이제 시작한다
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(drawn().style.left).toBe('25%');
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 500, clientY: 400 });
+    await act(async () => answers[1]!(true)); // 사진 c의 답: 이제 글자의 값이 간다
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(run.mock.calls[2]![0]).toMatchObject({ type: 'updateLabel', itemId: 'b', labelId: 'L1', patch: { x: 0.25 } });
+    expect(drawn().style.left).toBe('25%'); // 답을 기다리는 동안 놓은 자리에
+    await act(async () => answers[2]!(true));
+    expect(drawn().style.left).toBe('50%'); // 답이 오면 문서 그대로(여기서는 문서가 바뀌지 않았다)
+  });
+
+  test('a label drag that a selection change ended is no longer live: a crop button pressed after it shows its value at once', async () => {
+    const tag: Label = { id: 'L1', text: '예스~', x: 0.5, y: 0.5, rotate: 0, color: '#F2792B', size: 34 };
+    const run = vi.fn((_cmd: unknown) => new Promise<unknown>(() => {}));
+    const story = rowStory({ b: { labels: [tag] } });
+    const { show } = renderPane(story, B_SELECTED, ctx, { run });
+    const layer = document.querySelector('.label-layer') as HTMLElement;
+    layer.getBoundingClientRect = () => ({ left: 400, top: 0, right: 800, bottom: 800, width: 400, height: 800, x: 400, y: 0, toJSON: () => ({}) }) as DOMRect;
+    const handle = screen.getByRole('button', { name: /예스~/ });
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 600, clientY: 400 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 500, clientY: 400 });
+    // 끄는 도중에 고른 것이 바뀐다(Esc, 되돌리기): 손잡이가 사라져 글자의 끌기는 놓이지 않고 끝난다
+    show(story, { blockId: 'p', itemId: 'a' });
+    show(story, B_SELECTED);
+    expect(run).not.toHaveBeenCalled();
+    // 자르기의 확대 단추: 답을 기다리는 동안에도 눌러 바꾼 배율이 바로 보인다
+    fireEvent.doubleClick(fig('b'));
+    expect(screen.getByText('1.0배')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '확대' }));
+    expect(run).toHaveBeenCalledTimes(1);
+    const zoom = (run.mock.calls[0]![0] as { type: string; zoom: number });
+    expect(zoom.type).toBe('setZoom');
+    expect(screen.getByText(`${zoom.zoom.toFixed(1)}배`)).toBeTruthy();
+    await settle();
+  });
+
+  test('a photo that can be dragged shows grab and keeps touch panning off; in crop mode the photos do not (설계 9.5)', async () => {
+    // jsdom은 CSS를 읽지 않으므로 규칙을 직접 확인한다(storypane.test의 띠와 같다): 자르는 동안(.paper-box.is-cropping)은 grab이 아니다
+    const css = readFileSync(path.resolve('src/web/app.css'), 'utf8');
+    const rule = /([^{}]*\.photos\) > figure)\s*\{([^}]*)\}/.exec(css)!;
+    expect(rule[1]).toContain(':where(.paper-box:not(.is-cropping))');
+    expect(rule[2]).toContain('cursor: grab;');
+    expect(rule[2]).toContain('touch-action: none;');
+
+    renderPane(rowStory(), B_SELECTED, ctx);
+    const box = document.querySelector('.paper-box') as HTMLElement;
+    expect(box.classList.contains('is-cropping')).toBe(false);
+    fireEvent.doubleClick(fig('b'));
+    expect(document.querySelector('.crop-layer')).not.toBeNull();
+    expect(box.classList.contains('is-cropping')).toBe(true);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(document.querySelector('.crop-layer')).toBeNull();
+    expect(box.classList.contains('is-cropping')).toBe(false);
+    await settle();
   });
 
   test('in crop mode no photo of the bundle moves (설계 9.5)', async () => {

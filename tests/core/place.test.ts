@@ -6,7 +6,7 @@ import {
 } from '../../src/core/place';
 import { cleanZoom, turnedBox } from "../../src/core/place";
 import { cropDrag, cropNudge, cropZoom, focusAfterDrag, focusAfterZoom } from '../../src/core/place';
-import { bundleBoxes, guidesOn, moveStep, snapMove } from '../../src/core/place';
+import { bundleBottom, bundleBoxes, guidesOn, moveStep, snapMove } from '../../src/core/place';
 import { applyCommand } from '../../src/core/commands';
 import { B, boxesOf, bundle, freeBundle, ids, photoItem, seeded, storyOf } from '../helpers/bundles';
 
@@ -376,6 +376,12 @@ describe('place: the boxes a drag starts from', () => {
     expect(boxesOf(after, 'p').a).toEqual(boxes[0]);
     expect(boxesOf(after, 'p').c).toEqual(boxes[2]);
     expect(boxes).toEqual(freezeRects(computeLayout([20, 1 / 1.5, 0.75], 'auto', 1200), 1200));
+  });
+
+  test('bundleBottom is the lowest bottom edge of the boxes, 0 with none', () => {
+    expect(bundleBottom([B(0,0,400,800), B(400,300,400,800), B(800,0,400,200)])).toBe(1100);
+    expect(bundleBottom([B(0,500,100,100)])).toBe(600);
+    expect(bundleBottom([])).toBe(0);
   });
 
   test('bundleBoxes of a free bundle is its repaired boxes', () =>

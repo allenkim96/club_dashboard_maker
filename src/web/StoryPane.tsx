@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { PhotoInput } from '../core/arrange';
 import { applyCommand, type Aspects, type Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
-import { bundleBoxes, cleanZoom, cropNudge, cropZoom, guidesOn, moveStep, snapMove, zoomOf, type Guides } from '../core/place';
+import { bundleBottom, bundleBoxes, cleanZoom, cropNudge, cropZoom, guidesOn, moveStep, snapMove, zoomOf, type Guides } from '../core/place';
 import type { AssetRef, Block, GifBlock, Label, PhotoItem, PhotosBlock, SequenceBlock, Story, Turn } from '../core/types';
 import { assetAspect, assetKey, StoryView, type RenderCtx } from '../render/StoryView';
 import { DRAG_TYPE, VIDEO_DRAG_TYPE } from './AssetPane';
@@ -90,7 +90,11 @@ type LabelMove = Extract<Command, { type: 'updateLabel' }>;
 
 /** 묶음 안에서 끄는 사진(자유 배치 설계 7.3, 9.1) 가운데 화면에 그릴 것: 끄는 사진, 묶음의 종이 위 자리(이야기 px)와 높이, 안내선. */
 type MoveView = { blockId: string; itemId: string; origin: { x: number; y: number }; height: number; guides: Guides };
-/** 누른 사진 하나의 끌기. 값은 모두 이야기 px(묶음 안), down·last만 화면(client) px. */
+/**
+ * 누른 사진 하나의 끌기. 값은 모두 이야기 px(묶음 안), down·last만 화면(client) px.
+ * 계획(Task 14)의 이름과의 짝: x0·y0 → down(누른 화면 점; 이야기 px로는 p0), startHeight → maxY(= dragMaxY(시작 때 묶음 높이, h)로
+ * 미리 셈한 값; 시작 때 칸들은 boxes), guides → 이 안에 두지 않고 화면에 그릴 MoveView.guides에 둔다.
+ */
 type PhotoDrag = {
   pointerId: number;
   blockId: string;
@@ -277,7 +281,13 @@ export function StoryPane(props: {
   const [railTarget, setRailTarget] = useState<number | null>(null);
   const [near, setNear] = useState<number | null>(null);
   const [dragPreview, setDragPreview] = useState<Command | null>(null);
-  const [live, setLive] = useState(false); // 손으로 끄는 중: 종이의 글자와 사진이 늦지 않고 바로 따라온다
+  const [live, setLiveState] = useState(false); // 손으로 끄는 중: 종이의 글자와 사진이 늦지 않고 바로 따라온다
+  /** live를 바로 읽는 값(글자·자르기 끌기가 살아 있는가): 늦게 시작한 값(commitAfterPending)이 지금 끄는 것의 미리 보기를 덮지 않게 */
+  const liveNow = useRef(false);
+  const setLive = useCallback((on: boolean) => {
+    liveNow.current = on;
+    setLiveState(on);
+  }, []);
   const [cropping, setCropping] = useState<string | null>(null); // 자르는 사진의 itemId
   const [wheeling, setWheeling] = useState(false); // 자르기에서 휠이 도는 중: 그림이 바로 따라온다
   const focusSlider = useRef(false); // 키로 자르기에 들어왔다: 그려지면 초점을 밀대로
@@ -671,7 +681,9 @@ export function StoryPane(props: {
     void enqueue(
       cmd,
       async () => {
-        setDragPreview(cmd);
+        // 늦게 시작해도 지금 살아 있는 끌기(사진·글자·자르기)의 미리 보기는 덮지 않는다(걷기와 같은 규칙: 남의 미리 보기는 그 주인이
+        // 거둔다). 놓은 끌기는 이 값을 넣기 전에 끝났으므로(photoDrag가 비고 liveNow가 false) 자기 값은 바로 얹는다
+        if (!liveNow.current && !photoDrag.current?.moved) setDragPreview(cmd);
         const ok = await Promise.resolve(runRef.current(cmd));
         clear();
         if (ok === false) throw new Error('commit failed');
@@ -1011,7 +1023,7 @@ export function StoryPane(props: {
   }
 
   /** 포인터가 (clientX, clientY)에 있다: 바라는 자리 → 맞춤(Alt면 건너뛴다) → moveStep. 4px 안쪽은 아직 누르기다. */
-  function movePhoto(d: PhotoDrag, clientX: number, clientY: number, alt: boolean) {
+  function stepPhotoDrag(d: PhotoDrag, clientX: number, clientY: number, alt: boolean) {
     d.last = { x: clientX, y: clientY, alt };
     if (!d.moved) {
       if (Math.hypot(clientX - d.down.x, clientY - d.down.y) <= DRAG_PX) return;
@@ -1030,7 +1042,7 @@ export function StoryPane(props: {
       d.cmd = sameBox(next, d.start) ? null : { type: 'setItemBox', blockId: d.blockId, itemId: d.itemId, box: next, aspects: d.aspects };
       setDragPreview(d.cmd);
     }
-    const height = Math.max(next.y + next.h, ...d.others.map((o) => o.y + o.h));
+    const height = bundleBottom([...d.others, next]);
     setMoving((v) => (v && v.guides.x === guides.x && v.guides.y === guides.y && v.height === height
       ? v
       : { blockId: d.blockId, itemId: d.itemId, origin: d.origin, height, guides }));
@@ -1049,7 +1061,7 @@ export function StoryPane(props: {
       const before = stage.scrollTop;
       stage.scrollTop += step;
       if (stage.scrollTop === before) return;
-      movePhoto(d, d.last.x, d.last.y, d.last.alt);
+      stepPhotoDrag(d, d.last.x, d.last.y, d.last.alt);
       d.frame = requestAnimationFrame(tick);
     };
     d.frame = requestAnimationFrame(tick);
@@ -1148,7 +1160,7 @@ export function StoryPane(props: {
       boxes,
       start,
       others: boxes.filter((_, i) => i !== index),
-      maxY: dragMaxY(Math.max(...boxes.map((b) => b.y + b.h)), start.h),
+      maxY: dragMaxY(bundleBottom(boxes), start.h),
       width: story.width,
       aspects: aspectsOf(docBlock, ctx.assets),
       origin: { x: photosEl.offsetLeft, y: photosEl.offsetTop },
@@ -1163,12 +1175,12 @@ export function StoryPane(props: {
     };
     const onMove = (ev: globalThis.PointerEvent) => {
       if (ev.pointerId !== pointerId || photoDrag.current !== d) return;
-      movePhoto(d, ev.clientX, ev.clientY, ev.altKey);
+      stepPhotoDrag(d, ev.clientX, ev.clientY, ev.altKey);
       if (d.moved) scrollNearEdge(d);
     };
     const onUp = (ev: globalThis.PointerEvent) => {
       if (ev.pointerId !== pointerId || photoDrag.current !== d) return;
-      movePhoto(d, ev.clientX, ev.clientY, ev.altKey);
+      stepPhotoDrag(d, ev.clientX, ev.clientY, ev.altKey);
       endPhotoDrag(d, true);
     };
     const onLost = (ev: globalThis.PointerEvent) => {
@@ -1186,7 +1198,7 @@ export function StoryPane(props: {
       if (k.key !== 'Alt') return;
       // Windows의 Chrome에서 Alt를 떼면 초점이 브라우저 메뉴로 간다: 끄는 동안의 Alt는 맞춤 끄기로만 쓴다
       k.preventDefault();
-      if (d.moved) movePhoto(d, d.last.x, d.last.y, k.type === 'keydown');
+      if (d.moved) stepPhotoDrag(d, d.last.x, d.last.y, k.type === 'keydown');
     };
     try {
       figure.setPointerCapture(pointerId);
@@ -1447,7 +1459,8 @@ export function StoryPane(props: {
   useLayoutEffect(() => {
     if (seenSel.current === selKey) return;
     seenSel.current = selKey;
-    setLive((was) => {
+    liveNow.current = false;
+    setLiveState((was) => {
       if (was) setDragPreview(null);
       return false;
     });
@@ -1576,7 +1589,7 @@ export function StoryPane(props: {
           tags={split ? tags : undefined}
         />
         <div
-          className={`paper-box${drop !== null ? ' is-dragging' : ''}${live || wheeling ? ' is-live' : ''}${moving ? ' is-moving' : ''}${split ? ' is-split' : ''}`}
+          className={`paper-box${drop !== null ? ' is-dragging' : ''}${live || wheeling ? ' is-live' : ''}${moving ? ' is-moving' : ''}${cropOn ? ' is-cropping' : ''}${split ? ' is-split' : ''}`}
           style={{ width: `${paperW}px`, height: `${geo.total * s}px` }}
           onDragOver={(e) => over(e, targetAt(e))}
           onDragLeave={leave}
