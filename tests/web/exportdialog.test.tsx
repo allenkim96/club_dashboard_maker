@@ -245,6 +245,20 @@ describe('ExportDialog', () => {
     expect(prepare).toHaveBeenCalledTimes(2);
   });
 
+  test('a commit the server refuses before writing (503 locked history, 409 folder in its place) shows its sentence and can be saved again', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan());
+    const commit = vi.spyOn(api, 'exportCommit')
+      .mockRejectedValueOnce(new ApiError(503, '작업 기록을 읽지 못했습니다. 잠시 뒤 다시 시도하세요.'))
+      .mockRejectedValueOnce(new ApiError(409, '작업 기록 파일(등록\\_도구\\story.history.json) 자리에 폴더가 있어 기록을 쓸 수 없습니다. 그 폴더를 옮기거나 지운 뒤 다시 시도하세요.'));
+    open();
+    await user.click(await screen.findByRole('button', { name: '저장' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('작업 기록을 읽지 못했습니다. 잠시 뒤 다시 시도하세요.');
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('작업 기록 파일(등록\\_도구\\story.history.json) 자리에 폴더가 있어 기록을 쓸 수 없습니다. 그 폴더를 옮기거나 지운 뒤 다시 시도하세요.'));
+    expect(commit).toHaveBeenCalledTimes(2);
+  });
+
   test('a failure that is not from the server still reads as one sentence', async () => {
     const user = userEvent.setup();
     vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan());

@@ -24,6 +24,23 @@ export type ExportPlan = {
 };
 export type ExportOptions = { format: 'png' | 'jpg'; maxHeight: number | null };
 
+/**
+ * 작업 내역·버전 기록·작업 파일(약속: docs/superpowers/specs/2026-12-12-save-and-history-design.md 2절).
+ * HistoryStep.label은 그 단계에서 한 일(되돌리면 없어질 일), at은 ISO 시각.
+ */
+export type HistoryStep = { label: string; at: string };
+/** undo[0]: Ctrl+Z가 되돌릴 일(가장 최근). redo[0]: Ctrl+Y가 다시 할 일(가장 가까운 것). */
+export type HistoryView = { undo: HistoryStep[]; redo: HistoryStep[] };
+export type JumpTo = { undo: number } | { redo: number };
+export type VersionReason = 'auto' | 'restore' | 'import' | 'export';
+export type VersionInfo = { id: string; at: string; reason: VersionReason; blocks: number; photos: number };
+/** name은 확장자(.cpm.json)를 뺀 이름. */
+export type WorkFile = { name: string; savedAt: string; activity: string; blocks: number; photos: number };
+export type WorkFileList = { dir: string; files: WorkFile[] };
+/** 폴더의 작업 파일(name) 또는 화면에서 고른 파일의 글자(content). */
+export type WorkSource = { name: string } | { content: string };
+export type WorkCheck = { activity: string; savedAt: string; blocks: number; photos: number; sameActivity: boolean; missing: number };
+
 export const NETWORK_MESSAGE = '서버에 연결할 수 없습니다. 도구가 실행 중인지 확인하세요.';
 const UNKNOWN_MESSAGE = '알 수 없는 오류가 발생했습니다';
 
@@ -35,10 +52,15 @@ export class ApiError extends Error {
   }
 }
 
-/** 화면에 띄울 한 문장: 무엇이 잘못됐는지(서버 문장) + 어떻게 하면 되는지(todo). */
+/**
+ * 화면에 띄울 한 문장: 무엇이 잘못됐는지(서버 문장) + 어떻게 하면 되는지(todo).
+ * 서버 문장이 이미 두 문장이면(할 일까지 말한다, 예: 503 "작업 기록을 읽지 못했습니다. 잠시 뒤 다시 시도하세요.") 그대로 두고,
+ * 한 문장이 마침표로 끝나면 마침표를 떼고 todo를 잇는다.
+ */
 export function explain(e: unknown, todo: string): string {
-  if (e instanceof ApiError) return e.status === 0 ? e.message : `${e.message}. ${todo}`;
-  return `${UNKNOWN_MESSAGE}. ${todo}`;
+  if (!(e instanceof ApiError)) return `${UNKNOWN_MESSAGE}. ${todo}`;
+  if (e.status === 0 || /\.\s/.test(e.message)) return e.message;
+  return `${e.message.replace(/\.$/, '')}. ${todo}`;
 }
 
 const activityPath =(a: string) => `/api/activities/${encodeURIComponent(a)}`;
@@ -140,4 +162,17 @@ export const api = {
   /** files: 저장한 파일(올릴 순서의 절대 경로). stale: 예전에 도구가 저장했고 아직 폴더에 남은 파일의 이름(지우지 않았다). */
   exportCommit: (a: string, token: string, opts: ExportOptions) =>
     withJson<ExportResult>('POST', `${activityPath(a)}/export/commit`, { token, ...opts }),
+  history: (a: string) => get<HistoryView>(`${activityPath(a)}/history`),
+  /** 여러 단계를 한 번에 되돌리거나 다시 한다. */
+  jump: (a: string, to: JumpTo) => withJson<Story>('POST', `${activityPath(a)}/history/jump`, to),
+  versions: (a: string) => get<VersionInfo[]>(`${activityPath(a)}/versions`),
+  /** 그 판의 문서(보기만 한다). */
+  version: (a: string, id: string) => get<Story>(`${activityPath(a)}/versions/${encodeURIComponent(id)}`),
+  restoreVersion: (a: string, id: string) => withJson<Story>('POST', `${activityPath(a)}/versions/${encodeURIComponent(id)}/restore`),
+  workFiles: (a: string) => get<WorkFileList>(`${activityPath(a)}/workfiles`),
+  /** 같은 이름이 있으면 409(overwrite가 아닐 때). path: 저장한 파일의 절대 경로. */
+  exportWork: (a: string, name: string, overwrite: boolean) =>
+    withJson<{ path: string }>('POST', `${activityPath(a)}/workfiles`, { name, overwrite }),
+  checkWork: (a: string, src: WorkSource) => withJson<WorkCheck>('POST', `${activityPath(a)}/workfiles/check`, src),
+  loadWork: (a: string, src: WorkSource) => withJson<Story>('POST', `${activityPath(a)}/workfiles/load`, src),
 };
