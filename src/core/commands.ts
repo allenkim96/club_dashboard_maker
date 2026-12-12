@@ -198,8 +198,26 @@ function findLabel(item: PhotoItem, labelId: string): Label {
 }
 
 /** 로고 블록이 있으면 항상 맨 끝이므로, 넣거나 옮길 수 있는 마지막 자리는 로고 앞이다. */
-function insertLimit(blocks: Block[]): number {
+function insertLimit(blocks: readonly Block[]): number {
   return blocks[blocks.length - 1]?.type === 'logo' ? blocks.length - 1 : blocks.length;
+}
+
+/**
+ * movePhoto(설계 6.6)가 그 놓을 곳을 거절하는 까닭: 가는 묶음이 떠나는 묶음이다(same), 가는 사진 묶음에 이미 MAX_PER_BLOCK장이 있다(full),
+ * 한 장뿐인 묶음의 사진을 제 묶음 바로 위·아래 경계로 옮긴다(inPlace, 경계는 명령처럼 [0, 로고 앞]으로 자른 뒤에 견준다). 받아들이면 null.
+ * 블록이 없거나 사진 묶음이 아닌 것은 보지 않는다(명령은 그것도 거절한다). 화면의 놓을 곳(src/web/photoDrag.ts의 dropFor)도 이것으로 가린다:
+ * 명령이 거절할 곳을 화면이 내놓지 않게, 규칙은 여기 하나다.
+ */
+export function moveRefusal(blocks: readonly Block[], blockId: string, to: { blockId: string } | { at: number }): 'same' | 'full' | 'inPlace' | null {
+  if ('blockId' in to) {
+    if (to.blockId === blockId) return 'same';
+    const dest = blocks.find(b => b.id === to.blockId);
+    return dest?.type === 'photos' && dest.items.length >= MAX_PER_BLOCK ? 'full' : null;
+  }
+  const fromIndex = blocks.findIndex(b => b.id === blockId);
+  const from = blocks[fromIndex];
+  const at = clampInt(to.at, 0, insertLimit(blocks));
+  return from?.type === 'photos' && from.items.length === 1 && (at === fromIndex || at === fromIndex + 1) ? 'inPlace' : null;
 }
 
 function toItem(p: PhotoInput, newId: () => string): PhotoItem {
@@ -613,10 +631,11 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       const from = photosBlock(s, cmd.blockId);
       const fromIndex = blockIndex(s, cmd.blockId);
       const item = photoItem(s, cmd.blockId, cmd.itemId);
+      const refusal = moveRefusal(blocks, cmd.blockId, cmd.to);
       if ('blockId' in cmd.to) {
-        if (cmd.to.blockId === cmd.blockId) throw new CommandError('같은 묶음입니다');
+        if (refusal === 'same') throw new CommandError('같은 묶음입니다');
         const dest = photosBlock(s, cmd.to.blockId);
-        if (dest.items.length >= MAX_PER_BLOCK) throw new CommandError(`한 묶음에는 사진을 ${MAX_PER_BLOCK}장까지 넣을 수 있습니다`);
+        if (refusal === 'full') throw new CommandError(`한 묶음에는 사진을 ${MAX_PER_BLOCK}장까지 넣을 수 있습니다`);
         delete item.box;
         if (isFree(dest)) {
           item.box = placeBelow(dest.items.map(it => it.box!), [turnedAspect(safeAspect(cmd.aspect), item.turn)], s.width)[0]!;
@@ -627,7 +646,7 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       } else {
         const at = clampInt(cmd.to.at, 0, insertLimit(blocks));
         const emptied = from.items.length === 1;
-        if (emptied && (at === fromIndex || at === fromIndex + 1)) throw new CommandError('사진이 이미 그 자리에 있습니다');
+        if (refusal === 'inPlace') throw new CommandError('사진이 이미 그 자리에 있습니다');
         delete item.box;
         from.items = from.items.filter(it => it.id !== cmd.itemId);
         let target = at;

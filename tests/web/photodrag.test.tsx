@@ -3,10 +3,12 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { applyCommand, type Command } from '../../src/core/commands';
 import { MAX_BUNDLE_HEIGHT, MISSING_ASPECT } from '../../src/core/place';
 import type { Block, Label, PhotoItem, Story } from '../../src/core/types';
-import { DRAG_PX, SNAP_PX, dragMaxY, swapMate } from '../../src/web/photoDrag';
-import { B, bundle, photoItem, ref, storyOf } from '../helpers/bundles';
+import { flyPhoto } from '../../src/web/motion';
+import { DRAG_PX, LEAVE_PX, SNAP_PX, dragMaxY, dragZone, dropFor, swapMate, type DropTarget } from '../../src/web/photoDrag';
+import { B, bundle, ids, photoItem, ref, storyOf } from '../helpers/bundles';
 import { ctxOf, fakeLayout, fig, photoAsset, pull, renderPane } from '../helpers/weblayout';
 
 // 묶음 p: '한 줄' a, b, c (모두 '세로반.jpg' 800×1600 → 칸 (0,0,400,800), (400,0,400,800), (800,0,400,800)). 아래에 글 t1
@@ -132,8 +134,9 @@ describe('dragging a photo inside its bundle', () => {
     expect(run).toHaveBeenCalledTimes(2);
     expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'swapPhotos', a: 'b', b: 'c' }));
     await settle();
-    // 아래로는 끌기를 시작할 때의 묶음 높이(800)까지만 간다: 위 끝이 800에서 멈춘다(설계 9.2)
-    pull(fig('b'), [500, 100], [[500, 5000]]);
+    // 아래로는 끌기를 시작할 때의 묶음 높이(800)까지만 간다: 위 끝이 800에서 멈춘다(설계 9.2).
+    // (Task 21이 다시 씀: 처음에는 포인터를 5000까지 내렸다. 이제 멈춘 묶음의 아래 끝 1600에서 40px 넘게 내리면 "밖"이라 1630에서 놓는다)
+    pull(fig('b'), [500, 100], [[500, 1630]]);
     expect(run).toHaveBeenCalledTimes(3);
     expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ box: { x: 400, y: 800, w: 400, h: 800 } }));
     await settle();
@@ -720,5 +723,519 @@ describe('swapping by dragging onto a neighbour', () => {
     const css = readFileSync(path.resolve('src/web/app.css'), 'utf8');
     expect(/\.paper figure\.is-leaving\s*\{[^}]*opacity:\s*0\.4/.test(css)).toBe(true);
     expect(/\.mark-drop\.mark-swap\s*\{/.test(css)).toBe(true);
+  });
+});
+
+// ---------- 밖으로 끌기(설계 9.2, 9.10, 17절 9) ----------
+
+describe('drag-out rules', () => {
+  test('dragZone (설계 9.2)', () => {
+    expect(LEAVE_PX).toBe(40);
+    expect(dragZone('in', 840, 0, 800)).toBe('in'); // 아래 끝에서 40
+    expect(dragZone('in', 841, 0, 800)).toBe('out');
+    expect(dragZone('in', -41, 0, 800)).toBe('out');
+    expect(dragZone('in', -40, 0, 800)).toBe('in');
+    expect(dragZone('out', 820, 0, 800)).toBe('out'); // 띠에 돌아온 것으로는 안이 되지 않는다
+    expect(dragZone('out', -20, 0, 800)).toBe('out');
+    expect(dragZone('out', 800, 0, 800)).toBe('in');
+    expect(dragZone('out', 0, 0, 800)).toBe('in');
+  });
+
+  test('dropFor', () => {
+    const quad = bundle('p4', ['q', 'r', 's', 'u'].map((id) => photoItem(id)));
+    const s = storyOf(bundle('p1', [photoItem('x'), photoItem('y')]), text('t'), bundle('p2', [photoItem('z')]), quad);
+    const from = { blockId: 'p1', itemId: 'x' };
+    expect(dropFor(s, from, { kind: 'block', blockId: 'p2' })).toEqual({ kind: 'block', blockId: 'p2' });
+    expect(dropFor(s, from, { kind: 'block', blockId: 'p4' })).toEqual({ kind: 'full', blockId: 'p4' });
+    expect(dropFor(s, from, { kind: 'block', blockId: 'p1' })).toBeNull(); // 제 묶음
+    expect(dropFor(s, from, { kind: 'block', blockId: 't' })).toBeNull(); // 사진 묶음이 아닌 블록
+    expect(dropFor(s, from, { kind: 'slot', index: 2 })).toEqual({ kind: 'slot', index: 2 });
+    expect(dropFor(s, from, { kind: 'slot', index: 0 })).toEqual({ kind: 'slot', index: 0 }); // 사진이 남는 묶음의 바로 위
+    expect(dropFor(s, from, null)).toBeNull();
+
+    const one = storyOf(bundle('p1', [photoItem('x')]), text('t'));
+    const solo = { blockId: 'p1', itemId: 'x' };
+    expect(dropFor(one, solo, { kind: 'slot', index: 0 })).toBeNull(); // 한 장뿐인 묶음의 바로 위·아래: 옮겨도 같다
+    expect(dropFor(one, solo, { kind: 'slot', index: 1 })).toBeNull();
+    expect(dropFor(one, solo, { kind: 'slot', index: 2 })).toEqual({ kind: 'slot', index: 2 });
+  });
+
+  test('dropFor offers exactly the places movePhoto accepts (the command and the screen share one rule)', () => {
+    const stories = [
+      storyOf(bundle('p1', [photoItem('x'), photoItem('y')]), text('t'), bundle('p2', [photoItem('z')]), bundle('p4', ['q', 'r', 's', 'u'].map((id) => photoItem(id)))),
+      storyOf(text('t0'), bundle('p1', [photoItem('x')]), text('t2'), bundle('p3', [photoItem('z'), photoItem('w')])),
+      storyOf(bundle('p1', [photoItem('x')]), { id: 'L', type: 'logo' }),
+    ];
+    let checked = 0;
+    for (const s of stories) {
+      const editable = s.blocks.filter((b) => b.type !== 'logo');
+      for (const b of s.blocks) {
+        if (b.type !== 'photos') continue;
+        for (const it of b.items) {
+          const targets: DropTarget[] = [
+            ...editable.map((d) => ({ kind: 'block' as const, blockId: d.id })),
+            ...Array.from({ length: editable.length + 1 }, (_, index) => ({ kind: 'slot' as const, index })),
+          ];
+          for (const target of targets) {
+            const got = dropFor(s, { blockId: b.id, itemId: it.id }, target);
+            const to = target.kind === 'block' ? { blockId: target.blockId } : { at: target.index };
+            let accepted = true;
+            try {
+              applyCommand(s, { type: 'movePhoto', blockId: b.id, itemId: it.id, to, aspect: 1 }, ids());
+            } catch {
+              accepted = false;
+            }
+            expect(got !== null && got.kind !== 'full', `${b.id}/${it.id} → ${JSON.stringify(target)}`).toBe(accepted);
+            checked++;
+          }
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(40);
+  });
+
+  test('flyPhoto takes a duration, and without one it still runs 460 ms', () => {
+    // jsdom에는 animate가 없다: 적어 두는 가짜를 두고 끝에 지운다(flyPhoto가 돌려받은 값에 onfinish를 적으므로 객체를 돌려준다)
+    const animate = vi.fn((_k: unknown, _o: KeyframeAnimationOptions) => ({}));
+    (HTMLElement.prototype as { animate?: unknown }).animate = animate;
+    try {
+      const r = { left: 0, top: 0, width: 100, height: 80 };
+      const to = { left: 300, top: 200, width: 200, height: 160 };
+      expect(flyPhoto(r, to, 'x.jpg', 0)).toBe(460);
+      expect(animate.mock.calls[0]![1]).toMatchObject({ duration: 460, delay: 0 });
+      expect(flyPhoto(r, to, 'x.jpg', 0, 280)).toBe(280);
+      expect(animate.mock.calls[1]![1]).toMatchObject({ duration: 280 });
+      expect(flyPhoto(r, to, 'x.jpg', 55, 280)).toBe(335); // 돌려주는 값은 지금처럼 duration + delay
+    } finally {
+      delete (HTMLElement.prototype as { animate?: unknown }).animate;
+      document.querySelectorAll('.fly-ghost').forEach((g) => g.remove());
+    }
+  });
+});
+
+/**
+ * 밖으로 끄는 시험의 문서: p1 '한 줄' a, b, c(칸 400×800, 높이 800), 글 t1, p2 z 한 장(가로.jpg → 1200×900), p4 넉 장(꽉 찼다).
+ * stackLayout(1)에서 p1은 y 0~800, t1 800~900, p2 900~1800, p4 1800~.
+ */
+function outStory(): Story {
+  return storyOf(
+    bundle('p1', [half('a'), half('b'), half('c')], 'row'),
+    text('t1'),
+    bundle('p2', [photoItem('z', { src: ref('가로.jpg') })]),
+    bundle('p4', ['w', 'x', 'y', 'v'].map((id) => half(id))),
+  );
+}
+const TEXT_H = 100;
+
+/**
+ * jsdom은 배치를 하지 않는다: 이야기의 섹션을 위에서부터 쌓아 화면 자리를 낸다(종이는 화면 (0, 0), 배율 k). 사진 묶음 섹션의 높이는 .photos의
+ * 높이(min-height가 더 크면 그것: CSS와 같다), 글 블록은 TEXT_H. .photos는 제 섹션과 같은 자리, 사진은 .photos 안의 제 칸.
+ * jsdom에는 document.elementFromPoint가 없다(typeof undefined: vi.spyOn을 쓸 수 없다): 같은 쌓기로 Object.defineProperty로 정의한다.
+ * 종이 폭 밖이면 body, 섹션 위면 그 .photos(없으면 섹션), 그 밖의 종이는 .story. 되돌리는 함수를 돌려준다.
+ */
+function stackLayout(k = 1): () => void {
+  const num = (v: string) => (v.endsWith('px') ? parseFloat(v) : 0);
+  const heightOf = (s: Element) => {
+    const ph = s.querySelector<HTMLElement>(':scope > .photos');
+    return ph ? Math.max(num(ph.style.height), num(ph.style.minHeight)) : TEXT_H;
+  };
+  const sections = () => {
+    let y = 0;
+    return Array.from(document.querySelectorAll('.story > section[data-block-id]')).map((el) => {
+      const h = heightOf(el);
+      const at = { el, top: y, h };
+      y += h;
+      return at;
+    });
+  };
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+  const real = Element.prototype.getBoundingClientRect;
+  Element.prototype.getBoundingClientRect = function (this: Element) {
+    const section = this.closest('.story > section[data-block-id]');
+    const s = section ? sections().find((v) => v.el === section) : undefined;
+    if (s && this.matches('figure[data-item-id]')) {
+      const f = this as HTMLElement;
+      return rect(num(f.style.left) * k, (s.top + num(f.style.top)) * k, num(f.style.width) * k, num(f.style.height) * k);
+    }
+    if (s && (this === section || this.matches('.photos'))) return rect(0, s.top * k, 1200 * k, s.h * k);
+    return real.call(this);
+  };
+  Object.defineProperty(document, 'elementFromPoint', {
+    configurable: true,
+    value: (x: number, y: number): Element | null => {
+      if (x < 0 || x >= 1200 * k) return document.body;
+      const s = sections().find((v) => y >= v.top * k && y < (v.top + v.h) * k);
+      if (!s) return document.querySelector('.story') ?? document.body;
+      return s.el.querySelector(':scope > .photos') ?? s.el;
+    },
+  });
+  return () => {
+    Element.prototype.getBoundingClientRect = real;
+    delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+  };
+}
+
+/** 지금 포인터를 따라다니는 작은 사진(제자리로 돌아가거나 사라지는 중인 것은 is-done) */
+const ghost = () => document.querySelector('.drag-ghost:not(.is-done)') as HTMLElement | null;
+const moveMark = () => document.querySelector('.mark-drop:not(.mark-swap)') as HTMLElement | null;
+const lineNote = () => document.querySelector('.mark-line .mark-note')?.textContent ?? null;
+const fullNote = () => document.querySelector('.mark-full')?.textContent ?? null;
+const move = (x: number, y: number) => fireEvent.pointerMove(fig('b') ?? document.body, { pointerId: 1, buttons: 1, clientX: x, clientY: y });
+
+describe('dragging a photo out of its bundle (설계 9.2)', () => {
+  let unstack: () => void = () => {};
+  afterEach(() => {
+    unstack();
+    unstack = () => {};
+    document.querySelectorAll('.drag-ghost, .fly-ghost').forEach((g) => g.remove());
+  });
+
+  test('widening a gap downwards stays "in"; 40 screen px past the stopped photo is "out"', async () => {
+    for (const k of [1, 0.25]) {
+      unstack = stackLayout(k);
+      const { run } = renderPane(outStory(), null, ctx, { scale: k });
+      // b를 사진의 맨 아래(이야기 y 790)에서 잡고 아래로: 사진은 maxY 800에서 멈춘다(묶음 높이 1600 = 화면 1600k)
+      pull(fig('b'), [500 * k, 790 * k], [[500 * k, 1200 * k], [500 * k, 1600 * k + 39]], { up: false });
+      expect(fig('b').style.top, `scale ${k}`).toBe('800px');
+      expect(photosOf('p1').style.height, `scale ${k}`).toBe('1600px');
+      expect(fig('b').classList.contains('is-leaving'), `scale ${k}`).toBe(false);
+      expect(ghost(), `scale ${k}`).toBeNull();
+      move(500 * k, 1600 * k + 41);
+      expect(fig('b').classList.contains('is-leaving'), `scale ${k}`).toBe(true);
+      expect(ghost(), `scale ${k}`).not.toBeNull();
+      // 위로도: 위 끝(0)보다 화면 40px 넘게 위
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      pull(fig('b'), [500 * k, 100 * k], [[500 * k, -40]], { up: false });
+      expect(fig('b').classList.contains('is-leaving'), `scale ${k}`).toBe(false);
+      move(500 * k, -41);
+      expect(fig('b').classList.contains('is-leaving'), `scale ${k}`).toBe(true);
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(run).not.toHaveBeenCalled();
+      cleanup();
+      unstack();
+    }
+    await settle();
+  });
+
+  test('while "out" the blocks below do not move, and coming back continues from where it left', async () => {
+    unstack = stackLayout(1);
+    renderPane(outStory(), null, ctx);
+    const t1Top = () => sectionOf('t1').getBoundingClientRect().top;
+    pull(fig('b'), [500, 790], [[500, 1590]], { up: false });
+    expect(fig('b').style.top).toBe('800px');
+    expect(t1Top()).toBe(1600);
+    move(500, 1700); // 밖
+    // 사진은 시작 자리로 돌아가 흐려지고, 묶음의 높이는 나가는 순간 그대로다
+    expect(fig('b').style.top).toBe('0px');
+    expect(fig('b').classList.contains('is-leaving')).toBe(true);
+    expect(photosOf('p1').style.height).toBe('800px');
+    expect(t1Top()).toBe(1600);
+    expect(guide()).toBeNull();
+    move(500, 2150); // p2 위를 지나도 아무것도 움직이지 않는다
+    expect(t1Top()).toBe(1600);
+    expect(fig('a').style.top).toBe('0px');
+    // 묶음 안(위 0 ~ 아래 1600)으로 돌아오면 나가기 직전의 자리(400, 800)에서 이어 간다: 바라는 자리 (0, 500)는 a에 막혀 (0, 800).
+    // 시작 자리(400, 0)에서 다시 시작했다면 a에 막혀 (400, 500)이다
+    move(100, 1290);
+    expect(fig('b').classList.contains('is-leaving')).toBe(false);
+    expect(ghost()).toBeNull();
+    expect([fig('b').style.left, fig('b').style.top]).toEqual(['0px', '800px']);
+    expect(photosOf('p1').style.minHeight).toBe('');
+    expect(t1Top()).toBe(1600);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    await settle();
+  });
+
+  test('out and back in, then release: one setItemBox', async () => {
+    unstack = stackLayout(1);
+    const { run } = renderPane(outStory(), null, ctx);
+    pull(fig('b'), [500, 790], [[500, 1590], [500, 1700], [500, 2150], [100, 1290]]);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith({
+      type: 'setItemBox', blockId: 'p1', itemId: 'b', box: { x: 0, y: 800, w: 400, h: 800 }, aspects: { a: 0.5, b: 0.5, c: 0.5 },
+    });
+    await settle();
+  });
+
+  test('released over the middle of another bundle: movePhoto to that block, and the photo is still selected there', async () => {
+    unstack = stackLayout(1);
+    const story = outStory();
+    const { run, onSelect, show } = renderPane(story, null, ctx);
+    // 위로 끌어 나간 뒤(묶음 높이 800 그대로) p2(900~1800)의 가운데로
+    pull(fig('b'), [500, 100], [[500, 50], [500, -100], [500, 1350]], { up: false });
+    expect(moveMark()).not.toBeNull();
+    expect(moveMark()!.textContent).toBe('이 묶음으로 옮기기');
+    expect(lineNote()).toBeNull();
+    expect(run).not.toHaveBeenCalled();
+    up(fig('b'), 500, 1350);
+    fireEvent.click(fig('b'));
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith({ type: 'movePhoto', blockId: 'p1', itemId: 'b', to: { blockId: 'p2' }, aspect: 0.5 });
+    expect(moveMark()).toBeNull();
+    expect(ghost()).toBeNull();
+    await settle();
+    // 답으로 온 문서를 그리면 b가 든 묶음을 고른다(설계 17절 9)
+    show(applyCommand(story, run.mock.calls[0]![0] as Command, ids()));
+    expect(onSelect).toHaveBeenLastCalledWith({ blockId: 'p2', itemId: 'b' });
+    await settle();
+  });
+
+  test('when the app clears the old selection in the same update, the moved photo is selected again', async () => {
+    // 실제 화면(App.tsx)에서: 놓을 때의 click이 옛 묶음의 b를 고르고, 답으로 온 문서에는 그것이 없어 앱이 고른 것을 푼다(null).
+    // 이 칸이 고른 {p2, b}보다 앱의 null이 뒤에 오면 고른 것이 사라진다: 그러면 한 번 더 고른다
+    unstack = stackLayout(1);
+    const story = outStory();
+    const { run, onSelect, show } = renderPane(story, null, ctx);
+    pull(fig('b'), [500, 100], [[500, 50], [500, -100], [500, 1350]]);
+    await settle();
+    const next = applyCommand(story, run.mock.calls[0]![0] as Command, ids());
+    const tick = () => act(() => new Promise<void>((r) => setTimeout(r, 0)));
+    show(next, null); // 앱(App.tsx)은 새 문서에 없는 옛 고른 것을 null로 넘기고, 같은 그리기의 효과에서 제 상태도 푼다
+    expect(onSelect).toHaveBeenLastCalledWith({ blockId: 'p2', itemId: 'b' });
+    onSelect.mockClear();
+    await tick(); // 앱이 푼 뒤에 한 번 더 고른다
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenLastCalledWith({ blockId: 'p2', itemId: 'b' });
+    // 그사이 다른 것을 골랐으면 그대로 둔다
+    cleanup();
+    const second = renderPane(story, null, ctx);
+    pull(fig('b'), [500, 100], [[500, 50], [500, -100], [500, 1350]]);
+    await settle();
+    second.show(next, null);
+    second.onSelect.mockClear();
+    second.show(next, { blockId: 'p4' });
+    await tick();
+    expect(second.onSelect).not.toHaveBeenCalled();
+    await settle();
+  });
+
+  test('released on a boundary: movePhoto to { at }, and the selection follows into the new bundle', async () => {
+    unstack = stackLayout(1);
+    const story = outStory();
+    const { run, onSelect, show } = renderPane(story, null, ctx);
+    // p2(900~1800)의 위 18% 띠: 경계 2(t1과 p2 사이)
+    pull(fig('b'), [500, 100], [[500, -100], [500, 950]], { up: false });
+    expect(lineNote()).toBe('여기에 새 묶음으로');
+    expect(moveMark()).toBeNull();
+    up(fig('b'), 500, 950);
+    fireEvent.click(fig('b'));
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith({ type: 'movePhoto', blockId: 'p1', itemId: 'b', to: { at: 2 }, aspect: 0.5 });
+    expect(lineNote()).toBeNull();
+    await settle();
+    const next = applyCommand(story, run.mock.calls[0]![0] as Command, () => 'n1');
+    expect(next.blocks.map((b) => b.id)).toEqual(['p1', 't1', 'n1', 'p2', 'p4']);
+    show(next);
+    expect(onSelect).toHaveBeenLastCalledWith({ blockId: 'n1', itemId: 'b' });
+    await settle();
+  });
+
+  test('over a full bundle: the note 사진 4장이 다 찼습니다, no frame, and releasing sends nothing', async () => {
+    unstack = stackLayout(1);
+    const { run } = renderPane(outStory(), null, ctx);
+    const p4 = sectionOf('p4').getBoundingClientRect();
+    const middle = p4.top + p4.height / 2;
+    pull(fig('b'), [500, 100], [[500, -100], [500, middle]], { up: false });
+    expect(fullNote()).toBe('사진 4장이 다 찼습니다');
+    expect(moveMark()).toBeNull(); // 틀이 없다
+    expect(lineNote()).toBeNull();
+    // 꽉 찬 묶음의 위 18%는 다른 블록과 마찬가지로 경계다
+    move(500, p4.top + 10);
+    expect(fullNote()).toBeNull();
+    expect(lineNote()).toBe('여기에 새 묶음으로');
+    move(500, middle);
+    expect(fullNote()).toBe('사진 4장이 다 찼습니다');
+    up(fig('b'), 500, middle);
+    fireEvent.click(fig('b'));
+    expect(run).not.toHaveBeenCalled();
+    expect(fullNote()).toBeNull();
+    expect(fig('b').classList.contains('is-leaving')).toBe(false);
+    expect(fig('b').style.top).toBe('0px');
+    await settle();
+  });
+
+  test('released nowhere, or Esc while out: nothing is sent and the photo is back', async () => {
+    unstack = stackLayout(1);
+    const { run, onSelect } = renderPane(outStory(), { blockId: 'p1', itemId: 'b' }, ctx);
+    const watch = watchWindow();
+    // 종이 밖(오른쪽)에서 놓는다
+    pull(fig('b'), [500, 100], [[500, -100], [1300, 1350]], { up: false });
+    expect(moveMark()).toBeNull();
+    expect(lineNote()).toBeNull();
+    expect(fullNote()).toBeNull();
+    up(fig('b'), 1300, 1350);
+    expect(run).not.toHaveBeenCalled();
+    expect(ghost()).toBeNull();
+    expect(fig('b').classList.contains('is-leaving')).toBe(false);
+    expect(photosOf('p1').style.minHeight).toBe('');
+    expect(toolbar()).not.toBeNull();
+    // Esc는 밖에서도 끌기만 그만둔다: 고른 것은 남고, 뒤의 click은 고른 것을 바꾸지 않는다
+    onSelect.mockClear();
+    pull(fig('b'), [500, 100], [[500, -100], [500, 1350]], { up: false });
+    expect(moveMark()).not.toBeNull();
+    expect(fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(false);
+    expect(moveMark()).toBeNull();
+    expect(ghost()).toBeNull();
+    expect(fig('b').classList.contains('is-leaving')).toBe(false);
+    expect(photosOf('p1').style.minHeight).toBe('');
+    up(document.querySelector('.story')!, 500, 1350);
+    fireEvent.click(document.querySelector('.story')!);
+    expect(onSelect).not.toHaveBeenCalled();
+    // 한 장뿐인 묶음(p2, 900~1800)의 바로 위·아래 경계는 놓을 곳이 아니다: 표시가 없고 놓아도 보내지 않는다
+    const zMove = (y: number) => fireEvent.pointerMove(fig('z'), { pointerId: 1, buttons: 1, clientX: 600, clientY: y });
+    fireEvent.pointerDown(fig('z'), { pointerId: 1, button: 0, buttons: 1, clientX: 600, clientY: 1300 });
+    zMove(855); // 위 끝 900에서 40을 넘었다: 밖. t1의 아래쪽(경계 2 = p2의 바로 위)
+    expect(fig('z').classList.contains('is-leaving')).toBe(true);
+    expect(lineNote()).toBeNull();
+    zMove(1810); // 묶음 아래 끝 밖: 그대로 밖. p4의 위 띠(경계 3 = p2의 바로 아래)
+    expect(fig('z').classList.contains('is-leaving')).toBe(true);
+    expect(lineNote()).toBeNull();
+    zMove(950); // 제 묶음(900~1800) 안으로 돌아오면 안이다
+    expect(fig('z').classList.contains('is-leaving')).toBe(false);
+    zMove(700); // 다시 밖, t1 위의 경계 1은 놓을 곳이다
+    expect(lineNote()).toBe('여기에 새 묶음으로');
+    zMove(855);
+    expect(lineNote()).toBeNull();
+    fireEvent.pointerUp(fig('z'), { pointerId: 1, button: 0, clientX: 600, clientY: 855 });
+    expect(run).not.toHaveBeenCalled();
+    // 그만둔 뒤에 남는 듣기는 click 삼키기뿐이고 칸이 닫히면 그것도 거둔다
+    cleanup();
+    expect(watch.leftover()).toEqual([]);
+    await settle();
+  });
+
+  test('closing the pane while "out" removes the small photo, the held height and every listener, and sends nothing', async () => {
+    unstack = stackLayout(1);
+    const { run } = renderPane(outStory(), null, ctx);
+    const watch = watchWindow();
+    pull(fig('b'), [500, 100], [[500, -100], [500, 1350]], { up: false });
+    expect(ghost()).not.toBeNull();
+    const photos = photosOf('p1');
+    expect(photos.style.minHeight).toBe('800px');
+    cleanup();
+    expect(ghost()).toBeNull();
+    expect(photos.style.minHeight).toBe('');
+    expect(watch.leftover()).toEqual([]);
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 500, clientY: 1350 });
+    expect(run).not.toHaveBeenCalled();
+    await settle();
+  });
+
+  test('a lost pointer or a changed story while "out" also ends it with nothing sent', async () => {
+    unstack = stackLayout(1);
+    const story = outStory();
+    const { run, show } = renderPane(story, null, ctx);
+    pull(fig('b'), [500, 100], [[500, -100], [500, 1350]], { up: false });
+    fireEvent.pointerCancel(fig('b'), { pointerId: 1 });
+    expect(ghost()).toBeNull();
+    expect(moveMark()).toBeNull();
+    expect(photosOf('p1').style.minHeight).toBe('');
+    pull(fig('b'), [500, 100], [[500, -100], [500, 1350]], { up: false });
+    expect(() => show(storyOf(bundle('p1', [half('a'), half('c')], 'row'), text('t1'), ...story.blocks.slice(2)))).not.toThrow();
+    expect(ghost()).toBeNull();
+    expect(moveMark()).toBeNull();
+    up(document.body, 500, 1350);
+    expect(run).not.toHaveBeenCalled();
+    await settle();
+  });
+
+  test('the small photo is 120 px wide and follows the pointer; it shrinks from the photo in 160 ms and flies back in 160 ms when cancelled', async () => {
+    unstack = stackLayout(1);
+    const calls: { el: Element; keys: Keyframe[]; duration: unknown }[] = [];
+    const proto = HTMLElement.prototype as { animate?: unknown };
+    proto.animate = function (this: Element, keys: Keyframe[], opts: KeyframeAnimationOptions) {
+      calls.push({ el: this, keys, duration: opts?.duration });
+      return { onfinish: null, oncancel: null } as unknown as Animation;
+    };
+    try {
+      renderPane(outStory(), null, ctx);
+      pull(fig('b'), [500, 100], [[500, -100]], { up: false });
+      const g = ghost()!;
+      expect(g.style.width).toBe('120px');
+      expect(g.style.height).toBe('240px'); // 칸 400×800의 비율
+      const at = [g.style.left, g.style.top];
+      move(700, 1350);
+      expect([g.style.left, g.style.top]).not.toEqual(at);
+      const enter = calls.find((c) => c.el === g);
+      expect(enter?.duration).toBe(160);
+      expect(String(enter?.keys[0]?.transform)).toContain('scale'); // 사진의 크기에서 줄어든다
+      calls.length = 0;
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(calls.find((c) => c.el === g)?.duration).toBe(160); // 제자리로 돌아간다
+      expect(g.classList.contains('is-done')).toBe(true); // 돌아가는 사진은 이제 끄는 사진이 아니다(끝나면 스스로 사라진다)
+      expect(ghost()).toBeNull();
+    } finally {
+      delete proto.animate;
+    }
+    await settle();
+  });
+
+  test('after the move the photo flies from its old place in 280 ms and its new place stays empty until it lands; not with reduced motion', async () => {
+    unstack = stackLayout(1);
+    const calls: { el: Element; keys: Keyframe[]; duration: unknown }[] = [];
+    const proto = HTMLElement.prototype as { animate?: unknown };
+    proto.animate = function (this: Element, keys: Keyframe[], opts: KeyframeAnimationOptions) {
+      calls.push({ el: this, keys, duration: opts?.duration });
+      return { onfinish: null, oncancel: null } as unknown as Animation;
+    };
+    try {
+      for (const reduced of [false, true]) {
+        if (reduced) {
+          window.matchMedia = vi.fn().mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) as unknown as typeof window.matchMedia;
+        }
+        const story = outStory();
+        const { run, show } = renderPane(story, null, ctx);
+        pull(fig('b'), [500, 100], [[500, -100], [500, 1350]]);
+        await settle();
+        calls.length = 0;
+        show(applyCommand(story, run.mock.calls[0]![0] as Command, ids()));
+        const flight = calls.find((c) => c.el.classList.contains('fly-ghost'));
+        const landing = calls.find((c) => c.el === fig('b'));
+        if (reduced) {
+          expect(flight).toBeUndefined();
+          expect(landing).toBeUndefined();
+        } else {
+          expect(flight?.duration).toBe(280);
+          // 옛 자리(p1의 b: 화면 (400, 0), 400×800)에서 새 자리로
+          expect((document.querySelector('.fly-ghost') as HTMLElement).style.left).toBe('400px');
+          expect(landing?.keys[0]).toMatchObject({ opacity: 0 });
+        }
+        cleanup();
+        document.querySelectorAll('.fly-ghost').forEach((g) => g.remove());
+      }
+    } finally {
+      delete proto.animate;
+      delete (window as { matchMedia?: unknown }).matchMedia;
+    }
+    await settle();
+  });
+
+  test('a bundle that is moving (transform) is measured in the same place: the photo frame of a moved photo is where the photo is', () => {
+    // 새 묶음으로 옮긴 사진의 묶음은 나타나는 동안(scale) 변형을 탄다. 그동안 브라우저는 그 블록을 .photos의 offsetParent로 삼는다:
+    // 그때 잰 사진 자리가 블록 기준이 되어 고른 테두리가 종이 맨 위로 가던 것을 막는다(실제 Chrome에서 본 것)
+    const story = outStory();
+    const { show } = renderPane(story, { blockId: 'p2', itemId: 'z' }, ctx);
+    const section = sectionOf('p2');
+    section.style.top = '900px'; // fakeLayout: offsetTop = style.top
+    const photos = photosOf('p2');
+    Object.defineProperty(photos, 'offsetParent', { configurable: true, get: () => section });
+    show({ ...story }); // 다시 잰다
+    const mark = document.querySelector('.mark-selected') as HTMLElement;
+    expect(mark.style.top).toBe(`${900 + parseFloat(fig('z').style.top)}px`);
+    Object.defineProperty(photos, 'offsetParent', { configurable: true, get: () => null });
+    section.style.top = '';
+  });
+
+  test('the small photo and the marks are styled: fixed and not hit by the pointer; the full note has no frame', () => {
+    const css = readFileSync(path.resolve('src/web/app.css'), 'utf8');
+    const ghostRule = /\.drag-ghost\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(ghostRule).toContain('position: fixed;');
+    expect(ghostRule).toContain('pointer-events: none;');
+    // 꽉 찬 묶음은 놓을 곳이 아니다: 틀(점선)도 놓을 곳의 파랑도 쓰지 않는다
+    const fullRule = /\.mark-full\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(fullRule).not.toMatch(/outline|border|--pick/);
+    const fullNoteRule = /\.mark-full \.mark-note\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(fullNoteRule).toContain('background: var(--chrome);');
   });
 });

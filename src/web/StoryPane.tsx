@@ -19,6 +19,7 @@ import { DRAG_PX, dragMaxY, SNAP_PX, swapMate } from './photoDrag';
 import { HANDLE_CURSOR, PhotoHandles } from './PhotoHandles';
 import { formatBytes, piecesOf, unsavedIn, type Piece } from './pieces';
 import { Toolbar } from './Toolbar';
+import { dragZone, dropFor, sameDrop, type DropTarget, type MoveDrop } from './photoDrag';
 
 export type Selection = { blockId: string; itemId?: string; labelId?: string } | null;
 export type Found = { block: Exclude<Block, { type: 'logo' }>; item?: PhotoItem; label?: Label };
@@ -90,7 +91,6 @@ type Geometry = { blocks: Record<string, Box>; items: Record<string, Box>; label
 type Sheet = { key: string; kind: Piece['kind']; number: number | null; blockIds: string[]; box: Box };
 /** 미니맵에 알리는 조각의 자리(이미지 px). */
 export type PieceBox = Piece & { top: number; height: number };
-type DropTarget = { kind: 'slot'; index: number } | { kind: 'block'; blockId: string };
 type Entry = { kind: 'insert'; at: number } | { kind: 'edit'; blockId: string };
 type LabelMove = Extract<Command, { type: 'updateLabel' }>;
 
@@ -101,6 +101,11 @@ type MoveView = {
   mate: Box | null;
   /** 크기 손잡이로 끄는 중이면 그 손잡이(커서)와 지금 칸(묶음 안 이야기 px, 칸 아래에 크기를 적는다, 설계 9.3) */
   resize: { handle: Handle; box: Box } | null;
+  /**
+   * "밖"(설계 9.2)이면: 나간 순간의 묶음 높이(이야기 px, "밖"인 동안 그대로 둔다)와 포인터 아래의 놓을 곳(dropFor의 값, 없으면 null).
+   * 끄는 사진은 시작 자리로 돌아가 흐려지고, 안내선도 짝도 없다.
+   */
+  out: { height: number; drop: MoveDrop | null } | null;
 };
 /**
  * 크기 손잡이로 끄는 것(설계 7.4, 9.3): 손잡이, 변의 한계 min(80, 시작 크기), 아래 끝의 한계 max(20000, 시작할 때 묶음 높이),
@@ -142,6 +147,11 @@ type PhotoDrag = {
   ratios: number[];
   index: number;
   moved: boolean;
+  /**
+   * "밖"(설계 9.2)이면: 나간 순간의 묶음 높이, 포인터를 따라다니는 작은 사진(body에 얹은 요소), 포인터 아래의 놓을 곳. "밖"인 동안 current와 cmd는
+   * 나가기 직전의 값으로 남는다(돌아오면 거기서 이어 간다). 놓으면 놓을 곳이 있을 때만 movePhoto 하나다.
+   */
+  out: { height: number; ghost: HTMLElement | null; drop: MoveDrop | null } | null;
   frame: number | null;
   stop(): void;
 };
@@ -172,6 +182,98 @@ function guideLines(v: MoveView, width: number, s: number): { x: Line | null; y:
     height: 1,
   };
   return { x, y };
+}
+
+const GHOST_W = 120; // 화면 px: 밖으로 끄는 작은 사진의 폭(설계 9.2)
+const GHOST_MAX_H = 2 * GHOST_W; // 화면 px: 1:2보다 긴 세로 사진은 이 높이에서 멈추고 폭이 준다(아주 긴 칸이 화면을 덮지 않게)
+const GHOST_AT = 14; // 화면 px: 작은 사진의 왼쪽 위는 포인터에서 이만큼 오른쪽 아래다(놓을 곳의 선과 글을 가리지 않는다)
+const GHOST_MS = 160; // 작은 사진이 사진의 크기에서 줄어들며 붙는 시간, 그만두면 제자리로 돌아가는 시간(설계 9.10)
+const MOVE_FLY_MS = 280; // 다른 묶음으로 옮긴 사진이 옛 자리에서 새 자리로 나는 시간(--t-slow, 설계 9.10)
+// 작은 사진은 종이에서 들어 올린 인화지처럼 조금 기운다(app.css의 .drag-ghost rotate와 같은 값). 제자리의 사진에서 0으로 시작해 이 기울기로 가고,
+// 돌아갈 때 다시 0으로
+const GHOST_TILT = '-2deg';
+
+/** 작은 사진의 왼쪽 위를 포인터(client px) 옆에 둔다. */
+function placeGhost(ghost: HTMLElement, x: number, y: number) {
+  ghost.style.left = `${x + GHOST_AT}px`;
+  ghost.style.top = `${y + GHOST_AT}px`;
+}
+
+/**
+ * 밖으로 끄는 작은 사진(설계 9.2): 끄는 사진의 칸(돌리기·확대·글자까지 종이에 그린 그대로)을 옮겨 그려 폭 GHOST_W로 줄이고, 화면 맨 위(body)에
+ * 얹는다. 포인터는 지나간다(놓을 곳은 그 아래에서 찾는다). from(사진의 화면 자리)이 있으면 그 자리와 크기에서 GHOST_MS 동안 줄어들며 포인터에
+ * 붙는다(설계 9.10). 움직임을 줄이면 자리는 움직이지 않고 나타나기만 한다.
+ */
+function makeGhost(figure: HTMLElement, cell: { w: number; h: number }, from: DOMRect | null, x: number, y: number): HTMLElement {
+  const k = Math.min(GHOST_W / cell.w, GHOST_MAX_H / cell.h);
+  const w = Math.round(cell.w * k);
+  const h = Math.round(cell.h * k);
+  const ghost = document.createElement('div');
+  ghost.className = 'drag-ghost';
+  ghost.setAttribute('aria-hidden', 'true');
+  // story.css의 그림 규칙(.story figure …)이 그대로 듣도록 .story 안에 칸 크기(이야기 px)로 두고 통째로 줄인다
+  const picture = document.createElement('div');
+  picture.className = 'story drag-ghost-picture';
+  Object.assign(picture.style, { width: `${cell.w}px`, height: `${cell.h}px`, transform: `scale(${k})` });
+  const copy = figure.cloneNode(true) as HTMLElement;
+  copy.className = figure.classList.contains('missing') ? 'missing' : '';
+  copy.removeAttribute('title');
+  copy.removeAttribute('tabindex');
+  copy.removeAttribute('data-item-id'); // 종이의 사진을 찾는 곳들이 이 사본을 잡지 않게
+  Object.assign(copy.style, { left: '0px', top: '0px' });
+  picture.append(copy);
+  ghost.append(picture);
+  Object.assign(ghost.style, { width: `${w}px`, height: `${h}px` });
+  placeGhost(ghost, x, y);
+  document.body.append(ghost);
+  if (typeof ghost.animate === 'function') {
+    if (reducedMotion() || !from || from.width <= 0 || from.height <= 0) {
+      ghost.animate([{ opacity: 0 }, { opacity: 1 }], { duration: reducedMotion() ? 80 : GHOST_MS, easing: 'ease-out' });
+    } else {
+      const dx = from.left - (x + GHOST_AT);
+      const dy = from.top - (y + GHOST_AT);
+      ghost.animate(
+        [
+          { transform: `translate(${dx}px, ${dy}px) scale(${from.width / w}, ${from.height / h})`, rotate: '0deg' },
+          { transform: 'none', rotate: GHOST_TILT },
+        ],
+        { duration: GHOST_MS, easing: EASE_OUT },
+      );
+    }
+  }
+  return ghost;
+}
+
+/**
+ * 작은 사진을 거둔다(이제 끄는 사진이 아니다: is-done). back(제자리의 사진)이 있으면 GHOST_MS 동안 그 자리와 크기로 돌아가고, 닿을 때 제자리의
+ * 사진이 흐린 모습(40%)에서 다시 또렷해진다(그만두기, 설계 9.10). 없으면(놓아서 옮겼다, 묶음 안으로 돌아왔다) 짧게 흐려진다. 움직임을 줄이면
+ * 80ms 동안 흐려지기만 한다. 움직임이 없거나 끝나지 않아도 남지 않는다.
+ */
+function dropGhost(ghost: HTMLElement, back: HTMLElement | null) {
+  ghost.classList.add('is-done');
+  if (typeof ghost.animate !== 'function') {
+    ghost.remove();
+    return;
+  }
+  const done = () => ghost.remove();
+  const to = back?.getBoundingClientRect();
+  let anim: Animation;
+  if (back && to && to.width > 0 && to.height > 0 && !reducedMotion()) {
+    const at = { left: parseFloat(ghost.style.left), top: parseFloat(ghost.style.top), width: parseFloat(ghost.style.width), height: parseFloat(ghost.style.height) };
+    anim = ghost.animate(
+      [
+        { transform: 'none', rotate: GHOST_TILT },
+        { transform: `translate(${to.left - at.left}px, ${to.top - at.top}px) scale(${to.width / at.width}, ${to.height / at.height})`, rotate: '0deg' },
+      ],
+      { duration: GHOST_MS, easing: EASE_OUT, fill: 'forwards' },
+    );
+    back.animate?.([{ opacity: 0.4 }, { opacity: 0.4, offset: 0.85 }, { opacity: 1 }], { duration: GHOST_MS, easing: 'linear' });
+  } else {
+    anim = ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: reducedMotion() ? 80 : 120, easing: 'ease-out', fill: 'forwards' });
+  }
+  anim.onfinish = done;
+  anim.oncancel = done;
+  window.setTimeout(done, GHOST_MS + 200);
 }
 
 const NO_MEMBERS: string[] = [];
@@ -224,13 +326,22 @@ function measure(paper: HTMLElement): Geometry {
     const photos = s.querySelector<HTMLElement>(':scope > .photos');
     if (!photos) continue;
     for (const f of photos.querySelectorAll<HTMLElement>(':scope > figure[data-item-id]')) {
-      items[f.dataset.itemId!] = { x: photos.offsetLeft + f.offsetLeft, y: photos.offsetTop + f.offsetTop, w: f.offsetWidth, h: f.offsetHeight };
+      items[f.dataset.itemId!] = itemOffset(s, photos, f);
       for (const l of f.querySelectorAll<HTMLElement>(':scope > .label[data-label-id]')) {
         labels[l.dataset.labelId!] = { w: l.offsetWidth, h: l.offsetHeight };
       }
     }
   }
   return { blocks, items, labels, total: storyEl.offsetHeight };
+}
+
+/**
+ * 사진 칸의 자리(이야기 px, .paper 기준): offset 값이라 transform의 영향을 받지 않는다. 다만 블록이 움직이는 중(미끄러지기·나타나기의
+ * transform)이면 그 블록(section)이 .photos의 offsetParent가 된다: 그때는 .photos의 자리가 블록 기준이므로 블록의 자리를 더한다.
+ */
+function itemOffset(section: HTMLElement, photos: HTMLElement, f: HTMLElement): Box {
+  const at = photos.offsetParent === section ? { x: section.offsetLeft, y: section.offsetTop } : { x: 0, y: 0 };
+  return { x: at.x + photos.offsetLeft + f.offsetLeft, y: at.y + photos.offsetTop + f.offsetTop, w: f.offsetWidth, h: f.offsetHeight };
 }
 
 const sameGeo = (a: Geometry, b: Geometry) => JSON.stringify(a) === JSON.stringify(b);
@@ -339,6 +450,17 @@ export function StoryPane(props: {
   const altGuard = useRef<(() => void) | null>(null);
   /** 그만둔 끌기 뒤의 click 하나를 삼키는 듣기를 거두는 함수 */
   const clickGuard = useRef<(() => void) | null>(null);
+  /** 다른 묶음·새 묶음으로 보낸 사진(sendMove): 답으로 온 문서에서 그 사진을 고르고, 옛 화면 자리(from)에서 새 자리로 날려 앉힌다 */
+  const moved = useRef<{ blockId: string; itemId: string; from: DOMRect | null; src: string } | null>(null);
+  /** 지금 고른 것(앱이 준 그대로). 옮긴 사진을 고른 뒤 늦게 한 번 더 고를 때 본다 */
+  const selectedNow = useRef(props.selected);
+  selectedNow.current = props.selected;
+  /**
+   * 끌기의 듣기는 누를 때의 그리기에서 온 함수들을 끝까지 부른다. 그사이 문서가 바뀔 수 있는 값(놓을 곳, 보내기)은 늘 지금 그리기의 것을 쓴다:
+   * 앞의 끌기가 보낸 값의 답으로 블록이 늘거나 줄어도 경계 번호가 어긋나지 않게.
+   */
+  const dragNow = useRef({ story, target: pointTarget, sendMove });
+  dragNow.current = { story, target: pointTarget, sendMove };
 
   const scale = props.scale ?? 1;
   const scaleNow = useRef(scale);
@@ -637,6 +759,72 @@ export function StoryPane(props: {
       );
     }
   }, [story, ctx.assets, geo]);
+
+  // ---------- 다른 묶음으로 옮긴 사진(설계 9.10, 17절 9): 답으로 온 문서에서 그 사진이 든 묶음을 고르고, 옛 자리에서 새 자리로 날아와 앉는다 ----------
+  // 위의 자리 잡기(새 묶음이면 그리로 굴린다) 뒤에 잰다. 자리 미끄러짐은 .photos가 넘치는 것을 자르므로 묶음 밖에서 오는 길을 그리지 못한다.
+  useLayoutEffect(() => {
+    const m = moved.current;
+    if (!m || !paper.current) return;
+    const block = story.blocks.find((b) => b.type === 'photos' && b.items.some((it) => it.id === m.itemId));
+    // 아직 답이 오지 않았다(사진이 떠나는 묶음에 있다), 또는 새 묶음의 자리를 아직 재지 않았다
+    if (!block || block.id === m.blockId || !geo.blocks[block.id]) return;
+    moved.current = null;
+    const target = { blockId: block.id, itemId: m.itemId };
+    onSelect(target);
+    // 앱은 같은 그리기의 효과에서 새 문서에 없는 옛 고른 것(놓을 때의 click이 고른 옛 묶음의 그 사진)을 푼다(App.tsx의 "고른 것이 문서에서
+    // 사라지면". 부모의 효과라 이 칸의 것보다 뒤에 돈다). 그 뒤에 한 번 더 고른다: 그사이 다른 것을 골랐으면 두고, 칸이 닫혔으면 하지 않는다
+    window.setTimeout(() => {
+      const sel = selectedNow.current;
+      if (paper.current && (sel === null || (sel.itemId === target.itemId && sel.blockId !== target.blockId))) onSelect(target);
+    }, 0);
+    const section = paper.current.querySelector<HTMLElement>(`section[data-block-id="${CSS.escape(block.id)}"]`);
+    const photos = section?.querySelector<HTMLElement>(':scope > .photos');
+    const figure = photos?.querySelector<HTMLElement>(`:scope > figure[data-item-id="${CSS.escape(m.itemId)}"]`);
+    if (!section || !photos || !figure || !m.from || reducedMotion()) return;
+    // 닿을 자리는 배치(offset, 변형을 타지 않는다)로 잰다: 블록들은 막 미끄러지는 중일 수 있다(놓을 때 걷은 높이, 이 답으로 바뀐 높이,
+    // 새 묶음의 나타나기). 그 변형이 실린 지금 화면 자리가 아니라, 움직임이 끝난 뒤 사진이 놓일 자리로 날아간다(measure와 같은 셈)
+    const box = paper.current.getBoundingClientRect();
+    const k = scaleNow.current > 0 ? scaleNow.current : 1;
+    const at = itemOffset(section, photos, figure);
+    const wait = flyPhoto(m.from, { left: box.left + at.x * k, top: box.top + at.y * k, width: at.w * k, height: at.h * k }, m.src, 0, MOVE_FLY_MS);
+    // 날아온 사진이 닿을 때까지 제자리는 비워 두었다가, 닿는 순간 드러낸다(사진 넣기와 같다)
+    if (wait > 0) figure.animate?.([{ opacity: 0 }, { opacity: 0, offset: 0.92 }, { opacity: 1 }], { duration: wait + 40, easing: 'linear' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [story, geo]);
+
+  /**
+   * 사진 하나를 다른 사진 묶음(to.kind 'block') 또는 경계의 새 묶음('slot')으로 보낸다: movePhoto 하나(설계 6.6). aspect는 돌리기 전 비율
+   * (assetAspect). from(옛 화면 자리)은 답이 온 뒤 날아오는 사본의 출발점이다(돌린 사진은 날리지 않는다: 사본은 돌리지 않은 그림이다).
+   * 새 묶음이면 사진 넣기처럼 settle 기록을 남겨 화면 밖이면 그리로 굴리고 자리를 잡게 한다. 거절되거나 문서가 오지 않으면 둘 다 잊는다.
+   * 놓을 곳은 부르는 쪽이 dropFor로 이미 걸렀다(명령이 거절할 곳은 오지 않는다).
+   */
+  function sendMove(blockId: string, itemId: string, to: DropTarget, from: DOMRect | null) {
+    const block = story.blocks.find((b) => b.id === blockId);
+    const item = block?.type === 'photos' ? block.items.find((it) => it.id === itemId) : undefined;
+    if (!item) return;
+    const record: typeof settle.current = to.kind === 'slot'
+      ? {
+          before: new Set(story.blocks.map((b) => b.id)),
+          also: null,
+          items: new Set(story.blocks.flatMap((b) => (b.type === 'photos' ? b.items.map((i) => i.id) : []))),
+        }
+      : null;
+    if (record) settle.current = record;
+    const follow = { blockId, itemId, from: item.turn === undefined ? from : null, src: ctx.urlFor(item.src) };
+    moved.current = follow;
+    const forget = () => {
+      if (moved.current === follow) moved.current = null;
+      if (record && settle.current === record) settle.current = null;
+    };
+    void send({
+      type: 'movePhoto', blockId, itemId,
+      to: to.kind === 'block' ? { blockId: to.blockId } : { at: to.index },
+      aspect: assetAspect(item.src, ctx.assets),
+    }).then((ok) => {
+      if (ok === false) forget();
+      else setTimeout(forget, SETTLE_FORGET_MS);
+    });
+  }
 
   // ---------- 밖(필름 띠)에서 넣은 블록: 자리를 잰 뒤 한 번 그리로 굴린다 ----------
   const revealed = useRef<string | null>(null);
@@ -1188,6 +1376,21 @@ export function StoryPane(props: {
     const want = { ...d.start, x: d.start.x + p.x - d.p0.x, y: d.start.y + p.y - d.p0.y };
     const snapped = alt ? { box: want, guides: NO_GUIDES } : snapMove(d.others, want, d.width, SNAP_PX / k);
     const next = moveStep(d.others, d.current, snapped.box, d.width, { maxY: d.maxY });
+    // 안·밖(설계 9.2): 재는 곳은 지금 그려진 묶음(.photos)의 화면 위 끝과, 안이면 이 걸음이 그릴 높이, 밖이면 나간 순간의 높이로 셈한 아래 끝이다
+    // (틈을 벌리는 끌기에서 포인터는 이 걸음이 내린 사진 안에 있다: 한 프레임 늦게 그려진 높이로 재면 빠르게 끌 때 "밖"이 되어 버린다)
+    const inHeight = bundleBottom([...d.others, next]);
+    const top = bundleTop(d, clientY, p.y, k);
+    if (dragZone(d.out ? 'out' : 'in', clientY, top, top + (d.out ? d.out.height : inHeight) * k) === 'out') {
+      if (!d.out) leaveBundle(d, next, inHeight, clientX, clientY);
+      followOut(d, clientX, clientY);
+      return;
+    }
+    if (d.out) {
+      // 다시 안으로: 작은 사진을 거두고 나가기 직전의 자리(current)에서 이어 간다. 맞바꿀 짝도 다시 본다
+      const ghost = d.out.ghost;
+      d.out = null;
+      if (ghost) dropGhost(ghost, null);
+    }
     d.current = next;
     // 이웃에 막혀 멈춘 뒤 포인터만 이웃 칸 안으로 넘어가면 그 이웃이 맞바꿀 짝이다(보이는 순서가 달라질 때만). 짝이 있는 동안
     // 끄는 사진은 시작 자리로 돌아가고 안내선도 없다. 포인터가 짝을 벗어나면 d.current에서 이어 간다(설계 9.12)
@@ -1211,9 +1414,49 @@ export function StoryPane(props: {
     const guides = mateIndex === null ? guidesOn(next, snapped.guides, d.width) : NO_GUIDES;
     const height = bundleBottom(mateIndex === null ? [...d.others, next] : d.boxes);
     const mate = mateIndex === null ? null : d.boxes[mateIndex]!;
-    setMoving((v) => (v && v.guides.x === guides.x && v.guides.y === guides.y && v.height === height && v.mate === mate
+    setMoving((v) => (v && !v.out && v.guides.x === guides.x && v.guides.y === guides.y && v.height === height && v.mate === mate
       ? v
-      : { blockId: d.blockId, itemId: d.itemId, origin: d.origin, height, guides, mate, resize: null }));
+      : { blockId: d.blockId, itemId: d.itemId, origin: d.origin, height, guides, mate, resize: null, out: null }));
+  }
+
+  /** 끄는 묶음(.photos)의 지금 화면 위 끝(client px). 잴 수 없으면 종이의 자리와 시작할 때의 묶음 자리로 셈한다. */
+  function bundleTop(d: PhotoDrag, clientY: number, storyY: number, k: number): number {
+    const el = paper.current?.querySelector<HTMLElement>(`section[data-block-id="${CSS.escape(d.blockId)}"] > .photos`);
+    return el ? el.getBoundingClientRect().top : clientY + (d.origin.y - storyY) * k;
+  }
+
+  /** 끄는 사진의 종이 위 figure(문서가 그린 것) */
+  function figureOf(d: PhotoDrag): HTMLElement | null {
+    return paper.current?.querySelector<HTMLElement>(
+      `section[data-block-id="${CSS.escape(d.blockId)}"] > .photos > figure[data-item-id="${CSS.escape(d.itemId)}"]`,
+    ) ?? null;
+  }
+
+  /**
+   * "안"에서 "밖"으로(설계 9.2): 이 걸음의 자리(last)를 나가기 직전의 자리로 두고, 그 높이를 "밖"인 동안 그대로 둔다. 끄는 사진은 얹어 둔
+   * 미리 보기를 걷어 시작 자리로 돌아가고(흐려지는 것은 is-leaving), 지금 그려진 사진에서 작은 사진이 줄어들며 포인터에 붙는다.
+   */
+  function leaveBundle(d: PhotoDrag, last: Box, height: number, clientX: number, clientY: number) {
+    d.current = last;
+    const figure = figureOf(d);
+    const from = figure?.getBoundingClientRect() ?? null;
+    d.out = { height, drop: null, ghost: figure ? makeGhost(figure, { w: d.start.w, h: d.start.h }, from, clientX, clientY) : null };
+    const shown = d.shown;
+    d.shown = null;
+    if (shown) setDragPreview((p) => (p === shown ? null : p));
+  }
+
+  /** "밖"의 한 걸음: 작은 사진이 포인터를 따라가고, 포인터 아래의 놓을 곳(명령이 받아들이는 것만, dropFor)이 바뀌면 표시를 바꾼다. */
+  function followOut(d: PhotoDrag, clientX: number, clientY: number) {
+    const out = d.out!;
+    if (out.ghost) placeGhost(out.ghost, clientX, clientY);
+    const now = dragNow.current;
+    const drop = dropFor(now.story, { blockId: d.blockId, itemId: d.itemId }, now.target(clientX, clientY));
+    out.drop = drop;
+    const { height } = out;
+    setMoving((v) => (v?.out && v.out.height === height && sameDrop(v.out.drop, drop)
+      ? v
+      : { blockId: d.blockId, itemId: d.itemId, origin: d.origin, height, guides: NO_GUIDES, mate: null, resize: null, out: { height, drop } }));
   }
 
   /**
@@ -1244,7 +1487,7 @@ export function StoryPane(props: {
     const height = bundleBottom([...d.others, next]);
     setMoving((v) => (v?.resize && v.guides.x === guides.x && v.guides.y === guides.y && v.height === height && sameBox(v.resize.box, next)
       ? v
-      : { blockId: d.blockId, itemId: d.itemId, origin: d.origin, height, guides, mate: null, resize: { handle: r.handle, box: next } }));
+      : { blockId: d.blockId, itemId: d.itemId, origin: d.origin, height, guides, mate: null, resize: { handle: r.handle, box: next }, out: null }));
   }
 
   /** 작업 면의 위·아래 끝 가까이에 있으면 굴리며 따라간다(블록 손잡이와 같은 값). 끝에 닿아 더 굴러가지 않으면 멈춘다. */
@@ -1320,7 +1563,9 @@ export function StoryPane(props: {
 
   /**
    * 끌기를 끝낸다. commit이면(놓기) 자리가 시작과 다를 때 setItemBox 하나를 보낸다: 답이 올 때까지 그 자리에 얹어 두고, 거절되면 걷는다.
-   * 그만두면(Esc, 포인터를 잃음, 창을 떠남, 문서가 바뀜) 보내지 않고 얹어 둔 것을 걷는다. 고른 것은 그대로다(뒤의 click을 삼킨다).
+   * "밖"에서 놓으면 놓을 곳이 있을 때만 movePhoto 하나(설계 9.2): 작은 사진은 흐려지고, 답이 오면 옛 자리에서 새 자리로 날아온다(sendMove).
+   * 놓을 곳이 없거나(종이 밖, 꽉 찬 묶음, 옮겨도 같은 곳) 그만두면(Esc, 포인터를 잃음, 창을 떠남, 문서가 바뀜) 보내지 않고 얹어 둔 것을 걷고,
+   * 작은 사진은 제자리로 돌아간다. 그만두면 고른 것은 그대로다(뒤의 click을 삼킨다).
    */
   function endPhotoDrag(d: PhotoDrag, commit: boolean) {
     if (photoDrag.current !== d) return;
@@ -1329,7 +1574,14 @@ export function StoryPane(props: {
     if (!d.moved) return;
     setMoving(null);
     if (d.last.alt) guardAlt();
-    if (commit && d.cmd) commitAfterPending(d.cmd);
+    const out = d.out;
+    if (out) {
+      d.out = null;
+      const figure = figureOf(d);
+      const to = commit && out.drop !== null && out.drop.kind !== 'full' ? out.drop : null;
+      if (out.ghost) dropGhost(out.ghost, to ? null : figure);
+      if (to) dragNow.current.sendMove(d.blockId, d.itemId, to, figure?.getBoundingClientRect() ?? null);
+    } else if (commit && d.cmd) commitAfterPending(d.cmd);
     else setDragPreview((p) => (p === d.shown ? null : p));
     if (!commit) swallowClick(d.pointerId);
   }
@@ -1370,6 +1622,7 @@ export function StoryPane(props: {
       ratios: aspectList(shownBlock, ctx.assets),
       index,
       moved: false,
+      out: null,
       frame: null,
       stop: () => {},
     };
@@ -1481,11 +1734,12 @@ export function StoryPane(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [story, ctx.assets]);
 
-  // 칸이 닫히면(편집 화면을 떠남) 끌기와 Alt 막기, click 삼키기의 듣기를 모두 거둔다. 명령은 보내지 않는다.
+  // 칸이 닫히면(편집 화면을 떠남) 끌기와 Alt 막기, click 삼키기의 듣기, 밖으로 끄는 작은 사진을 모두 거둔다. 명령은 보내지 않는다.
   useEffect(() => () => {
     const d = photoDrag.current;
     photoDrag.current = null;
     d?.stop();
+    d?.out?.ghost?.remove();
     altGuard.current?.();
     clickGuard.current?.();
   }, []);
@@ -1505,10 +1759,10 @@ export function StoryPane(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [movingKey]);
 
-  // 맞바꿀 짝이 있는 동안(설계 9.12) 끄는 사진은 시작 자리로 돌아가 흐려진다(is-leaving, 불투명도 40%)
-  const leavingKey = moving?.mate ? movingKey : '';
+  // 맞바꿀 짝이 있는 동안(설계 9.12), 묶음 밖으로 끄는 동안(설계 9.2) 끄는 사진은 시작 자리로 돌아가 흐려진다(is-leaving, 불투명도 40%)
+  const leavingKey = moving?.mate || moving?.out ? movingKey : '';
   useLayoutEffect(() => {
-    if (!moving?.mate) return;
+    if (!moving?.mate && !moving?.out) return;
     const figure = paper.current?.querySelector<HTMLElement>(
       `section[data-block-id="${CSS.escape(moving.blockId)}"] > .photos > figure[data-item-id="${CSS.escape(moving.itemId)}"]`,
     );
@@ -1517,27 +1771,65 @@ export function StoryPane(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leavingKey]);
 
+  // "밖"인 동안(설계 9.2) 끄는 묶음은 나간 순간의 높이를 지킨다: 미리 보기를 걷어도 묶음이 줄지 않고 아래 블록이 움직이지 않는다.
+  // .photos의 높이는 문서가 그리므로(StoryView) min-height로 받친다. 끝나면(놓기, 그만두기, 안으로 돌아오기, 칸 닫기) 걷는다.
+  const heldBlock = moving?.out ? moving.blockId : null;
+  const heldHeight = moving?.out ? moving.out.height : null;
+  useLayoutEffect(() => {
+    if (heldBlock === null || heldHeight === null) return;
+    const photos = paper.current?.querySelector<HTMLElement>(`section[data-block-id="${CSS.escape(heldBlock)}"] > .photos`);
+    if (!photos) return;
+    photos.style.minHeight = `${heldHeight}px`;
+    remeasure();
+    return () => {
+      photos.style.minHeight = '';
+      remeasure();
+    };
+  }, [heldBlock, heldHeight, remeasure]);
+
   // ---------- 끌어 놓기 ----------
   /** 종이 위의 어디에 놓이는지: 사진 묶음 가운데면 그 묶음, 가장자리나 글 블록이면 가까운 경계. */
   function targetAt(e: DragEvent): DropTarget {
-    const t = e.target as Element;
-    let section = t.closest?.('section[data-block-id]') as HTMLElement | null;
+    return targetAtPoint(e.target as Element, e.clientY, carriesVideo(e));
+  }
+
+  /**
+   * targetAt의 몸: 요소 el(포인터 아래) 위, 화면 높이 clientY의 놓을 곳. video(영상을 끄는 중)면 사진 묶음 위에서도 경계다.
+   * 자료 칸에서 끌어온 것(targetAt)과 밖으로 끄는 사진(pointTarget)이 함께 쓴다.
+   */
+  function targetAtPoint(el: Element | null, clientY: number, video: boolean): DropTarget {
+    const t = el;
+    let section = t?.closest?.('section[data-block-id]') as HTMLElement | null;
     if (!section) {
       // 사진 위에 덮은 편집 장치(글자 손잡이, 자르기 층)는 그 묶음으로 본다.
-      const overlay = (t.closest?.('[data-overlay-block]') as HTMLElement | null)?.dataset.overlayBlock;
+      const overlay = (t?.closest?.('[data-overlay-block]') as HTMLElement | null)?.dataset.overlayBlock;
       if (overlay) section = paper.current?.querySelector<HTMLElement>(`section[data-block-id="${CSS.escape(overlay)}"]`) ?? null;
     }
     const index = section ? editable.findIndex((b) => b.id === section.dataset.blockId) : -1;
-    if (!section || index < 0) return { kind: 'slot', index: slotAtY(e.clientY) };
+    if (!section || index < 0) return { kind: 'slot', index: slotAtY(clientY) };
     const rect = section.getBoundingClientRect();
-    const rel = rect.height > 0 ? (e.clientY - rect.top) / rect.height : null;
+    const rel = rect.height > 0 ? (clientY - rect.top) / rect.height : null;
     // 영상은 묶음에 더할 수 없다: 사진 묶음 위에서도 가까운 경계(넣기 자리)로 본다.
-    if (editable[index]!.type === 'photos' && !carriesVideo(e)) {
+    if (editable[index]!.type === 'photos' && !video) {
       if (rel !== null && rel < EDGE_BAND) return { kind: 'slot', index };
       if (rel !== null && rel > 1 - EDGE_BAND) return { kind: 'slot', index: index + 1 };
       return { kind: 'block', blockId: section.dataset.blockId! };
     }
     return { kind: 'slot', index: rel !== null && rel > 0.5 ? index + 1 : index };
+  }
+
+  /**
+   * 밖으로 끄는 사진(설계 9.2)의 포인터(client px) 아래 놓을 곳: 포인터 아래 요소(document.elementFromPoint, 작은 사진은 포인터가 지나간다)로
+   * targetAtPoint를 부른다. 블록 사이의 넣기 자리 위면 그 경계다. 종이 밖(종이 상자 밖, 이 칸 밖)이면 놓을 곳이 없다(null).
+   */
+  function pointTarget(clientX: number, clientY: number): DropTarget | null {
+    if (typeof document.elementFromPoint !== 'function') return null;
+    const el = document.elementFromPoint(clientX, clientY);
+    if (!el || !root.current?.contains(el)) return null;
+    const slot = (el.closest('[data-slot-index]') as HTMLElement | null)?.dataset.slotIndex;
+    if (slot !== undefined) return { kind: 'slot', index: Number(slot) };
+    if (!el.closest('.paper-box')) return null;
+    return targetAtPoint(el, clientY, false);
   }
 
   /**
@@ -1667,6 +1959,11 @@ export function StoryPane(props: {
   const dropBox = drop?.kind === 'block' ? outline(geo.blocks[drop.blockId]) : undefined;
   const mateBox = moving?.mate ? outline({ x: moving.origin.x + moving.mate.x, y: moving.origin.y + moving.mate.y, w: moving.mate.w, h: moving.mate.h }) : undefined;
   const lineAt = drop?.kind === 'slot' && drop.index < editable.length ? drop.index : railTarget;
+  // 밖으로 끄는 사진의 놓을 곳(설계 9.2): 다른 묶음은 틀, 경계는 선(끝의 경계까지), 꽉 찬 묶음은 틀 없이 글만
+  const outDrop = moving?.out?.drop ?? null;
+  const moveBox = outDrop?.kind === 'block' ? outline(geo.blocks[outDrop.blockId]) : undefined;
+  const fullBox = outDrop?.kind === 'full' ? outline(geo.blocks[outDrop.blockId]) : undefined;
+  const moveLine = outDrop?.kind === 'slot' ? outDrop.index : null;
   const editBlock = entry?.kind === 'edit' ? story.blocks.find((b) => b.id === entry.blockId) : undefined;
   const isEmpty = editable.length === 0;
 
@@ -1903,6 +2200,21 @@ export function StoryPane(props: {
           {lineAt !== null && (
             <div className="mark-line" style={{ top: `${boundaryY(lineAt) * s}px` }} aria-hidden="true">
               <span className="mark-note">여기에 넣기</span>
+            </div>
+          )}
+          {moveBox && (
+            <div key={`move-${outDrop!.kind === 'block' ? outDrop!.blockId : ''}`} className="mark mark-drop" style={moveBox} aria-hidden="true">
+              <span className="mark-note">이 묶음으로 옮기기</span>
+            </div>
+          )}
+          {moveLine !== null && (
+            <div key={`line-${moveLine}`} className="mark-line" style={{ top: `${boundaryY(moveLine) * s}px` }} aria-hidden="true">
+              <span className="mark-note">여기에 새 묶음으로</span>
+            </div>
+          )}
+          {fullBox && (
+            <div className="mark mark-full" style={fullBox} aria-hidden="true">
+              <span className="mark-note">사진 4장이 다 찼습니다</span>
             </div>
           )}
 

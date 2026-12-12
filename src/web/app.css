@@ -1726,6 +1726,53 @@ ol {
   }
 }
 
+/*
+ * 묶음 밖으로 끌기(설계 9.2): 끄는 사진은 제자리에서 흐려지고(is-leaving), 그 사진을 줄인 작은 사진(폭 120px)이 포인터 오른쪽 아래를
+ * 따라다닌다. 종이에서 들어 올린 인화지처럼: 종이색 테두리, 뜬 그림자, 조금 기운다. 포인터는 지나간다(놓을 곳은 그 아래에서 찾는다).
+ * 놓을 곳은 사진을 넣을 때와 같은 파랑이다: 다른 묶음은 틀(.mark-drop, 이 묶음으로 옮기기), 경계는 선(.mark-line, 여기에 새 묶음으로).
+ * 사진 4장이 든 묶음은 놓을 곳이 아니다(.mark-full): 틀도 파랑도 없이, 묶음 가운데에 어두운 알림 글만 뜬다.
+ */
+.drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 1000;
+  overflow: hidden;
+  pointer-events: none;
+  border-radius: var(--radius-thumb);
+  background: var(--paper);
+  box-shadow: 0 0 0 3px var(--paper), var(--shadow-float);
+  rotate: -2deg; /* StoryPane.tsx의 GHOST_TILT와 같은 값 */
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.drag-ghost-picture {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+.mark-full {
+  display: grid;
+  place-items: center;
+  animation: fade-in var(--t-fast) ease both;
+}
+.mark-full .mark-note {
+  position: static;
+  max-width: calc(100% - 12px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--chrome);
+  color: var(--text);
+  box-shadow: var(--shadow-float);
+}
+@media (prefers-reduced-motion: reduce) {
+  /* 작은 사진은 기울지 않는다(자리를 움직이는 모습은 StoryPane이 그리지 않는다) */
+  .drag-ghost {
+    rotate: none;
+  }
+}
+
 /* 안내선: 화면 1px(종이의 배율과 상관없이), 묶음의 끝에서 끝까지. 고른 것의 테두리 위, 글자 손잡이 아래 */
 .guide,
 .guide-fade {
