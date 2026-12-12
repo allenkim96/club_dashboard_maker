@@ -845,6 +845,24 @@ ol {
 .asset-photo.is-used img.is-loaded {
   opacity: 0.42;
 }
+/* 바꿀 사진을 고르는 중(.is-picking은 자료 칸을 둘러싼 aside): 머리 밑줄이 파랗고, 사진은 누를 수 있게 파란 테를 두르며(들어 올리지 않는다), 영상은 흐려진다 */
+.assets.is-picking .pane-head {
+  box-shadow: inset 0 -2px 0 var(--pick);
+}
+.assets.is-picking .asset-photo {
+  cursor: pointer;
+}
+.assets.is-picking .asset-photo:hover {
+  transform: none;
+  box-shadow: inset 0 0 0 2px var(--pick), 0 0 0 2px var(--pick);
+}
+.assets.is-picking .asset-photo:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.assets.is-picking .asset-video {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
 /* 고른 사진: 파란 테두리(안쪽), 체크가 톡 튀어나온다 */
 .asset-photo[aria-pressed='true'] {
   box-shadow: inset 0 0 0 2px var(--pick), 0 0 0 2px var(--pick);
@@ -1992,6 +2010,24 @@ ol {
 }
 .bar-status.is-error {
   color: var(--danger);
+}
+/* 바꾸기: 눌러 둔 단추와 기다리는 한 줄은 자료 칸의 "고르는 중"과 같은 파랑이다(고른 것, 놓을 자리와 같은 --pick) */
+.bar-replace[aria-pressed='true'] {
+  background: var(--pick-wash);
+  color: var(--pick);
+}
+.bar-waiting {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+}
+.bar-waiting::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--pick);
 }
 /* 자르기 띠: 밀대는 렌즈의 배율 고리처럼 1·2·3·4배 자리에 눈금이 있다. 브라우저 기본 모양을 걷고 변수로 입힌다.
    --fill(0~1)은 지금 배율의 자리: 1배에서 거기까지 선이 파랗다. 손잡이 지름 14px만큼 양 끝을 비워 눈금과 맞춘다. */

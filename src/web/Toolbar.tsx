@@ -197,6 +197,9 @@ export function Toolbar(props: {
   onCropKey?(key: string): boolean;
   /** 자르기 띠의 `처음으로`: 1배, 가운데 */
   onResetCrop?(): void;
+  /** 사진 띠의 `바꾸기`(왼쪽 자료 칸의 사진으로 바꾼다)와, 바꿀 사진을 고르는 중인지 */
+  onReplace?(): void;
+  replacing?: boolean;
 }): React.JSX.Element | null {
   const { story, selected, onSelect } = props;
   const run = (cmd: Command) => void props.run(cmd);
@@ -365,6 +368,18 @@ export function Toolbar(props: {
           글자 추가
         </button>
         <Sep />
+        {props.onReplace && (
+          <button type="button" className="bar-btn bar-replace" aria-pressed={props.replacing === true} onClick={props.onReplace}>
+            <Icon name="image" size={16} />
+            바꾸기
+          </button>
+        )}
+        {props.replacing === true && (
+          <span className="bar-status bar-waiting" role="status">
+            왼쪽에서 바꿀 사진을 누르세요
+          </span>
+        )}
+        {(props.onReplace || props.replacing === true) && <Sep />}
         {/* detail 0: 마우스가 아니라 키(Enter·Space)로 눌렀다 → 초점이 자르기 띠의 밀대로 간다 */}
         {props.onCrop && (
           <button type="button" className="bar-btn" onClick={(e) => props.onCrop!(it.id, e.detail === 0)}>

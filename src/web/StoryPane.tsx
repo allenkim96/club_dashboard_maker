@@ -416,6 +416,12 @@ export function StoryPane(props: {
   reveal?: string | null;
   /** 이 칸이 살아 있는 동안 current에 flushPending을 넣고 떠날 때 null로 둔다(되돌리기 전에 기다리는 값을 보낸다). */
   flush?: { current: (() => Promise<void>) | null };
+  /** 바꿀 사진을 왼쪽 자료 칸에서 고르는 중이다(설계 9.7). 없으면 고르는 중이 아니다. Esc의 차례는 이 칸의 키 듣기가 정한다. */
+  replacing?: boolean;
+  /** 고르는 중에 Esc를 눌렀다: 기다림만 그만둔다 */
+  onCancelReplace?(): void;
+  /** 도구 띠의 `바꾸기` */
+  onReplace?(): void;
 }): React.JSX.Element {
   const { story, ctx, run, onSelect } = props;
   const root = useRef<HTMLDivElement>(null);
@@ -1269,18 +1275,21 @@ export function StoryPane(props: {
     });
   }
 
-  const keyState = useRef({ assets: ctx.assets, width: story.width, selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, nudgePhoto, crop: cropKeys, enterCrop, nextMove });
-  keyState.current = { assets: ctx.assets, width: story.width, selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, nudgePhoto, crop: cropKeys, enterCrop, nextMove };
+  const keyState = useRef({ assets: ctx.assets, width: story.width, selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, nudgePhoto, crop: cropKeys, enterCrop, nextMove, replacing: props.replacing === true, cancelReplace: props.onCancelReplace });
+  keyState.current = { assets: ctx.assets, width: story.width, selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, nudgePhoto, crop: cropKeys, enterCrop, nextMove, replacing: props.replacing === true, cancelReplace: props.onCancelReplace };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isTextField(e.target)) return;
       // 자료 칸이나 설정 칸의 단추에 초점이 있으면 그쪽 일이다. 이야기 칸 안이거나 아무 데도 없을 때만.
       const active = document.activeElement;
       if (active && active !== document.body && !root.current?.contains(active)) return;
-      const { selected: sel, found: f, selectedIndex: idx, editable: list, run: send, onSelect: select, nudgeLabel: move, nudgePhoto: movePhoto, crop, enterCrop: enter, nextMove: moveNext } = keyState.current;
+      const { selected: sel, found: f, selectedIndex: idx, editable: list, run: send, onSelect: select, nudgeLabel: move, nudgePhoto: movePhoto, crop, enterCrop: enter, nextMove: moveNext, replacing, cancelReplace } = keyState.current;
       if (e.key === 'Escape') {
-        // 한 번에 한 단계: 자르기에서 나가기가 고른 것 풀기보다 먼저다
-        if (crop) {
+        // 한 번에 한 단계, 설계 9.8의 차례: (열린 작은 판, 끌기는 앞에서 preventDefault로 받았다) → 바꿀 사진 고르는 중 → 자르기에서 나가기 → 고른 것 풀기
+        if (replacing) {
+          e.preventDefault();
+          cancelReplace?.();
+        } else if (crop) {
           e.preventDefault();
           crop.leave();
         } else if (sel) select(null);
@@ -2439,6 +2448,8 @@ export function StoryPane(props: {
               onZoom={zoomTo}
               onCropKey={(key) => cropKeys?.slider(key) ?? false}
               onResetCrop={resetCrop}
+              onReplace={props.onReplace}
+              replacing={props.replacing}
             />
           </div>
         )}
