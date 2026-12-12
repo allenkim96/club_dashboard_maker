@@ -25,8 +25,18 @@ export function gifsDir(activityDir: string): string {
   return path.join(toolDir(activityDir), '움짤');
 }
 
+/** 버전 기록(자동 저장과 따로 남기는 문서 사본)이 모이는 곳. */
+export function versionsDir(activityDir: string): string {
+  return path.join(toolDir(activityDir), '버전');
+}
+
 export function outputDir(activityDir: string): string {
   return path.join(path.resolve(activityDir), '등록');
+}
+
+/** 사용자가 내보낸 작업 파일(.cpm.json)이 놓이는 곳. 도구는 이 폴더 바로 아래의 파일에만 쓴다. */
+export function workFilesDir(activityDir: string): string {
+  return path.join(outputDir(activityDir), '작업 파일');
 }
 
 export function clubToolDir(clubRoot: string): string {
@@ -63,6 +73,8 @@ export function assertWritable(absPath: string, roots: Roots, story?: Story): vo
   const target = path.resolve(absPath);
   const always = [toolDir(roots.activityDir), clubToolDir(roots.clubRoot), userDir()];
   if (always.some((dir) => isInside(target, dir))) return;
+  // 작업 파일 폴더는 그 바로 아래 파일만(하위 폴더는 아니다). 남의 파일을 덮어쓰지 않는 검사는 workfiles.ts가 한다.
+  if (norm(path.dirname(target)) === norm(workFilesDir(roots.activityDir))) return;
 
   if (story) {
     const out = outputDir(roots.activityDir);

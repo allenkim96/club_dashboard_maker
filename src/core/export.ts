@@ -156,7 +156,7 @@ function storyRefs(story: Story): AssetRef[] {
 }
 
 /** 움짤 폴더 바로 아래의 GIF 파일을 바이트 그대로 읽는다. 없거나, 그 폴더의 파일이 아니거나, GIF가 아니면 null. */
-async function readGifFile(block: GifBlock, roots: Roots): Promise<Buffer | null> {
+export async function readGifFile(block: GifBlock, roots: Roots): Promise<Buffer | null> {
   if (block.src.root !== 'activity') return null;
   const abs = await gifFilePath(roots.activityDir, block.src.path);
   if (!abs) return null;
