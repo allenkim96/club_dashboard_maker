@@ -19,7 +19,7 @@ import { DRAG_PX, dragMaxY, SNAP_PX, swapMate } from './photoDrag';
 import { HANDLE_CURSOR, PhotoHandles } from './PhotoHandles';
 import { formatBytes, piecesOf, unsavedIn, type Piece } from './pieces';
 import { Toolbar } from './Toolbar';
-import { dragZone, dropFor, sameDrop, type DropTarget, type MoveDrop } from './photoDrag';
+import { dragZone, dropFor, nextPlace, sameDrop, type DropTarget, type MoveDrop } from './photoDrag';
 
 export type Selection = { blockId: string; itemId?: string; labelId?: string } | null;
 export type Found = { block: Exclude<Block, { type: 'logo' }>; item?: PhotoItem; label?: Label };
@@ -1257,15 +1257,25 @@ export function StoryPane(props: {
     });
   }
 
-  const keyState = useRef({ assets: ctx.assets, width: story.width, selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, nudgePhoto, crop: cropKeys, enterCrop });
-  keyState.current = { assets: ctx.assets, width: story.width, selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, nudgePhoto, crop: cropKeys, enterCrop };
+  /** Alt+Shift+↑/↓(설계 9.8): 고른 사진을 그 방향의 다음 놓을 곳으로. 끌어 놓기와 같은 sendMove를 지나므로 고르기가 사진을 따라간다. 갈 곳이 없으면 false. */
+  function nextMove(blockId: string, itemId: string, dir: -1 | 1): boolean {
+    const place = nextPlace(story, blockId, dir);
+    if (!place) return false;
+    const figure = root.current?.querySelector<HTMLElement>(`figure[data-item-id="${itemId}"]`);
+    sendMove(blockId, itemId, place.target, figure?.getBoundingClientRect() ?? null);
+    if (place.passedFull) say('사진 4장이 다 찬 묶음을 지나 새 묶음으로 옮겼습니다.');
+    return true;
+  }
+
+  const keyState = useRef({ assets: ctx.assets, width: story.width, selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, nudgePhoto, crop: cropKeys, enterCrop, nextMove });
+  keyState.current = { assets: ctx.assets, width: story.width, selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, nudgePhoto, crop: cropKeys, enterCrop, nextMove };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isTextField(e.target)) return;
       // 자료 칸이나 설정 칸의 단추에 초점이 있으면 그쪽 일이다. 이야기 칸 안이거나 아무 데도 없을 때만.
       const active = document.activeElement;
       if (active && active !== document.body && !root.current?.contains(active)) return;
-      const { selected: sel, found: f, selectedIndex: idx, editable: list, run: send, onSelect: select, nudgeLabel: move, nudgePhoto: movePhoto, crop, enterCrop: enter } = keyState.current;
+      const { selected: sel, found: f, selectedIndex: idx, editable: list, run: send, onSelect: select, nudgeLabel: move, nudgePhoto: movePhoto, crop, enterCrop: enter, nextMove: moveNext } = keyState.current;
       if (e.key === 'Escape') {
         // 한 번에 한 단계: 자르기에서 나가기가 고른 것 풀기보다 먼저다
         if (crop) {
@@ -1302,6 +1312,13 @@ export function StoryPane(props: {
         if (sel.itemId && sel.labelId) void send({ type: 'removeLabel', blockId: sel.blockId, itemId: sel.itemId, labelId: sel.labelId });
         else if (sel.itemId) void send({ type: 'removePhoto', blockId: sel.blockId, itemId: sel.itemId });
         else void send({ type: 'removeBlock', blockId: sel.blockId });
+        return;
+      }
+      // Alt+Shift+↑/↓: 고른 사진을 그 방향의 다음 놓을 곳으로(밖으로 끌어 놓기와 같은 길). 사진을 고른 때만이다: 아니면 아래의 블록 옮기기로 간다
+      if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')
+        && !crop && sel.itemId && sel.labelId === undefined && f?.block.type === 'photos') {
+        e.preventDefault();
+        moveNext(sel.blockId, sel.itemId, e.key === 'ArrowUp' ? -1 : 1);
         return;
       }
       if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {

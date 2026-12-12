@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { applyCommand } from '../../src/core/commands';
 import type { AssetInfo } from '../../src/core/library';
 import type { Label, PhotoItem, Story } from '../../src/core/types';
 import { Editor } from '../../src/web/App';
@@ -437,5 +438,87 @@ describe('Alt+ArrowLeft and Alt+ArrowRight reorder the selected photo', () => {
     key('ArrowRight', { altKey: true });
     await wait(0);
     expect(run).toHaveBeenCalledWith({ type: 'reorderPhoto', blockId: 'p', itemId: 'a', to: 1, aspects: { a: 4 / 3, b: 4 / 3, c: 4 / 3 } });
+  });
+});
+
+describe('Alt+Shift+ArrowUp and Alt+Shift+ArrowDown move the selected photo to the next place', () => {
+  // 설계 9.8: Alt+Shift+↑/↓는 다음 놓을 곳. 순서 키(Alt+←/→, Shift 없음)와 블록 옮기기(Alt+↑/↓)와 겹치지 않는다
+  const three = (): Story => storyOf(bundle('A', ['a', 'b', 'c'].map((id) => photoItem(id))), bundle('B', ['w', 'x', 'y', 'v'].map((id) => photoItem(id))), text);
+  const FULL = '사진 4장이 다 찬 묶음을 지나 새 묶음으로 옮겼습니다.';
+
+  test('Alt+Shift+ArrowDown sends movePhoto to the next place and Alt+ArrowDown still moves the block', async () => {
+    const { run } = renderPane(three(), { blockId: 'A', itemId: 'a' }, ctx);
+    expect(key('ArrowDown', { altKey: true, shiftKey: true, cancelable: true })).toBe(false); // 브라우저의 기본 동작을 막았다
+    await wait(0);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenLastCalledWith({ type: 'movePhoto', blockId: 'A', itemId: 'a', to: { at: 1 }, aspect: 4 / 3 });
+    cleanup();
+    // Shift 없는 Alt+↓는 지금 그대로 블록 옮기기
+    const plain = renderPane(three(), { blockId: 'A', itemId: 'a' }, ctx);
+    key('ArrowDown', { altKey: true });
+    await wait(0);
+    expect(plain.run).toHaveBeenLastCalledWith({ type: 'moveBlock', blockId: 'A', to: 1 });
+  });
+
+  test('a held nudge goes out before the move', async () => {
+    const { run } = renderPane(storyOf(freeBundle('p', { a: B(0, 0, 400, 300), b: B(600, 0, 400, 300) }), text), A, ctx);
+    key('ArrowRight');
+    key('ArrowDown', { altKey: true, shiftKey: true });
+    await wait(0);
+    expect(run.mock.calls.map(([c]) => c.type)).toEqual(['setItemBox', 'movePhoto']);
+  });
+
+  test('pressing twice moves twice', async () => {
+    const story = three();
+    const { run, onSelect, show } = renderPane(story, { blockId: 'A', itemId: 'a' }, ctx);
+    key('ArrowDown', { altKey: true, shiftKey: true });
+    await wait(0);
+    expect(run).toHaveBeenLastCalledWith({ type: 'movePhoto', blockId: 'A', itemId: 'a', to: { at: 1 }, aspect: 4 / 3 });
+    expect(said() ?? '').not.toBe(FULL);
+    // 답의 문서: a가 새 묶음 N에. 고른 것이 사진을 따라간다
+    const after = applyCommand(story, run.mock.calls[0]![0], () => 'N');
+    show(after);
+    expect(onSelect).toHaveBeenLastCalledWith({ blockId: 'N', itemId: 'a' });
+    show(after, { blockId: 'N', itemId: 'a' });
+    key('ArrowDown', { altKey: true, shiftKey: true });
+    await wait(0);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenLastCalledWith({ type: 'movePhoto', blockId: 'N', itemId: 'a', to: { at: 3 }, aspect: 4 / 3 });
+    await wait(200); // 알림 줄은 비웠다가 다음 틈에 채운다
+    expect(said()).toBe(FULL);
+  });
+
+  test('Alt+Shift+ArrowUp goes up by the same rule, into a bundle of three or fewer', async () => {
+    const story = storyOf(bundle('A', [photoItem('a'), photoItem('b')]), bundle('N', [photoItem('n')]), text);
+    const { run } = renderPane(story, { blockId: 'N', itemId: 'n' }, ctx);
+    expect(key('ArrowUp', { altKey: true, shiftKey: true, cancelable: true })).toBe(false);
+    await wait(0);
+    expect(run).toHaveBeenLastCalledWith({ type: 'movePhoto', blockId: 'N', itemId: 'n', to: { blockId: 'A' }, aspect: 4 / 3 });
+  });
+
+  test('at the top or bottom nothing is sent', async () => {
+    const top = renderPane(storyOf(bundle('N', [photoItem('n')]), text), { blockId: 'N', itemId: 'n' }, ctx);
+    key('ArrowUp', { altKey: true, shiftKey: true });
+    await wait(500);
+    expect(top.run).not.toHaveBeenCalled();
+    cleanup();
+    const bottom = renderPane(storyOf(text, bundle('N', [photoItem('n')]), { id: 'logo', type: 'logo' }), { blockId: 'N', itemId: 'n' }, ctx);
+    key('ArrowDown', { altKey: true, shiftKey: true });
+    await wait(500);
+    expect(bottom.run).not.toHaveBeenCalled();
+  });
+
+  test('with no photo selected, a label selected, or a text field focused the keys are left alone', async () => {
+    const none = renderPane(three(), { blockId: 'A' }, ctx);
+    key('ArrowDown', { altKey: true, shiftKey: true });
+    await wait(0);
+    expect(none.run.mock.calls.map(([c]) => c.type)).not.toContain('movePhoto');
+    cleanup();
+    const input = document.body.appendChild(document.createElement('input'));
+    const r = renderPane(three(), { blockId: 'A', itemId: 'a' }, ctx);
+    key('ArrowDown', { altKey: true, shiftKey: true }, input);
+    await wait(0);
+    expect(r.run).not.toHaveBeenCalled();
+    input.remove();
   });
 });

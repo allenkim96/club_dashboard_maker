@@ -68,3 +68,34 @@ export function swapMate(rects: Box[], dragging: number, live: Box, p: { x: numb
   const found = rects.findIndex((r, i) => i !== dragging && inside(r, p));
   return found < 0 ? null : found;
 }
+
+/**
+ * Alt+Shift+↑/↓의 "다음 놓을 곳"(설계 9.8): dir 방향으로 가며 차례로 만나는 것 — 제 묶음 바로 옆 경계 → 그다음 블록(사진 묶음이고 3장 이하일 때만 놓을 곳,
+ * 4장 묶음은 지나며 passedFull, 글·영상 블록은 그냥 지난다) → 그 너머의 경계 → … 이 가운데 dropFor(= movePhoto의 moveRefusal)가 받지 않는 곳
+ * (옮겨도 같은 곳)은 건너뛴다. 경계는 로고 블록의 앞까지만이다. 없으면 null.
+ */
+export function nextPlace(story: Story, blockId: string, dir: -1 | 1): { target: DropTarget; passedFull: boolean } | null {
+  const blocks = story.blocks;
+  const from = blocks.findIndex((b) => b.id === blockId);
+  const source = blocks[from];
+  if (source?.type !== 'photos') return null;
+  const limit = blocks[blocks.length - 1]?.type === 'logo' ? blocks.length - 1 : blocks.length;
+  const itemId = source.items[0]?.id;
+  if (!itemId) return null;
+  let passedFull = false;
+  // dir 1: 경계 from+1, 블록 from+1, 경계 from+2, … / dir -1: 경계 from, 블록 from-1, 경계 from-1, …
+  for (let i = from + dir; i >= -1 && i <= blocks.length; i += dir) {
+    const slot = dir === 1 ? i : i + 1;
+    if (slot < 0 || slot > limit) return null;
+    const slotTarget: DropTarget = { kind: 'slot', index: slot };
+    if (dropFor(story, { blockId, itemId }, slotTarget)) return { target: slotTarget, passedFull };
+    const next = blocks[i]; // 그 경계를 지나 만나는 블록(dir 1: 경계 i 뒤, dir -1: 경계 i+1 앞)
+    if (!next) return null;
+    if (next.type === 'photos') {
+      const drop = dropFor(story, { blockId, itemId }, { kind: 'block', blockId: next.id });
+      if (drop?.kind === 'block') return { target: drop, passedFull };
+      if (drop?.kind === 'full') passedFull = true;
+    }
+  }
+  return null;
+}

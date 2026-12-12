@@ -9,7 +9,7 @@ import type { Block, Label, PhotoItem, Story } from '../../src/core/types';
 import { api } from '../../src/web/api';
 import { Editor } from '../../src/web/App';
 import { flyPhoto } from '../../src/web/motion';
-import { DRAG_PX, LEAVE_PX, SNAP_PX, dragMaxY, dragZone, dropFor, swapMate, type DropTarget } from '../../src/web/photoDrag';
+import { DRAG_PX, LEAVE_PX, SNAP_PX, dragMaxY, dragZone, dropFor, nextPlace, swapMate, type DropTarget } from '../../src/web/photoDrag';
 import { B, bundle, ids, photoItem, ref, storyOf } from '../helpers/bundles';
 import { ctxOf, fakeLayout, fig, photoAsset, pull, renderPane } from '../helpers/weblayout';
 
@@ -746,6 +746,44 @@ describe('swapping by dragging onto a neighbour', () => {
 });
 
 // ---------- 밖으로 끌기(설계 9.2, 9.10, 17절 9) ----------
+
+describe('nextPlace', () => {
+  const photos = (id: string, n: number) => bundle(id, Array.from({ length: n }, (_, i) => photoItem(`${id}${i}`)));
+  const t = (id = 't') => text(id);
+  test('nextPlace (설계 9.8의 예)', () => {
+    // [A(3장), B(4장), 글]: 바로 옆 경계
+    expect(nextPlace(storyOf(photos('A', 3), photos('B', 4), t()), 'A', 1)).toEqual({ target: { kind: 'slot', index: 1 }, passedFull: false });
+    // [A(2장), N(1장), B(4장), 글]: N의 바로 옆 경계는 옮겨도 같다: 건너뛰고, 꽉 찬 B도 건너뛰어 B 뒤의 경계
+    expect(nextPlace(storyOf(photos('A', 2), photos('N', 1), photos('B', 4), t()), 'N', 1)).toEqual({ target: { kind: 'slot', index: 3 }, passedFull: true });
+    // 위쪽: 한 장뿐인 N의 바로 위 경계를 건너뛰고 3장 이하의 사진 묶음 A
+    expect(nextPlace(storyOf(photos('A', 2), photos('N', 1)), 'N', -1)).toEqual({ target: { kind: 'block', blockId: 'A' }, passedFull: false });
+    // 끝: 놓을 곳이 없다
+    expect(nextPlace(storyOf(photos('N', 1), t()), 'N', -1)).toBeNull();
+    expect(nextPlace(storyOf(t(), photos('N', 1), { id: 'logo', type: 'logo' } as Block), 'N', 1)).toBeNull();
+  });
+  test('nextPlace walks over text, honours the logo limit, and uses the boundary above a bundle of several photos', () => {
+    // 글을 지나 그 너머의 경계, 로고 앞까지
+    const s = storyOf(photos('A', 2), t('t1'), { id: 'logo', type: 'logo' } as Block);
+    expect(nextPlace(s, 'A', 1)).toEqual({ target: { kind: 'slot', index: 1 }, passedFull: false });
+    // 여러 장인 묶음은 바로 위 경계가 놓을 곳이다(묶음 맨 앞으로 새 묶음)
+    expect(nextPlace(storyOf(t(), photos('A', 2)), 'A', -1)).toEqual({ target: { kind: 'slot', index: 1 }, passedFull: false });
+    // 위로 꽉 찬 묶음을 지나 맨 위 경계
+    expect(nextPlace(storyOf(photos('F', 4), photos('N', 1)), 'N', -1)).toEqual({ target: { kind: 'slot', index: 0 }, passedFull: true });
+    // 사진 묶음이 아닌 블록이거나 없는 블록
+    expect(nextPlace(storyOf(t(), photos('N', 1)), 't', 1)).toBeNull();
+    expect(nextPlace(storyOf(photos('N', 1)), 'zz', 1)).toBeNull();
+  });
+  test('nextPlace never offers a place dropFor refuses', () => {
+    const s = storyOf(photos('A', 3), photos('N', 1), photos('F', 4), t(), photos('G', 2), photos('H', 1));
+    for (const b of s.blocks) {
+      if (b.type !== 'photos') continue;
+      for (const dir of [-1, 1] as const) {
+        const r = nextPlace(s, b.id, dir);
+        if (r) expect(dropFor(s, { blockId: b.id, itemId: b.items[0]!.id }, r.target), `${b.id} ${dir}`).toEqual(r.target);
+      }
+    }
+  });
+});
 
 describe('drag-out rules', () => {
   test('dragZone (설계 9.2)', () => {
