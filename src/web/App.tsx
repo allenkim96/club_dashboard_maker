@@ -272,10 +272,10 @@ export function Editor(props: {
     setViewing(null);
   }, []);
 
-  // 고른 것이 문서에서 사라지면(되돌리기, 지우기, 바깥 변경) 고른 것을 푼다.
+  // 고른 것이 문서에서 사라지면(되돌리기, 지우기, 바깥 변경) 고른 것을 푼다. 함수로 푼다: 같은 그리기에서 편집 칸이 새로 고른 것(다른 묶음으로 옮긴 사진)은 두어야 한다.
   const live = story !== null && findSelection(story, selected) !== null ? selected : null;
   useEffect(() => {
-    if (story !== null && selected !== null && live === null) setSelected(null);
+    if (story !== null && selected !== null && live === null) setSelected((cur) => (cur === selected ? null : cur));
   }, [story, selected, live]);
   useEffect(() => {
     if (titleFor !== null && live?.blockId !== titleFor) setTitleFor(null);

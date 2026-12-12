@@ -203,16 +203,20 @@ function insertLimit(blocks: readonly Block[]): number {
 }
 
 /**
- * movePhoto(설계 6.6)가 그 놓을 곳을 거절하는 까닭: 가는 묶음이 떠나는 묶음이다(same), 가는 사진 묶음에 이미 MAX_PER_BLOCK장이 있다(full),
- * 한 장뿐인 묶음의 사진을 제 묶음 바로 위·아래 경계로 옮긴다(inPlace, 경계는 명령처럼 [0, 로고 앞]으로 자른 뒤에 견준다). 받아들이면 null.
- * 블록이 없거나 사진 묶음이 아닌 것은 보지 않는다(명령은 그것도 거절한다). 화면의 놓을 곳(src/web/photoDrag.ts의 dropFor)도 이것으로 가린다:
+ * movePhoto(설계 6.6)가 그 놓을 곳을 거절하는 까닭: 가는 묶음이 떠나는 묶음이다(same), 가는 블록이 없거나 사진 묶음이 아니다(notPhotos:
+ * 명령은 photosBlock의 말로 거절한다), 가는 사진 묶음에 이미 MAX_PER_BLOCK장이 있다(full), 한 장뿐인 묶음의 사진을 제 묶음 바로 위·아래
+ * 경계로 옮긴다(inPlace, 경계는 명령처럼 [0, 로고 앞]으로 자른 뒤에 견준다). 받아들이면 null. 순서는 명령이 거절하는 순서와 같다.
+ * 떠나는 블록과 사진은 보지 않는다(명령은 그것을 먼저 거절한다). 화면의 놓을 곳(src/web/photoDrag.ts의 dropFor)도 이것으로 가린다:
  * 명령이 거절할 곳을 화면이 내놓지 않게, 규칙은 여기 하나다.
  */
-export function moveRefusal(blocks: readonly Block[], blockId: string, to: { blockId: string } | { at: number }): 'same' | 'full' | 'inPlace' | null {
+export function moveRefusal(
+  blocks: readonly Block[], blockId: string, to: { blockId: string } | { at: number },
+): 'same' | 'notPhotos' | 'full' | 'inPlace' | null {
   if ('blockId' in to) {
     if (to.blockId === blockId) return 'same';
     const dest = blocks.find(b => b.id === to.blockId);
-    return dest?.type === 'photos' && dest.items.length >= MAX_PER_BLOCK ? 'full' : null;
+    if (dest?.type !== 'photos') return 'notPhotos';
+    return dest.items.length >= MAX_PER_BLOCK ? 'full' : null;
   }
   const fromIndex = blocks.findIndex(b => b.id === blockId);
   const from = blocks[fromIndex];
@@ -634,7 +638,7 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       const refusal = moveRefusal(blocks, cmd.blockId, cmd.to);
       if ('blockId' in cmd.to) {
         if (refusal === 'same') throw new CommandError('같은 묶음입니다');
-        const dest = photosBlock(s, cmd.to.blockId);
+        const dest = photosBlock(s, cmd.to.blockId); // notPhotos: 블록이 없거나 사진 블록이 아니라는 말로 거절한다
         if (refusal === 'full') throw new CommandError(`한 묶음에는 사진을 ${MAX_PER_BLOCK}장까지 넣을 수 있습니다`);
         delete item.box;
         if (isFree(dest)) {

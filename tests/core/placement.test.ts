@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { applyCommand, CommandError, CommandSchema, storyFault, type Aspects, type Command } from '../../src/core/commands';
+import { applyCommand, CommandError, CommandSchema, moveRefusal, storyFault, type Aspects, type Command } from '../../src/core/commands';
 import { bundleGeometry, isFree, repairBoxes, swapChangesOrder } from '../../src/core/place';
 import { StorySchema, type Box, type Label, type LayoutKind, type PhotoItem, type PhotosBlock, type Story, type TextBlock } from '../../src/core/types';
 import { B, boxesOf, bundle, freeBundle, ids, photoItem, ref, storyOf } from '../helpers/bundles';
@@ -531,6 +531,17 @@ describe('movePhoto', () => {
     refusal(() => mv(four(2), { blockId: 't0' }), '사진 블록이 아닙니다');
     refusal(() => mv(four(2), { blockId: 'nope' }), '블록을 찾을 수 없습니다');
     refusal(() => mv(four(2), { blockId: 'p3' }, 'zzz'), '사진을 찾을 수 없습니다');
+  });
+
+  test('moveRefusal names each refusal in the order the command refuses, so the screen offers none of them', () => {
+    const s = storyOf(txt('t0'), bundle('p1', [photoItem('x'), photoItem('y')]), bundle('q', ['1', '2', '3', '4'].map((i) => photoItem(i))), bundle('p3', [photoItem('z')]));
+    expect(moveRefusal(s.blocks, 'p1', { blockId: 'p1' })).toBe('same');
+    expect(moveRefusal(s.blocks, 'p1', { blockId: 't0' })).toBe('notPhotos'); // 명령: 사진 블록이 아닙니다
+    expect(moveRefusal(s.blocks, 'p1', { blockId: 'nope' })).toBe('notPhotos'); // 명령: 블록을 찾을 수 없습니다
+    expect(moveRefusal(s.blocks, 'p1', { blockId: 'q' })).toBe('full');
+    expect(moveRefusal(s.blocks, 'p3', { at: 3 })).toBe('inPlace');
+    expect(moveRefusal(s.blocks, 'p1', { blockId: 'p3' })).toBeNull();
+    expect(moveRefusal(s.blocks, 'p1', { at: 0 })).toBeNull();
   });
 
   test('never mutates its input; the schema takes both shapes and nothing else', () => {

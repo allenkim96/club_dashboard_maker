@@ -38,6 +38,9 @@ export function findSelection(story: Story, sel: Selection): Found | null {
   return label ? { block, item, label } : null;
 }
 
+const sameSelection = (a: Selection, b: Selection) =>
+  a === b || (a !== null && b !== null && a.blockId === b.blockId && a.itemId === b.itemId && a.labelId === b.labelId);
+
 /** 아직 서버에 보내지 않은(또는 답을 기다리는) 명령을 문서에 얹어 본 모습. 안 되면 문서 그대로. */
 export function withPreview(story: Story, cmd: Command | null | undefined): Story {
   if (!cmd) return story;
@@ -326,7 +329,7 @@ function measure(paper: HTMLElement): Geometry {
     const photos = s.querySelector<HTMLElement>(':scope > .photos');
     if (!photos) continue;
     for (const f of photos.querySelectorAll<HTMLElement>(':scope > figure[data-item-id]')) {
-      items[f.dataset.itemId!] = itemOffset(s, photos, f);
+      items[f.dataset.itemId!] = itemOffset(photos, f);
       for (const l of f.querySelectorAll<HTMLElement>(':scope > .label[data-label-id]')) {
         labels[l.dataset.labelId!] = { w: l.offsetWidth, h: l.offsetHeight };
       }
@@ -336,12 +339,19 @@ function measure(paper: HTMLElement): Geometry {
 }
 
 /**
- * 사진 칸의 자리(이야기 px, .paper 기준): offset 값이라 transform의 영향을 받지 않는다. 다만 블록이 움직이는 중(미끄러지기·나타나기의
- * transform)이면 그 블록(section)이 .photos의 offsetParent가 된다: 그때는 .photos의 자리가 블록 기준이므로 블록의 자리를 더한다.
+ * 묶음(.photos)의 자리(이야기 px, .paper 기준): offset 값이라 transform의 영향을 받지 않는다. 다만 블록이 움직이는 중(미끄러지기·나타나기의
+ * transform)이면 그 블록(section, .photos의 부모)이 .photos의 offsetParent가 된다: 그때는 .photos의 자리가 블록 기준이므로 블록의 자리를 더한다.
  */
-function itemOffset(section: HTMLElement, photos: HTMLElement, f: HTMLElement): Box {
-  const at = photos.offsetParent === section ? { x: section.offsetLeft, y: section.offsetTop } : { x: 0, y: 0 };
-  return { x: at.x + photos.offsetLeft + f.offsetLeft, y: at.y + photos.offsetTop + f.offsetTop, w: f.offsetWidth, h: f.offsetHeight };
+function photosOffset(photos: HTMLElement): { x: number; y: number } {
+  const section = photos.parentElement;
+  const at = section && photos.offsetParent === section ? { x: section.offsetLeft, y: section.offsetTop } : { x: 0, y: 0 };
+  return { x: at.x + photos.offsetLeft, y: at.y + photos.offsetTop };
+}
+
+/** 사진 칸의 자리(이야기 px, .paper 기준). 묶음의 자리는 photosOffset으로 잰다. */
+function itemOffset(photos: HTMLElement, f: HTMLElement): Box {
+  const at = photosOffset(photos);
+  return { x: at.x + f.offsetLeft, y: at.y + f.offsetTop, w: f.offsetWidth, h: f.offsetHeight };
 }
 
 const sameGeo = (a: Geometry, b: Geometry) => JSON.stringify(a) === JSON.stringify(b);
@@ -450,11 +460,11 @@ export function StoryPane(props: {
   const altGuard = useRef<(() => void) | null>(null);
   /** 그만둔 끌기 뒤의 click 하나를 삼키는 듣기를 거두는 함수 */
   const clickGuard = useRef<(() => void) | null>(null);
-  /** 다른 묶음·새 묶음으로 보낸 사진(sendMove): 답으로 온 문서에서 그 사진을 고르고, 옛 화면 자리(from)에서 새 자리로 날려 앉힌다 */
-  const moved = useRef<{ blockId: string; itemId: string; from: DOMRect | null; src: string } | null>(null);
-  /** 지금 고른 것(앱이 준 그대로). 옮긴 사진을 고른 뒤 늦게 한 번 더 고를 때 본다 */
-  const selectedNow = useRef(props.selected);
-  selectedNow.current = props.selected;
+  /**
+   * 다른 묶음·새 묶음으로 보낸 사진(sendMove): 답으로 온 문서에서 그 사진을 고르고, 옛 화면 자리(from)에서 새 자리로 날려 앉힌다.
+   * picked는 보낸 뒤 고른 것(보낼 때의 것, 또는 그 사진), changed는 답을 기다리는 사이 다른 것으로 바뀌었는지다(그러면 답이 와도 고르지 않는다).
+   */
+  const moved = useRef<{ blockId: string; itemId: string; from: DOMRect | null; src: string; picked: Selection; changed: boolean } | null>(null);
   /**
    * 끌기의 듣기는 누를 때의 그리기에서 온 함수들을 끝까지 부른다. 그사이 문서가 바뀔 수 있는 값(놓을 곳, 보내기)은 늘 지금 그리기의 것을 쓴다:
    * 앞의 끌기가 보낸 값의 답으로 블록이 늘거나 줄어도 경계 번호가 어긋나지 않게.
@@ -762,6 +772,17 @@ export function StoryPane(props: {
 
   // ---------- 다른 묶음으로 옮긴 사진(설계 9.10, 17절 9): 답으로 온 문서에서 그 사진이 든 묶음을 고르고, 옛 자리에서 새 자리로 날아와 앉는다 ----------
   // 위의 자리 잡기(새 묶음이면 그리로 굴린다) 뒤에 잰다. 자리 미끄러짐은 .photos가 넘치는 것을 자르므로 묶음 밖에서 오는 길을 그리지 못한다.
+  // 답을 기다리는 사이(사진이 아직 떠나는 묶음에 있는 동안) 고른 것이 바뀌면 적어 둔다: 다른 것을 골랐거나 풀었으면 답이 와도 그대로 둔다.
+  // 옮긴 사진 자신을 고른 것은 바뀐 것이 아니다(끌기는 고르지 않고, 놓은 뒤의 click이 그 사진을 고른다)
+  useLayoutEffect(() => {
+    const m = moved.current;
+    if (!m || m.changed) return;
+    const from = story.blocks.find((b) => b.id === m.blockId);
+    if (from?.type !== 'photos' || !from.items.some((it) => it.id === m.itemId)) return; // 답이 왔다: 옛 고른 것은 앱이 푼다
+    const sel = props.selected;
+    if (sel?.blockId === m.blockId && sel.itemId === m.itemId) m.picked = sel;
+    else if (!sameSelection(sel, m.picked)) m.changed = true;
+  }, [props.selected, story]);
   useLayoutEffect(() => {
     const m = moved.current;
     if (!m || !paper.current) return;
@@ -769,14 +790,8 @@ export function StoryPane(props: {
     // 아직 답이 오지 않았다(사진이 떠나는 묶음에 있다), 또는 새 묶음의 자리를 아직 재지 않았다
     if (!block || block.id === m.blockId || !geo.blocks[block.id]) return;
     moved.current = null;
-    const target = { blockId: block.id, itemId: m.itemId };
-    onSelect(target);
-    // 앱은 같은 그리기의 효과에서 새 문서에 없는 옛 고른 것(놓을 때의 click이 고른 옛 묶음의 그 사진)을 푼다(App.tsx의 "고른 것이 문서에서
-    // 사라지면". 부모의 효과라 이 칸의 것보다 뒤에 돈다). 그 뒤에 한 번 더 고른다: 그사이 다른 것을 골랐으면 두고, 칸이 닫혔으면 하지 않는다
-    window.setTimeout(() => {
-      const sel = selectedNow.current;
-      if (paper.current && (sel === null || (sel.itemId === target.itemId && sel.blockId !== target.blockId))) onSelect(target);
-    }, 0);
+    // 앱은 같은 그리기의 효과에서 새 문서에 없는 옛 고른 것을 풀지만, 함수로 풀어 이 고르기를 지우지 않는다(App.tsx의 "고른 것이 문서에서 사라지면")
+    if (!m.changed) onSelect({ blockId: block.id, itemId: m.itemId });
     const section = paper.current.querySelector<HTMLElement>(`section[data-block-id="${CSS.escape(block.id)}"]`);
     const photos = section?.querySelector<HTMLElement>(':scope > .photos');
     const figure = photos?.querySelector<HTMLElement>(`:scope > figure[data-item-id="${CSS.escape(m.itemId)}"]`);
@@ -785,7 +800,7 @@ export function StoryPane(props: {
     // 새 묶음의 나타나기). 그 변형이 실린 지금 화면 자리가 아니라, 움직임이 끝난 뒤 사진이 놓일 자리로 날아간다(measure와 같은 셈)
     const box = paper.current.getBoundingClientRect();
     const k = scaleNow.current > 0 ? scaleNow.current : 1;
-    const at = itemOffset(section, photos, figure);
+    const at = itemOffset(photos, figure);
     const wait = flyPhoto(m.from, { left: box.left + at.x * k, top: box.top + at.y * k, width: at.w * k, height: at.h * k }, m.src, 0, MOVE_FLY_MS);
     // 날아온 사진이 닿을 때까지 제자리는 비워 두었다가, 닿는 순간 드러낸다(사진 넣기와 같다)
     if (wait > 0) figure.animate?.([{ opacity: 0 }, { opacity: 0, offset: 0.92 }, { opacity: 1 }], { duration: wait + 40, easing: 'linear' });
@@ -810,7 +825,7 @@ export function StoryPane(props: {
         }
       : null;
     if (record) settle.current = record;
-    const follow = { blockId, itemId, from: item.turn === undefined ? from : null, src: ctx.urlFor(item.src) };
+    const follow = { blockId, itemId, from: item.turn === undefined ? from : null, src: ctx.urlFor(item.src), picked: props.selected, changed: false };
     moved.current = follow;
     const forget = () => {
       if (moved.current === follow) moved.current = null;
@@ -1381,7 +1396,8 @@ export function StoryPane(props: {
     const inHeight = bundleBottom([...d.others, next]);
     const top = bundleTop(d, clientY, p.y, k);
     if (dragZone(d.out ? 'out' : 'in', clientY, top, top + (d.out ? d.out.height : inHeight) * k) === 'out') {
-      if (!d.out) leaveBundle(d, next, inHeight, clientX, clientY);
+      // 나가면 미리 보기를 걷어 사진이 시작 자리로 돌아간다: 붙잡는 높이는 그때 그려지는 높이(이 걸음의 높이와 시작 높이 가운데 큰 것)다
+      if (!d.out) leaveBundle(d, next, Math.max(inHeight, bundleBottom(d.boxes)), clientX, clientY);
       followOut(d, clientX, clientY);
       return;
     }
@@ -1610,7 +1626,7 @@ export function StoryPane(props: {
       maxY: dragMaxY(bundleBottom(boxes), start.h),
       width: story.width,
       aspects: aspectsOf(docBlock, ctx.assets),
-      origin: { x: photosEl.offsetLeft, y: photosEl.offsetTop },
+      origin: photosOffset(photosEl), // 블록이 미끄러지거나 자리를 잡는 중에 시작해도 종이 기준(measure와 같은 셈)
       down: { x: e.clientX, y: e.clientY },
       p0: storyPoint(e.clientX, e.clientY),
       last: { x: e.clientX, y: e.clientY, alt: e.altKey, shift: e.shiftKey },

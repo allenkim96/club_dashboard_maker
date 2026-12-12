@@ -29,14 +29,13 @@ export type MoveDrop = DropTarget | { kind: 'full'; blockId: string };
 
 /**
  * 사진 옮기기의 놓을 곳(설계 9.2): 포인터 아래의 놓을 곳(targetAtPoint)을 movePhoto가 받아들이는 것만 남긴다. 거르는 규칙은 명령과 같은 하나다
- * (moveRefusal: 제 묶음, 사진 4장이 든 묶음, 한 장뿐인 묶음의 바로 위·아래 경계). 4장 묶음의 가운데는 { kind: 'full' }, 옮겨도 같은 곳과
+ * (moveRefusal: 제 묶음, 사진 묶음이 아닌 블록, 사진 4장이 든 묶음, 한 장뿐인 묶음의 바로 위·아래 경계). 4장 묶음의 가운데는 { kind: 'full' }, 옮겨도 같은 곳과
  * 사진 묶음이 아닌 블록, 없는 사진은 null. 받아들이는 곳은 받은 target 그대로다.
  */
 export function dropFor(story: Story, from: { blockId: string; itemId: string }, target: DropTarget | null): MoveDrop | null {
   if (!target) return null;
   const block = story.blocks.find((b) => b.id === from.blockId);
   if (block?.type !== 'photos' || !block.items.some((it) => it.id === from.itemId)) return null;
-  if (target.kind === 'block' && story.blocks.find((b) => b.id === target.blockId)?.type !== 'photos') return null;
   const why = moveRefusal(story.blocks, from.blockId, target.kind === 'block' ? { blockId: target.blockId } : { at: target.index });
   if (why === 'full' && target.kind === 'block') return { kind: 'full', blockId: target.blockId };
   return why === null ? target : null;
