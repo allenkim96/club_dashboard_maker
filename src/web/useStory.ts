@@ -50,7 +50,7 @@ export function useStory(activity: string): {
     setError(null);
     setOut(0);
     const load = () => api.story(activity).then(accept, (e: unknown) => {
-      if (alive.current) setError(explain(e, current.current ? RETRY : '활동 목록에서 다시 고르세요'));
+      if (alive.current) setError(explain(e, current.current ? RETRY : '폴더가 옮겨졌다면 새 자리에서 다시 여세요'));
     });
     void load();
     const stop = api.onRev(activity, (rev) => {

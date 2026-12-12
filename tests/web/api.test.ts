@@ -43,7 +43,7 @@ describe('api', () => {
 
   test('a network failure becomes a Korean message saying the tool may not be running', async () => {
     stubFetch(new TypeError('Failed to fetch'));
-    await expect(api.activities()).rejects.toMatchObject({ message: NETWORK_MESSAGE });
+    await expect(api.folders()).rejects.toMatchObject({ message: NETWORK_MESSAGE });
     expect(NETWORK_MESSAGE).toBe('서버에 연결할 수 없습니다. 도구가 실행 중인지 확인하세요.');
   });
 
@@ -57,18 +57,46 @@ describe('api', () => {
     ]);
   });
 
-  test('dirs, setClubRoot and setMembers use the server routes', async () => {
+  test('dirs, config and setMembers use the server routes', async () => {
     const listing = { path: 'C:\\내 폴더', parent: 'C:\\', dirs: ['가 나'] };
-    const fetchFn = stubFetch(json(200, listing), json(200, { clubRoot: 'C:\\내 폴더', club: null }), json(200, { members: ['Theo'] }));
+    const fetchFn = stubFetch(json(200, listing), json(200, { club: { members: [] } }), json(200, { members: ['Theo'] }));
     await expect(api.dirs('C:\\내 폴더')).resolves.toEqual(listing);
-    await api.setClubRoot('C:\\내 폴더');
-    await api.setMembers(['Theo']);
+    await expect(api.config()).resolves.toEqual({ club: { members: [] } });
+    await expect(api.setMembers(['Theo'])).resolves.toEqual({ members: ['Theo'] });
     const [dirsUrl] = fetchFn.mock.calls[0]!;
     expect(dirsUrl).toBe(`/api/dirs?path=${encodeURIComponent('C:\\내 폴더')}`);
-    const [cfgUrl, cfgInit] = fetchFn.mock.calls[1]!;
-    expect([cfgUrl, cfgInit?.method, JSON.parse(String(cfgInit?.body))]).toEqual(['/api/config', 'PUT', { clubRoot: 'C:\\내 폴더' }]);
+    expect(fetchFn.mock.calls[1]![0]).toBe('/api/config');
     const [clubUrl, clubInit] = fetchFn.mock.calls[2]!;
     expect([clubUrl, clubInit?.method, JSON.parse(String(clubInit?.body))]).toEqual(['/api/club', 'PUT', { members: ['Theo'] }]);
+  });
+
+  test('recent folders: list, open by path, and take one off the list (contract: photo-folder design 6절)', async () => {
+    const folder = { id: '0a1b2c3d4e5f', name: '20261212 송년회', path: 'G:\\내 드라이브\\20261212 송년회', openedAt: 1, exists: true, hasStory: false };
+    const fetchFn = stubFetch(json(200, [folder]), json(200, folder), new Response(null, { status: 204 }), json(400, { error: '폴더를 찾을 수 없습니다' }));
+    await expect(api.folders()).resolves.toEqual([folder]);
+    await expect(api.openFolder(folder.path)).resolves.toEqual(folder);
+    await expect(api.forgetFolder('0a1b 2c')).resolves.toBeUndefined();
+    await expect(api.openFolder('G:\\없는 폴더')).rejects.toMatchObject({ status: 400, message: '폴더를 찾을 수 없습니다' });
+    expect(fetchFn.mock.calls.slice(0, 3).map(([u, i]) => [u, i?.method ?? 'GET', i?.body === undefined ? undefined : JSON.parse(String(i.body))])).toEqual([
+      ['/api/folders', 'GET', undefined],
+      ['/api/folders', 'POST', { path: folder.path }],
+      [`/api/folders/${encodeURIComponent('0a1b 2c')}`, 'DELETE', undefined],
+    ]);
+  });
+
+  test('addFile sends the file bytes as they are, with its name in X-File-Name, and returns the new asset', async () => {
+    const asset = { ref: { root: 'activity', path: '물놀이 (2).jpg' }, kind: 'photo', name: '물놀이 (2).jpg', width: 4, height: 3, takenAt: null };
+    const fetchFn = stubFetch(json(200, { asset }), json(415, { error: '사진(jpg·jpeg·png·gif)과 영상(mp4·mov)만 넣을 수 있습니다' }));
+    const file = new File([new Uint8Array([1, 2, 3])], '물놀이 #1.jpg', { type: 'image/jpeg' });
+    await expect(api.addFile(ACTIVITY, file)).resolves.toEqual(asset);
+    const [url, init] = fetchFn.mock.calls[0]!;
+    expect(url).toBe(`/api/activities/${ENCODED}/files`);
+    expect(init?.method).toBe('POST');
+    expect(init?.body).toBe(file);
+    const headers = new Headers(init?.headers);
+    expect(headers.get('X-File-Name')).toBe(encodeURIComponent('물놀이 #1.jpg'));
+    expect(headers.get('Content-Type')).toBe('application/octet-stream');
+    await expect(api.addFile(ACTIVITY, new File(['x'], '메모.txt'))).rejects.toMatchObject({ status: 415 });
   });
 
   test('imageUrl only builds the address', () => {
