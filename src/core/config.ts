@@ -81,32 +81,45 @@ async function migrateOldClubRoot(oldRoot: string): Promise<RecentEntry[]> {
   return found.slice(0, RECENT_MAX);
 }
 
-/** 폴더 열기·빼기(serial 안)가 쓰는 읽기: 옛 설정이 있으면 여기서 옮긴다. serial을 다시 잡지 않는다. */
+type RawConfig = { recent?: unknown; clubRoot?: unknown } | undefined;
+const pendingRoot = (v: RawConfig): string | null => (typeof v?.clubRoot === 'string' && v.clubRoot !== '' ? v.clubRoot : null);
+const recentJson = (recent: RecentEntry[]) => recent.map((r) => ({ path: r.path, openedAt: r.openedAt }));
+
+/**
+ * 폴더 열기·빼기(serial 안)가 쓰는 읽기: 옛 설정(clubRoot)이 남아 있으면 여기서 옮긴다. serial을 다시 잡지 않는다.
+ * 옮기기를 마칠 때까지 clubRoot는 설정 파일에 남는다(writeUserConfig가 그대로 다시 적는다). 옛 폴더를 읽을 수 없으면 아무것도
+ * 쓰지 않고, 그사이 연 폴더만 돌려준다. 읽을 수 있게 되면 옮겨 온 것과 그사이 연 것을 합치고(최근 것이 먼저, 겹치면 하나, 20개까지) clubRoot를 뺀다.
+ */
 export async function readUserConfigLocked(): Promise<UserConfig> {
-  const v = (await readJson(configFile())) as { recent?: unknown; clubRoot?: unknown } | undefined;
-  if (Array.isArray(v?.recent)) return { recent: parseRecent(v!.recent) };
-  const old = v?.clubRoot;
-  if (typeof old === 'string' && old !== '') {
-    let config: UserConfig;
-    try {
-      config = { recent: await migrateOldClubRoot(old) };
-      await writeUserConfig(config); // clubRoot를 빼고 recent를 적는다 = 옮기기를 마쳤다는 표시
-    } catch {
-      return { recent: [] }; // 옮기지 못했다: 아무것도 쓰지 않았고 clubRoot가 남아 있으니 다음에 다시 해 본다
-    }
-    return config;
+  const v = (await readJson(configFile())) as RawConfig;
+  const own = parseRecent(v?.recent);
+  const old = pendingRoot(v);
+  if (old === null) return { recent: own };
+  try {
+    const migrated = await migrateOldClubRoot(old);
+    const seen = new Set<string>();
+    const norm = (p: string) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+    const merged = [...own, ...migrated]
+      .sort((x, y) => y.openedAt - x.openedAt)
+      .filter((e) => !seen.has(norm(e.path)) && seen.add(norm(e.path)))
+      .slice(0, RECENT_MAX);
+    await writeJson(configFile(), { recent: recentJson(merged) }); // clubRoot를 뺀다 = 옮기기를 마쳤다는 표시
+    return { recent: merged };
+  } catch {
+    return { recent: own }; // 옮기지 못했다: 아무것도 쓰지 않았고 clubRoot가 남아 있으니 다음에 다시 해 본다
   }
-  return { recent: [] };
 }
 
 export async function readUserConfig(): Promise<UserConfig> {
-  const v = (await readJson(configFile())) as { recent?: unknown; clubRoot?: unknown } | undefined;
-  if (Array.isArray(v?.recent) || typeof v?.clubRoot !== 'string' || v.clubRoot === '') return readUserConfigLocked();
+  const v = (await readJson(configFile())) as RawConfig;
+  if (pendingRoot(v) === null) return { recent: parseRecent(v?.recent) };
   return serial(readUserConfigLocked); // 옮겨야 한다: 폴더 열기와 겹치지 않게 하나씩
 }
 
+/** 옮기기를 마치기 전이면 옛 clubRoot를 그대로 다시 적는다(회원 이름과 옛 활동을 잃지 않게). */
 export async function writeUserConfig(c: UserConfig): Promise<void> {
-  await writeJson(configFile(), { recent: c.recent.map((r) => ({ path: r.path, openedAt: r.openedAt })) });
+  const keep = pendingRoot((await readJson(configFile())) as RawConfig);
+  await writeJson(configFile(), { recent: recentJson(c.recent), ...(keep === null ? {} : { clubRoot: keep }) });
 }
 
 /** 회원 이름은 동호회 전체에 하나뿐이다: 이 PC의 도구 설정 폴더에 둔다. */

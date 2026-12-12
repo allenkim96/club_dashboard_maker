@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { readClub, readUserConfig, writeClub, writeUserConfig } from '../../src/core/config';
-import { openFolder } from '../../src/core/folders';
+import { openFolder, removeFolder } from '../../src/core/folders';
 import { clubToolDir, toolDir, userDir } from '../../src/core/paths';
 import { makeClub } from '../helpers/fixtures';
 
@@ -139,6 +139,30 @@ test('migration writes nothing when the old folder cannot be read: clubRoot stay
   await writeOld(o.clubRoot);
   expect((await readUserConfig()).recent.length).toBeGreaterThan(0);
   expect(await readClub()).toEqual({ members: ['철수', '영희'] });
+});
+
+test('opening a folder while the old folder is unreadable keeps clubRoot; the migration still runs later and merges', async () => {
+  const o = await oldClub();
+  const hidden = `${o.clubRoot}-offline`;
+  await fs.rename(o.clubRoot, hidden); // 드라이브가 빠진 것처럼
+  await fs.mkdir(userDir(), { recursive: true });
+  await writeOld(o.clubRoot);
+  const fresh = path.join(os.tmpdir(), `방금 연 폴더 ${Date.now()}`);
+  await fs.mkdir(fresh);
+  cleanups.push(() => fs.rm(fresh, { recursive: true, force: true }));
+  const opened = await openFolder(fresh, 5);
+  const during = JSON.parse(await fs.readFile(path.join(userDir(), 'config.json'), 'utf8'));
+  expect(during.clubRoot).toBe(o.clubRoot);
+  expect(during.recent.map((r: { path: string }) => r.path)).toEqual([opened.path]);
+  await removeFolder('000000000000');
+  expect(JSON.parse(await fs.readFile(path.join(userDir(), 'config.json'), 'utf8')).clubRoot).toBe(o.clubRoot);
+  await fs.rename(hidden, o.clubRoot);
+  const recent = (await readUserConfig()).recent.map((r) => r.path);
+  expect(recent).toContain(opened.path);
+  expect(recent).toContain(path.resolve(o.a));
+  expect(new Set(recent).size).toBe(recent.length);
+  expect(await readClub()).toEqual({ members: ['철수', '영희'] });
+  expect(JSON.parse(await fs.readFile(path.join(userDir(), 'config.json'), 'utf8'))).not.toHaveProperty('clubRoot');
 });
 
 test('a first request that migrates cannot overwrite an entry opened at the same time', async () => {
