@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { applyCommand, CommandError, CommandSchema, storyFault, type Aspects } from '../../src/core/commands';
-import { isFree, repairBoxes } from '../../src/core/place';
+import { bundleGeometry, isFree, repairBoxes } from '../../src/core/place';
 import { StorySchema, type Box, type Label, type LayoutKind, type PhotoItem, type PhotosBlock, type Story } from '../../src/core/types';
 import { B, boxesOf, bundle, freeBundle, ids, photoItem, ref, storyOf } from '../helpers/bundles';
 
@@ -17,6 +17,25 @@ describe('setItemBox', () => {
     const s = move(tpl, 'b', B(400,300,400,800), A);
     expect(boxesOf(s, 'p')).toEqual({ a: B(0,0,400,800), b: B(400,300,400,800), c: B(800,0,400,800) });
     expect(s.version).toBe(2);
+  });
+
+  test('an impossible ratio freezes as 4/3, a huge one as 20, a tiny one as 0.05', () => {
+    // 절반: 폭 600, 높이 round(600 / 비율). b를 오른쪽으로 옮기면 a는 얼린 자리 그대로 남는다.
+    const half = storyOf(bundle('p', [photoItem('a'), photoItem('b')], 'half'));
+    const aOf = (ratio: number) => boxesOf(move(half, 'b', B(600, 0, 600, 400), { a: ratio, b: 1.5 }), 'p').a;
+    expect(aOf(0)).toEqual(B(0, 0, 600, 450));     // 4/3
+    expect(aOf(-1)).toEqual(B(0, 0, 600, 450));    // 4/3
+    expect(aOf(1e9)).toEqual(B(0, 0, 600, 30));    // 20
+    expect(aOf(0.0001)).toEqual(B(0, 0, 600, 12000)); // 0.05
+  });
+
+  test('a turned photo freezes where the template drew its swapped ratio', () => {
+    const turned = storyOf(bundle('p', [photoItem('a', { turn: 90 }), photoItem('b')], 'half'));
+    const out = move(turned, 'b', B(600, 0, 600, 400), { a: 1.5, b: 1.5 });
+    const drawn = bundleGeometry(turned.blocks[0] as PhotosBlock, [1.5, 1.5], 1200).rects[0];
+    expect(drawn).toEqual(B(0, 0, 600, 900)); // 돌린 비율 2/3: 높이 600 / (2/3)
+    expect(boxesOf(out, 'p').a).toEqual(drawn);
+    expect((out.blocks[0] as PhotosBlock).items[0]!.turn).toBe(90);
   });
 
   test('refusals, each with its sentence', () => {
@@ -108,8 +127,12 @@ describe('setItemBox', () => {
           const block = out.blocks[0] as PhotosBlock;
           expect(isFree(block)).toBe(true);
           const boxes = block.items.map((it) => it.box!);
-          expect(repairBoxes(boxes, 1200), JSON.stringify({ layout, n, box })).toEqual(boxes);
+          const at = JSON.stringify({ layout, n, box });
+          // toEqual은 Infinity를 Infinity와 같다고 본다: 정수(유한)인지 따로 잰다(설계 11.6의 '정수')
+          for (const b of boxes) for (const k of ['x', 'y', 'w', 'h'] as const) expect(Number.isInteger(b[k]), `${at} ${k}=${b[k]}`).toBe(true);
+          expect(repairBoxes(boxes, 1200), at).toEqual(boxes);
           expect(storyFault(out)).toBeNull();
+          expect(StorySchema.safeParse(JSON.parse(JSON.stringify(out))).success, at).toBe(true); // story.json에 적힌 그대로 읽힌다
           written++;
         }
       }
