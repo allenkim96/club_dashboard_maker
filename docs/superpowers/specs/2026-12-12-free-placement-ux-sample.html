@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>자유 배치 UX 샘플 (2026-12-12 사용자 승인)</title>
+<!--
+  2026-12-12 UI 개선 세션이 대화 안에 띄운 샘플을 그대로 옮긴 것. 사용자가 이 샘플을 보고 "이대로 진행"이라고 승인했다.
+  동작 견본일 뿐 실제 화면 코드가 아니다. 대화 화면의 색 변수와 아이콘 글꼴 대신 아래 :root 값과 글자를 썼다(동작은 같다).
+  브라우저에서 이 파일을 열면 된다. 밖에서 아무것도 읽지 않는다.
+-->
+<style>
+:root{--surface-2:#fff;--bg-neutral:#f1efe8;--border:rgba(0,0,0,.1);--fill-accent:#3f83f8;--text-secondary:#5f5e5a;
+--bg-accent:#e6f1fb;--text-accent:#185fa5;--bg-success:#eaf3de;--text-success:#3b6d11;--radius:8px}
+body{font-family:'Pretendard Variable','Malgun Gothic',sans-serif;margin:24px;max-width:680px;color:#2c2c2a}
+button{font:inherit;font-size:13px;padding:6px 10px;border:0.5px solid #b4b2a9;border-radius:var(--radius);background:transparent;cursor:pointer}
+button:active{transform:scale(.98)}
+.fp-ph{position:absolute;border-radius:4px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:13px;cursor:grab;touch-action:none;user-select:none;transition:left .28s cubic-bezier(.2,.7,.2,1),top .28s cubic-bezier(.2,.7,.2,1),width .28s cubic-bezier(.2,.7,.2,1),height .28s cubic-bezier(.2,.7,.2,1)}
+.fp-ph.live{transition:none;cursor:grabbing}
+.fp-ph.sel{box-shadow:0 0 0 2px var(--fill-accent)}
+.fp-grip{position:absolute;right:-6px;bottom:-6px;width:12px;height:12px;border-radius:50%;background:var(--surface-2);border:1.5px solid var(--fill-accent);cursor:nwse-resize;display:none}
+.fp-ph.sel .fp-grip{display:block}
+.fp-guide{position:absolute;background:#D4537E;pointer-events:none;display:none}
+</style>
+</head>
+<body>
+<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+<span style="font-size:13px;color:var(--text-secondary)">자리 다시 잡기</span>
+<button data-t="row">한 줄</button>
+<button data-t="column">쌓기</button>
+<button data-t="bigTop">큰 사진+아래</button>
+<button data-t="grid">격자</button>
+<span id="fp-state" style="margin-left:auto;font-size:12px;padding:4px 10px;border-radius:var(--radius);background:var(--bg-accent);color:var(--text-accent)">템플릿: 큰 사진+아래</span>
+</div>
+<div style="background:var(--bg-neutral);border-radius:12px;padding:20px">
+<div id="fp-paper" style="position:relative;background:var(--surface-2);border:0.5px solid var(--border);height:420px;transition:height .28s cubic-bezier(.2,.7,.2,1);overflow:hidden">
+<div class="fp-ph" data-i="0" style="background:#c0dd97;color:#27500a">사진 1<span class="fp-grip"></span></div>
+<div class="fp-ph" data-i="1" style="background:#b5d4f4;color:#0c447c">사진 2<span class="fp-grip"></span></div>
+<div class="fp-ph" data-i="2" style="background:#fac775;color:#633806">사진 3<span class="fp-grip"></span></div>
+<div class="fp-ph" data-i="3" style="background:#cecbf6;color:#3c3489">사진 4<span class="fp-grip"></span></div>
+<div id="fp-gv" class="fp-guide" style="width:1px;top:0;bottom:0"></div>
+<div id="fp-gh" class="fp-guide" style="height:1px;left:0;right:0"></div>
+</div>
+</div>
+<p id="fp-hint" style="font-size:13px;color:var(--text-secondary);margin:10px 0 0">사진을 끌어 옮기거나, 고른 뒤 오른쪽 아래 점을 끌어 크기를 바꿔 보세요.</p>
+<script>
+(function(){
+const paper=document.getElementById('fp-paper'),els=[...paper.querySelectorAll('.fp-ph')],st=document.getElementById('fp-state'),hint=document.getElementById('fp-hint');
+const gv=document.getElementById('fp-gv'),gh=document.getElementById('fp-gh');
+const NAMES={row:'한 줄',column:'쌓기',bigTop:'큰 사진+아래',grid:'격자'};
+let W=paper.clientWidth||600,boxes=[],sel=-1;
+function tpl(t){W=paper.clientWidth||600;const n=4;
+if(t==='row'){const w=Math.floor(W/n);return els.map((_,i)=>({x:i*w,y:0,w:i===n-1?W-w*(n-1):w,h:200}));}
+if(t==='column')return els.map((_,i)=>({x:0,y:i*150,w:W,h:150}));
+if(t==='grid'){const w=Math.floor(W/2);return els.map((_,i)=>({x:i%2?w:0,y:Math.floor(i/2)*170,w:i%2?W-w:w,h:170}));}
+const w=Math.floor(W/3);return [{x:0,y:0,w:W,h:240},{x:0,y:240,w:w,h:150},{x:w,y:240,w:w,h:150},{x:2*w,y:240,w:W-2*w,h:150}];}
+function draw(){boxes.forEach((b,i)=>{const e=els[i];e.style.left=b.x+'px';e.style.top=b.y+'px';e.style.width=b.w+'px';e.style.height=b.h+'px';e.classList.toggle('sel',i===sel);});
+paper.style.height=Math.max(200,...boxes.map(b=>b.y+b.h))+'px';}
+function apply(t){boxes=tpl(t);st.textContent='템플릿: '+NAMES[t];st.style.background='var(--bg-accent)';st.style.color='var(--text-accent)';hint.textContent='템플릿은 지금 자리만 잡아 줍니다. 손대는 순간부터는 직접 놓은 자리입니다.';draw();}
+function hits(b,i){return boxes.some((o,j)=>j!==i&&b.x<o.x+o.w&&b.x+b.w>o.x&&b.y<o.y+o.h&&b.y+b.h>o.y);}
+function free(){st.textContent='직접 놓음';st.style.background='var(--bg-success)';st.style.color='var(--text-success)';}
+function snap(v,cands){let best=null;for(const c of cands){if(Math.abs(v-c)<=6&&(best===null||Math.abs(v-c)<Math.abs(v-best)))best=c;}return best;}
+function guides(x,y){gv.style.display=x===null?'none':'block';if(x!==null)gv.style.left=Math.min(W-1,x)+'px';gh.style.display=y===null?'none':'block';if(y!==null)gh.style.top=y+'px';}
+document.querySelectorAll('button[data-t]').forEach(b=>b.addEventListener('click',()=>apply(b.dataset.t)));
+els.forEach((e,i)=>{
+e.addEventListener('pointerdown',ev=>{sel=i;const resize=ev.target.classList.contains('fp-grip');const s={x:ev.clientX,y:ev.clientY,b:{...boxes[i]}};e.setPointerCapture(ev.pointerId);e.classList.add('live');draw();
+const move=m=>{const dx=m.clientX-s.x,dy=m.clientY-s.y;let b={...boxes[i]};
+const xs=[0,W,Math.round(W/2)],ys=[0];boxes.forEach((o,j)=>{if(j!==i){xs.push(o.x,o.x+o.w);ys.push(o.y,o.y+o.h);}});
+let gx=null,gy=null;
+if(resize){let w=Math.max(80,Math.min(W-s.b.x,s.b.w+dx)),h=Math.max(80,s.b.h+dy);
+const sx=snap(s.b.x+w,xs),sy=snap(s.b.y+h,ys);if(sx!==null&&sx-s.b.x>=80){w=sx-s.b.x;gx=sx;}if(sy!==null&&sy-s.b.y>=80){h=sy-s.b.y;gy=sy;}
+const tw={...b,w:Math.round(w)};if(!hits(tw,i))b=tw;const th={...b,h:Math.round(h)};if(!hits(th,i))b=th;}
+else{let x=Math.max(0,Math.min(W-b.w,s.b.x+dx)),y=Math.max(0,s.b.y+dy);
+const l=snap(x,xs),r=snap(x+b.w,xs),c=snap(x+b.w/2,[Math.round(W/2)]);if(l!==null){x=l;gx=l;}else if(r!==null){x=r-b.w;gx=r;}else if(c!==null){x=c-b.w/2;gx=c;}
+const t=snap(y,ys),bt=snap(y+b.h,ys);if(t!==null){y=t;gy=t;}else if(bt!==null){y=bt-b.h;gy=bt;}
+const tx={...b,x:Math.round(x)};if(!hits(tx,i))b=tx;const ty={...b,y:Math.round(y)};if(!hits(ty,i))b=ty;}
+if(b.x!==boxes[i].x||b.y!==boxes[i].y||b.w!==boxes[i].w||b.h!==boxes[i].h){boxes[i]=b;free();hint.textContent='다른 사진과 겹치지 않고 가장자리에서 멈춥니다. 분홍 선은 맞춰진 자리입니다.';}
+guides(gx,gy);draw();};
+const up=()=>{e.classList.remove('live');guides(null,null);e.removeEventListener('pointermove',move);e.removeEventListener('pointerup',up);e.removeEventListener('pointercancel',up);draw();};
+e.addEventListener('pointermove',move);e.addEventListener('pointerup',up);e.addEventListener('pointercancel',up);});
+});
+apply('bigTop');hint.textContent='사진을 끌어 옮기거나, 고른 뒤 오른쪽 아래 점을 끌어 크기를 바꿔 보세요.';
+})();
+</script>
+</body>
+</html>
