@@ -148,8 +148,13 @@ export function WorkExportDialog(props: { activity: string; onClose(): void; now
       setConflict(false);
     } catch (e) {
       if (!alive.current) return;
-      if (e instanceof ApiError && e.status === 409) setConflict(true);
-      else setError(explain(e, '다시 해 보세요'));
+      // 409가 둘이다: 덮어쓰지 않고 보냈으면 같은 이름의 작업 파일이 있다는 것(덮어쓸지 묻는다),
+      // 덮어쓰기로 보냈는데 409면 그 이름이 작업 파일이 아닌 다른 파일이라는 것(서버 문장에 할 일까지 있다, 다시 묻지 않는다).
+      if (e instanceof ApiError && e.status === 409 && !overwrite) setConflict(true);
+      else if (e instanceof ApiError && e.status === 409) {
+        setConflict(false);
+        setError(e.message);
+      } else setError(explain(e, '다시 해 보세요'));
     } finally {
       if (alive.current) setSaving(false);
     }
@@ -182,6 +187,7 @@ export function WorkExportDialog(props: { activity: string; onClose(): void; now
                 onChange={(e) => {
                   setName(e.target.value);
                   setConflict(false);
+                  setError(null);
                 }}
               />
               <span className="work-ext num">{WORK_EXT}</span>

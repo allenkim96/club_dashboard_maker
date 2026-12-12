@@ -110,6 +110,32 @@ describe('WorkExportDialog', () => {
     expect(await screen.findByText('저장했습니다')).toBeTruthy();
   });
 
+  test('when overwriting is refused (another kind of file has the name), the sentence is shown and not asked again', async () => {
+    vi.spyOn(api, 'workFiles').mockResolvedValue(LIST);
+    const refused = '같은 이름의 다른 파일이 있어 덮어쓰지 않았습니다. 다른 이름을 적어 주세요';
+    const save = vi.spyOn(api, 'exportWork')
+      .mockRejectedValueOnce(new ApiError(409, '같은 이름의 작업 파일이 있습니다'))
+      .mockRejectedValueOnce(new ApiError(409, refused));
+    open();
+    await userEvent.click(screen.getByRole('button', { name: '내보내기' }));
+    await userEvent.click(await screen.findByRole('button', { name: '덮어쓰기' }));
+    expect(save).toHaveBeenLastCalledWith(ACTIVITY, '20260524 베르힐 영종 CC 작업 2026-12-12 1420', true);
+    expect((await screen.findByRole('alert')).textContent).toBe(refused);
+    expect(screen.queryByRole('button', { name: '덮어쓰기' })).toBeNull();
+    expect(screen.queryByText('같은 이름의 작업 파일이 있습니다.')).toBeNull();
+  });
+
+  test('the saved sentence shows the name the server actually used', async () => {
+    vi.spyOn(api, 'workFiles').mockResolvedValue(LIST);
+    vi.spyOn(api, 'exportWork').mockResolvedValue({ path: `${DIR}\\정리_1.cpm.json` });
+    open();
+    const name = screen.getByRole('textbox', { name: '이름' });
+    await userEvent.clear(name);
+    await userEvent.type(name, '정리:1');
+    await userEvent.click(screen.getByRole('button', { name: '내보내기' }));
+    expect(await screen.findByText(`${DIR}\\정리_1.cpm.json`)).toBeTruthy();
+  });
+
   test('an empty name cannot be saved; a server error is said in the dialog', async () => {
     vi.spyOn(api, 'workFiles').mockRejectedValue(new Error('x'));
     vi.spyOn(api, 'exportWork').mockRejectedValue(new ApiError(500, '파일을 쓰지 못했습니다'));
