@@ -108,11 +108,13 @@ export function FilmStrip(props: {
 
   useEffect(() => {
     alive.current = true;
+    // 이 효과가 다시 돌면(개발 빌드의 StrictMode) 앞선 요청의 답은 버린다: 늦게 온 답이 이미 옮긴 표시와 구간을 처음으로 되돌리지 않게.
+    let current = true;
     const el = dialog.current;
     if (el && !el.open) el.showModal();
     api.videoSheet(activity, video.ref).then(
       (s) => {
-        if (!alive.current) return;
+        if (!current || !alive.current) return;
         const start = initial.current;
         setSheet(s);
         setMarkers(firstMarkers(s, start.frames));
@@ -122,9 +124,10 @@ export function FilmStrip(props: {
         setRange(kept ? { from: start.range!.from, to: start.range!.to } : startRange(s.candidates, s.frameCount, s.fps));
         start.onSheet?.(s);
       },
-      (e: unknown) => alive.current && setLoadError(sentence(e, '영상을 펼치지 못했습니다. 닫고 다시 열어 보세요.')),
+      (e: unknown) => current && alive.current && setLoadError(sentence(e, '영상을 펼치지 못했습니다. 닫고 다시 열어 보세요.')),
     );
     return () => {
+      current = false;
       alive.current = false;
     };
   }, [activity, video.ref]);

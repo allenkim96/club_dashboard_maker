@@ -83,19 +83,24 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
   }, [plan, props.ctx, shown]);
   const previewZoom = PREVIEW_WIDTH / props.story.width;
 
-  const prepare = useCallback(async (): Promise<ExportPlan> => {
+  const prepare = useCallback(async (current: () => boolean = () => true): Promise<ExportPlan> => {
     const next = await api.exportPrepare(activity);
-    if (alive.current) setPlan(next);
+    if (alive.current && current()) setPlan(next);
     return next;
   }, [activity]);
 
+  // 마지막으로 시작한 준비만 화면을 바꾼다. 효과가 다시 돌면(개발 빌드의 StrictMode, 다시 열기) 앞선 준비의 답은 버린다:
+  // 늦게 온 답이 저장 중이거나 저장한 화면을 준비된 화면으로 되돌리거나, 다른 준비의 내용으로 바꾸지 않게.
+  const prepareRun = useRef(0);
   const startPrepare = useCallback(() => {
+    const run = ++prepareRun.current;
+    const current = () => alive.current && prepareRun.current === run;
     setPhase('preparing');
     setError(null);
-    prepare().then(
-      () => alive.current && setPhase('ready'),
+    prepare(current).then(
+      () => current() && setPhase('ready'),
       (e: unknown) => {
-        if (!alive.current) return;
+        if (!current()) return;
         setError(sentence(e, '이미지를 만들지 못했습니다. 다시 시도해 보세요'));
         setPhase('ready');
       },

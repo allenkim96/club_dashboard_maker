@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { StrictMode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -170,6 +171,21 @@ describe('FilmStrip', () => {
     expect(new URL((preview() as HTMLImageElement).src).searchParams.get('k')).toBe('k1');
     expect(resultFrames()).toEqual([60, 90, 120, 150, 180]);
     expect(mainButton('연속 컷으로 넣기').disabled).toBe(false);
+  });
+
+  test('a sheet left over from a remount (StrictMode) does not put moved markers back', async () => {
+    // 개발 빌드의 StrictMode는 열 때 효과를 두 번 돌린다: 시트 요청이 둘 나간다. 늦게 온 첫 답이 옮긴 표시를 되돌리면 안 된다.
+    const finishes: ((s: VideoSheet) => void)[] = [];
+    vi.spyOn(api, 'videoSheet').mockImplementation(() => new Promise((r) => { finishes.push(r); }));
+    render(<StrictMode><FilmStrip activity={ACTIVITY} video={VIDEO} onSequence={vi.fn()} onGif={vi.fn()} onClose={vi.fn()} /></StrictMode>);
+    expect(finishes).toHaveLength(2);
+    await act(async () => finishes[1]!(SHEET));
+    act(() => marker('컷 2, 3.0초').focus());
+    fireEvent.keyDown(marker('컷 2, 3.0초'), { key: 'ArrowRight' });
+    expect(markers()).toEqual([60, 91, 120, 150, 180]);
+    await act(async () => finishes[0]!(SHEET));
+    expect(markers()).toEqual([60, 91, 120, 150, 180]);
+    expect(marker(/^컷 2,/).getAttribute('aria-current')).toBe('true');
   });
 
   test('arrow keys move the chosen marker by one frame, shift by ten', async () => {
@@ -404,7 +420,7 @@ describe('FilmStrip', () => {
     act(() => marker('구간 옮기기').focus());
     await user.keyboard('{ArrowRight}');
     expect([start(), end()].map((h) => h.getAttribute('aria-valuenow'))).toEqual(['0', '299']);
-  });
+  }, 20_000); // 키를 60번 가까이 누른다(jsdom에서 한 번에 약 80ms): 혼자 돌려도 4.5초라 기본 5초에 너무 가깝다
 
   test('dragging the middle of the range moves it whole', async () => {
     await open({ mode: 'gif' });
