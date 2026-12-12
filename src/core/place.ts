@@ -300,3 +300,105 @@ export function orderAfter(block: PhotosBlock, aspects: number[], width: number,
   const after = visible(moved, next.map((id) => byId.get(id)!.aspect));
   return after.every((id, i) => id === seen[i]) ? null : next;
 }
+
+// ---------- 묶음 안에서 옮기기(설계 7.3, 7.5) ----------
+
+/**
+ * 명령(setItemBox 등)이 보는 묶음의 칸(items 순서): 직접 놓은 묶음은 repairBoxes(칸들), 그 밖은 얼린 템플릿
+ * freezeRects(computeLayout(turnedAspect(safeAspect(비율), turn)들)). 화면의 끌기가 여기서 시작하면 미리 보기·명령과 같은 칸이다.
+ * aspects는 items 순서의 돌리기 전 비율(명령의 aspects로 함께 보낼 값).
+ */
+export function bundleBoxes(block: PhotosBlock, aspects: number[], width: number): Box[] {
+  if (isFree(block)) return repairBoxes(block.items.map((it) => it.box!), width);
+  const ratios = block.items.map((it, i) => turnedAspect(safeAspect(aspects[i]), it.turn));
+  return freezeRects(computeLayout(ratios, block.layout, width), width);
+}
+
+/** 한 축으로 current에서 to까지 가 본다: 비어 있으면 to, 막히면 그 사이에서 다른 칸의 가장자리에 딱 붙는 빈 자리 가운데 to에 가장 가까운 것, 없으면 그대로. */
+function slide(others: Box[], current: Box, axis: 'x' | 'y', to: number): Box {
+  const at = (v: number): Box => (axis === 'x' ? { ...current, x: v } : { ...current, y: v });
+  const clear = (b: Box) => !others.some((o) => hits(o, b));
+  const from = current[axis];
+  if (to === from || clear(at(to))) return to === from ? current : at(to);
+  const size = axis === 'x' ? current.w : current.h;
+  const lo = Math.min(from, to);
+  const hi = Math.max(from, to);
+  let best: number | null = null;
+  for (const o of others) {
+    // 오른쪽(아래)으로 갈 때는 o의 왼쪽(위) 가장자리에 내 오른쪽(아래)이, 반대로 갈 때는 o의 오른쪽(아래)에 내 왼쪽(위)이 붙는다
+    const v = to > from ? o[axis] - size : o[axis] + (axis === 'x' ? o.w : o.h);
+    if (v < lo || v > hi || !clear(at(v))) continue;
+    if (best === null || Math.abs(to - v) < Math.abs(to - best)) best = v;
+  }
+  return best === null ? current : at(best);
+}
+
+/**
+ * 끌어 옮기기 한 걸음(설계 7.3). current는 지금까지 받아들인 자리, want는 포인터가 바라는 왼쪽 위(이야기 px). 크기는 그대로다.
+ * 바라는 자리를 폭 안과 [0, maxY]로 자른 뒤 가로, 그 결과에서 세로를 따로 해 본다: 막힌 쪽은 이웃의 가장자리에 붙어 멈추고
+ * 막히지 않은 쪽은 계속 간다. 이것을 더 움직이지 않을 때까지 되풀이한다(세로로 이웃을 지나 가로가 열리면 한 걸음에 거기까지 간다):
+ * 그래서 결과를 current로 다시 넣고 같은 want를 주면 같은 값이다. 축마다 to에 가까워지기만 하므로 끝난다.
+ * maxY가 없으면 max(MAX_BUNDLE_HEIGHT − h, current.y). others와 current가 겹치지 않으면 결과도 겹치지 않는다.
+ */
+export function moveStep(others: Box[], current: Box, want: { x: number; y: number }, width: number, opts: { maxY?: number } = {}): Box {
+  const maxY = opts.maxY ?? Math.max(MAX_BUNDLE_HEIGHT - current.h, current.y);
+  const x = Math.min(width - current.w, Math.max(0, Math.round(want.x)));
+  const y = Math.max(0, Math.min(maxY, Math.round(want.y)));
+  let cur = current;
+  for (;;) {
+    const next = slide(others, slide(others, cur, 'x', x), 'y', y);
+    if (next.x === cur.x && next.y === cur.y) return cur;
+    cur = next;
+  }
+}
+
+/** 맞춤 안내선의 자리(묶음 안 px). null이면 그 방향의 선이 없다. */
+export type Guides = { x: number | null; y: number | null };
+
+type Snap = { d: number; v: number; line: number };
+
+/** 붙는 곳들 가운데 at에서 tol 안의 가장 가까운 것(같은 거리면 앞의 것). place는 그 선에 붙은 뒤의 자리, ok는 그 자리를 써도 되는가. */
+function nearest(best: Snap | null, at: number, lines: number[], tol: number, place: (line: number) => number, ok: (v: number) => boolean): Snap | null {
+  for (const line of lines) {
+    const d = Math.abs(at - line);
+    if (d > tol) continue;
+    const v = place(line);
+    if (!ok(v)) continue;
+    if (best === null || d < best.d) best = { d, v, line };
+  }
+  return best;
+}
+
+/**
+ * 옮길 때의 맞춤(설계 7.5). 가로: 왼쪽·오른쪽 가장자리는 묶음의 0, width, 가운데 round(width / 2)와 다른 사진들의 왼쪽·오른쪽 가장자리에,
+ * 사진의 가운데는 묶음 가운데에만 붙는다. 세로: 위·아래 가장자리가 0과 다른 사진들의 위·아래 가장자리에 붙는다(묶음의 아래 끝과 세로 가운데는 아니다).
+ * 축마다 tol 안에서 가장 가까운 하나에 붙고, 같은 거리면 왼쪽·오른쪽·가운데(세로는 위·아래) 순서다. 붙은 뒤에 폭 밖이나 묶음 위로 나가면 그것에는 붙지 않는다.
+ * 붙은 좌표는 정수 px다(가운데에 붙을 때 반올림). 붙지 않은 축은 받은 값 그대로다. tol은 화면 6px에 해당하는 이야기 px(6 / 배율).
+ */
+export function snapMove(others: Box[], box: Box, width: number, tol: number): { box: Box; guides: Guides } {
+  const mid = Math.round(width / 2);
+  const xs = [0, width, mid, ...others.flatMap((o) => [o.x, o.x + o.w])];
+  const ys = [0, ...others.flatMap((o) => [o.y, o.y + o.h])];
+  const inWidth = (x: number) => x >= 0 && x + box.w <= width;
+  let gx = nearest(null, box.x, xs, tol, (l) => l, inWidth);
+  gx = nearest(gx, box.x + box.w, xs, tol, (l) => l - box.w, inWidth);
+  gx = nearest(gx, box.x + box.w / 2, [mid], tol, (l) => Math.round(l - box.w / 2), inWidth);
+  const below = (y: number) => y >= 0;
+  let gy = nearest(null, box.y, ys, tol, (l) => l, below);
+  gy = nearest(gy, box.y + box.h, ys, tol, (l) => l - box.h, below);
+  return {
+    box: { ...box, x: gx?.v ?? box.x, y: gy?.v ?? box.y },
+    guides: { x: gx?.line ?? null, y: gy?.line ?? null },
+  };
+}
+
+/**
+ * 안내선은 걸음을 마친 칸이 실제로 그 선 위에 있을 때만 그린다(설계 7.5): 가로 선은 왼쪽·오른쪽 가장자리, 또는 (묶음 가운데 선이면) 사진의 가운데가
+ * 그 위에 있을 때(홀수 폭의 가운데는 반 px 안), 세로 선은 위·아래 가장자리가 그 위에 있을 때.
+ */
+export function guidesOn(box: Box, guides: Guides, width: number): Guides {
+  const onX = (l: number) => box.x === l || box.x + box.w === l || (l === Math.round(width / 2) && Math.abs(box.x + box.w / 2 - l) <= 0.5);
+  const onY = (l: number) => box.y === l || box.y + box.h === l;
+  return { x: guides.x !== null && onX(guides.x) ? guides.x : null, y: guides.y !== null && onY(guides.y) ? guides.y : null };
+}
+

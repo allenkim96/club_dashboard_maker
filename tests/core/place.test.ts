@@ -6,7 +6,9 @@ import {
 } from '../../src/core/place';
 import { cleanZoom, turnedBox } from "../../src/core/place";
 import { cropDrag, cropNudge, cropZoom, focusAfterDrag, focusAfterZoom } from '../../src/core/place';
-import { B, bundle, freeBundle, photoItem, seeded } from '../helpers/bundles';
+import { bundleBoxes, guidesOn, moveStep, snapMove } from '../../src/core/place';
+import { applyCommand } from '../../src/core/commands';
+import { B, boxesOf, bundle, freeBundle, ids, photoItem, seeded, storyOf } from '../helpers/bundles';
 
 describe('place: reading a bundle', () => {
   test('MISSING_ASPECT is 4/3; turnedAspect flips on 90 and 270', () => {
@@ -253,6 +255,130 @@ describe('place: zoom and turn of a box', () => {
   test('cleanZoom drops a value that is not a number', () => expect([NaN, Infinity].map(cleanZoom)).toEqual([undefined, 4]));
   test('turnedBox (설계 6.9)', () => expect(turnedBox(B(400,100,300,500))).toEqual(B(300,200,500,300)));
   test('turnedBox rounds a half pixel', () => expect(turnedBox(B(10,10,101,100))).toEqual(B(11,10,100,101)));
+});
+
+describe('place: moving a photo inside its bundle (설계 7.3)', () => {
+  const A = B(0,0,400,800), C = B(800,0,400,800);
+  test('moveStep: blocked one way, sliding the other (예 2)', () => {
+    expect(moveStep([A, C], B(400,0,400,800), { x: 430, y: 0 }, 1200)).toEqual(B(400,0,400,800));
+    expect(moveStep([A, C], B(400,0,400,800), { x: 430, y: 300 }, 1200)).toEqual(B(400,300,400,800));
+  });
+
+  test('moveStep: a fast drag still ends flush (예 3); a free place beyond is taken (예 4)', () => {
+    expect(moveStep([B(700,0,300,300)], B(100,0,200,200), { x: 600, y: 0 }, 1200)).toEqual(B(500,0,200,200));
+    expect(moveStep([B(300,0,100,300)], B(50,0,200,200), { x: 450, y: 0 }, 1200)).toEqual(B(450,0,200,200));
+  });
+
+  test('moveStep: maxY stops the top edge', () => expect(moveStep([], B(0,0,400,300), { x: 0, y: 900 }, 1200, { maxY: 800 })).toEqual(B(0,800,400,300)));
+
+  test('moveStep: without maxY the top edge stops where the bundle would pass 20000', () => {
+    expect(moveStep([], B(0,0,400,300), { x: 0, y: 50000 }, 1200)).toEqual(B(0, MAX_BUNDLE_HEIGHT - 300, 400, 300));
+    // 이미 그보다 아래에 있는 칸은 거기까지는 간다
+    expect(moveStep([], B(0,19900,400,300), { x: 0, y: 50000 }, 1200)).toEqual(B(0,19900,400,300));
+  });
+
+  test('moveStep: blocked going down at the old place, then free beyond the neighbour: it slides along and goes on', () => {
+    // C 옆에서 오른쪽은 막혔다. 아래로 C를 지나면 오른쪽도 열린다: 한 걸음에 끝까지 간다(같은 want로 다시 걸어도 그대로다)
+    expect(moveStep([C], B(400,0,400,800), { x: 600, y: 900 }, 1200)).toEqual(B(600,900,400,800));
+  });
+
+  test('moveStep on 300 random cases: inside the width, no overlap, and stepping again with the same want changes nothing', () => {
+    const rnd = seeded(3);
+    const int = (lo: number, hi: number) => lo + Math.floor(rnd() * (hi - lo));
+    let free = 0;
+    for (let n = 0; n < 300; n++) {
+      const count = int(0, 5);
+      // 마지막 칸이 끄는 사진이다. repairBoxes를 지나 서로 겹치지 않는다
+      const all = repairBoxes(Array.from({ length: count + 1 }, () => B(int(0, 1100), int(0, 1500), int(40, 700), int(40, 700))), 1200);
+      const current = all[count]!;
+      const others = all.slice(0, count);
+      const want = { x: -400 + rnd() * 2000, y: -400 + rnd() * 3000 };
+      const opts = rnd() < 0.5 ? { maxY: current.y + int(0, 1200) } : undefined;
+      const out = moveStep(others, current, want, 1200, opts);
+      const seen = JSON.stringify({ others, current, want, opts, out });
+      for (const k of ['x', 'y'] as const) expect(Number.isInteger(out[k]), seen).toBe(true);
+      expect([out.w, out.h], seen).toEqual([current.w, current.h]);
+      expect(out.x, seen).toBeGreaterThanOrEqual(0);
+      expect(out.x + out.w, seen).toBeLessThanOrEqual(1200);
+      expect(out.y, seen).toBeGreaterThanOrEqual(0);
+      if (opts) expect(out.y, seen).toBeLessThanOrEqual(opts.maxY);
+      for (const o of others) expect(hits(o, out), seen).toBe(false);
+      expect(moveStep(others, out, want, 1200, opts), seen).toEqual(out);
+      // 바라는 자리(폭과 maxY 안으로 자른 것)와, 가로를 먼저 해 보는 자리(지금 y에서 바라는 x)가 모두 비어 있으면 그리로 간다(설계 7.3의 2, 3)
+      const maxY = opts?.maxY ?? Math.max(MAX_BUNDLE_HEIGHT - current.h, current.y);
+      const target = { ...current, x: Math.min(1200 - current.w, Math.max(0, Math.round(want.x))), y: Math.max(0, Math.min(maxY, Math.round(want.y))) };
+      const clear = (b: typeof current) => !others.some((o) => hits(o, b));
+      if (clear({ ...current, x: target.x }) && clear(target)) {
+        free++;
+        expect(out, seen).toEqual(target);
+      }
+    }
+    expect(free).toBeGreaterThan(30); // 빈 자리로 가는 경우도 충분히 보았다
+  });
+});
+
+describe('place: snapping while moving (설계 7.5)', () => {
+  test('snapMove (예 8)', () => {
+    const o = [B(0,0,300,300)];
+    expect(snapMove(o, B(297,400,200,200), 1200, 6)).toEqual({ box: B(300,400,200,200), guides: { x: 300, y: null } });
+    expect(snapMove(o, B(293,400,200,200), 1200, 6).guides.x).toBeNull();
+  });
+
+  test('snapMove: the nearest of left, right and centre wins; never out of the width; the centre only to the middle of the bundle', () => {
+    expect(snapMove([], B(497,50,200,200), 1200, 6)).toEqual({ box: B(500,50,200,200), guides: { x: 600, y: null } });   // 가운데가 600에
+    expect(snapMove([], B(597,50,200,200), 1200, 6).box.x).toBe(600);                                                    // 왼쪽 가장자리가 600에
+    expect(snapMove([], B(1003,300,200,200), 1200, 6).box.x).toBe(1000);                                                 // 오른쪽 가장자리가 1200에
+    expect(snapMove([B(900,0,200,100)], B(1097,300,200,200), 1200, 6).box.x).toBe(1097);                                 // 왼쪽이 1100에 붙으면 폭 밖: 붙지 않는다
+    // 계획의 줄은 guides.x를 null로 적었으나, 이 칸의 오른쪽 가장자리(500 + 100)는 묶음 가운데 600에 이미 있다(거리 0).
+    // 묶음 가운데는 가장자리에게도 붙는 곳이다(설계 7.5의 표, 위 둘째 줄): 세로 선도 함께 선다
+    expect(snapMove([B(0,300,100,100)], B(500,297,100,100), 1200, 6)).toEqual({ box: B(500,300,100,100), guides: { x: 600, y: 300 } });
+    // 가로로 붙을 곳이 없는 자리(계획의 줄이 보려던 것): 위·아래가 같은 거리면 위가 붙는다
+    expect(snapMove([B(0,300,100,100)], B(520,297,100,100), 1200, 6)).toEqual({ box: B(520,300,100,100), guides: { x: null, y: 300 } });
+  });
+
+  test('snapMove: the centre of the photo snaps only to the middle, never to another photo\'s edge; ties go left, right, centre', () => {
+    // 가운데 397은 다른 사진의 가장자리 400과 3 떨어져 있지만 붙지 않는다
+    expect(snapMove([B(400,0,100,100)], B(347,300,100,100), 1200, 6).guides.x).toBeNull();
+    // 왼쪽(297 → 300)과 오른쪽(503 → 500)이 같은 거리: 왼쪽
+    expect(snapMove([B(0,0,300,100), B(500,0,300,100)], B(297,300,206,100), 1200, 6)).toEqual({ box: B(300,300,206,100), guides: { x: 300, y: null } });
+    // 오른쪽(1197 → 1200, 3)과 가운데(603 → 600, 3)가 같은 거리: 오른쪽. 왼쪽 9는 0에서 9 떨어져 붙지 않는다
+    expect(snapMove([], B(9,300,1188,100), 1200, 6)).toEqual({ box: B(12,300,1188,100), guides: { x: 1200, y: null } });
+  });
+
+  test('snapMove: a top or bottom edge snaps to 0 and to the other photos\' top and bottom, never above the bundle', () => {
+    const o = [B(0,0,300,300)];
+    expect(snapMove(o, B(700,296,100,100), 1200, 6)).toEqual({ box: B(700,300,100,100), guides: { x: null, y: 300 } }); // 위 끝이 아래 끝 300에
+    expect(snapMove(o, B(700,197,100,100), 1200, 6)).toEqual({ box: B(700,200,100,100), guides: { x: null, y: 300 } }); // 아래 끝이 300에
+    expect(snapMove(o, B(700,4,100,100), 1200, 6)).toEqual({ box: B(700,0,100,100), guides: { x: null, y: 0 } });       // 위 끝이 묶음 위 0에
+    // 아래 끝이 0에 붙으면 묶음 위로 나간다: 붙지 않는다
+    expect(snapMove(o, B(700,-97,100,100), 1200, 6)).toEqual({ box: B(700,-97,100,100), guides: { x: null, y: null } });
+  });
+
+  test('guidesOn keeps a line only while an edge (or the centre on the middle) is on it', () => {
+    const g = { x: 300, y: 400 };
+    expect(guidesOn(B(300,400,200,200), g, 1200)).toEqual(g);                     // 왼쪽, 위
+    expect(guidesOn(B(100,200,200,200), g, 1200)).toEqual(g);                     // 오른쪽, 아래
+    expect(guidesOn(B(301,401,200,200), g, 1200)).toEqual({ x: null, y: null });  // 막혀 다른 자리에서 멈췄다
+    expect(guidesOn(B(500,0,201,100), { x: 600, y: null }, 1200)).toEqual({ x: 600, y: null }); // 홀수 폭의 가운데(600.5)
+    expect(guidesOn(B(250,0,100,100), { x: 300, y: null }, 1200)).toEqual({ x: null, y: null }); // 가운데는 묶음 가운데에만
+  });
+});
+
+describe('place: the boxes a drag starts from', () => {
+  test('bundleBoxes is what setItemBox freezes: the other photos keep exactly these boxes', () => {
+    // 비율 30은 명령이 20으로 자른다(safeAspect). 돌린 사진은 돌린 비율로
+    const block = bundle('p', [photoItem('a'), photoItem('b', { turn: 90 }), photoItem('c')], 'auto');
+    const asp = { a: 30, b: 1.5, c: 0.75 };
+    const s = storyOf(block);
+    const boxes = bundleBoxes(block, [30, 1.5, 0.75], 1200);
+    const after = applyCommand(s, { type: 'setItemBox', blockId: 'p', itemId: 'b', box: { ...boxes[1]!, y: boxes[1]!.y + 5000 }, aspects: asp }, ids());
+    expect(boxesOf(after, 'p').a).toEqual(boxes[0]);
+    expect(boxesOf(after, 'p').c).toEqual(boxes[2]);
+    expect(boxes).toEqual(freezeRects(computeLayout([20, 1 / 1.5, 0.75], 'auto', 1200), 1200));
+  });
+
+  test('bundleBoxes of a free bundle is its repaired boxes', () =>
+    expect(bundleBoxes(freeBundle('p', { a: B(0,0,600,400), b: B(300,200,600,400) }), [1, 1], 1200)).toEqual([B(0,0,600,400), B(300,400,600,400)]));
 });
 
 describe('place: the crop arithmetic (설계 7.10)', () => {

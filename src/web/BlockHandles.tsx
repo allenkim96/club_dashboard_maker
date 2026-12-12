@@ -2,8 +2,10 @@ import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { Icon } from './Icon';
 
 const DRAG_THRESHOLD = 4; // 화면 px: 이보다 적게 움직이면 누르기로 본다
-const EDGE = 48; // 작업 면 끝에서 이만큼 안이면 굴린다(화면 px)
-const SCROLL_STEP = 14;
+/** 작업 면 끝에서 이만큼 안이면 굴린다(화면 px). 사진 끌기(StoryPane)도 같은 값을 쓴다. */
+export const EDGE = 48;
+/** 끄는 동안 한 프레임에 굴리는 양(화면 px) */
+export const SCROLL_STEP = 14;
 
 /** 이미지 y에서 가장 가까운 블록 경계(0..n). 경계 n은 마지막 블록의 끝이다. */
 export function nearestBoundary(y: number, blockTops: number[], end: number): number {
