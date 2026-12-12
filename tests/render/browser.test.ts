@@ -8,6 +8,7 @@ import { afterAll, beforeAll, expect, test } from 'vitest';
 import type { AssetInfo } from '../../src/core/library';
 import type { Block, Label, PhotoItem, Story } from '../../src/core/types';
 import { renderStoryHtml } from '../../src/render/html';
+import { B, freeBundle } from '../helpers/bundles';
 import { assetKey, type RenderCtx } from '../../src/render/StoryView';
 
 let browser: Browser;
@@ -105,4 +106,15 @@ test('a long label in a 300px photo wraps inside the photo, wherever it sits', a
   expect(got.mid.align).toBe('center');
   // 오른쪽 가장자리 가까이 두어도 더 좁게 접히지 않는다(자리와 상관없이 같은 크기).
   expect([got.edge.w, got.edge.h]).toEqual([got.mid.w, got.mid.h]);
+}, 30_000);
+
+test('the empty place in a free bundle is white paper', async () => {
+  await show([freeBundle('p', { a: B(0, 0, 400, 300), b: B(800, 0, 400, 300) })]);
+  const at = async (x: number, y: number) => {
+    const png = await page.screenshot({ clip: { x, y, width: 1, height: 1 } });
+    const { data } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+    return [data[0], data[1], data[2]];
+  };
+  expect(await at(600, 12 + 150)).toEqual([255, 255, 255]);
+  expect(await at(200, 12 + 150)).toEqual([0x40, 0x60, 0x80]);
 }, 30_000);

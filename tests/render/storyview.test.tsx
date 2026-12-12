@@ -6,6 +6,7 @@ import { computeLayout } from '../../src/core/layout';
 import type { AssetRef, Block, GifBlock, PhotoItem, SequenceBlock, Story } from '../../src/core/types';
 import { StoryView, assetKey, resolveTitleColor, type RenderCtx } from '../../src/render/StoryView';
 import { renderStoryHtml } from '../../src/render/html';
+import { B, freeBundle } from '../helpers/bundles';
 
 const ref = (p: string): AssetRef => ({ root: 'activity', path: p });
 const info = (p: string, width: number, height: number, topLuma: number | null = 0.5): AssetInfo => ({
@@ -359,5 +360,40 @@ describe('story.css wrapping rules', () => {
     expect(label).not.toContain('nowrap');
     expect(label).toContain('text-align: center');
     expect(label).toContain('width: max-content');
+  });
+});
+
+describe('free bundles', () => {
+  const infos = [info('a.jpg', 400, 300, 0.2), info('b.jpg', 400, 300, 0.2)];
+  const fig = (d: Document, id: string) => d.querySelector(`figure[data-item-id="${id}"]`) as HTMLElement;
+  const place = (f: HTMLElement) => [f.style.left, f.style.top, f.style.width, f.style.height];
+
+  test('a free bundle draws each figure at its box and is as tall as the lowest bottom', () => {
+    const d = view(storyOf([freeBundle('p', { a: B(0, 0, 400, 300), b: B(600, 100, 400, 500) })]), ctxOf(infos));
+    expect(place(fig(d, 'b'))).toEqual(['600px', '100px', '400px', '500px']);
+    expect(place(fig(d, 'a'))).toEqual(['0px', '0px', '400px', '300px']);
+    expect((d.querySelector('.photos') as HTMLElement).style.height).toBe('600px');
+  });
+
+  test('hand-edited overlapping boxes are drawn repaired (예 9)', () => {
+    const d = view(storyOf([freeBundle('p', { a: B(0, 0, 400, 400), b: B(100, 100, 400, 300) })]), ctxOf(infos));
+    expect(fig(d, 'b').style.top).toBe('400px');
+  });
+
+  test('a missing photo in a free bundle is a grey box at its box', () => {
+    const d = view(storyOf([freeBundle('p', { a: B(0, 0, 400, 300), gone: B(600, 50, 300, 200) })]), ctxOf(infos));
+    const f = fig(d, 'gone');
+    expect(f.classList.contains('missing')).toBe(true);
+    expect(place(f)).toEqual(['600px', '50px', '300px', '200px']);
+  });
+
+  test('block title colour in a free bundle comes from the photo under the title line', () => {
+    const titled = (a: ReturnType<typeof B>) => {
+      const b = freeBundle('p', { a });
+      b.title = { text: '제목', color: 'auto', size: 34 };
+      return (view(storyOf([b]), ctxOf(infos)).querySelector('.title') as HTMLElement).style.color;
+    };
+    expect(titled(B(0, 0, 600, 400))).toBe('rgb(255, 255, 255)');
+    expect(titled(B(0, 100, 600, 400))).toBe('rgb(17, 17, 17)');
   });
 });
