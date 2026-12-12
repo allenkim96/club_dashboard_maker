@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
-import { listActivities, listAssets, listedVideoPath } from '../../src/core/library';
+import { describeListed, listActivities, listAssets, listedVideoPath } from '../../src/core/library';
 import { cutsDir, gifsDir, outputDir, resolveAsset, toolDir } from '../../src/core/paths';
 import { makeClub } from '../helpers/fixtures';
 
@@ -27,6 +27,23 @@ test('listActivities skips tool folders, newest first', async () => {
   expect(b).toEqual({ name: '20260524 B', dir: path.join(clubRoot, '20260524 B'), hasStory: true });
   expect(list.find((a) => a.name === '20250425 A')!.hasStory).toBe(false);
   await expect(listActivities(path.join(clubRoot, 'nope'))).rejects.toThrow();
+});
+
+test('describeListed answers one file like the list would, aliases included', async () => {
+  const c = await makeClub({ photos: [{ name: '바로.jpg', width: 40, height: 30, color: '#111111', takenAt: d(2026, 5, 24, 9) }] });
+  cleanups.push(c.cleanup);
+  const dir = c.roots.activityDir;
+  await fs.mkdir(path.join(dir, '다른 날'));
+  await fs.copyFile(path.join(dir, '바로.jpg'), path.join(dir, '다른 날', '같은 내용.jpg'));
+  await fs.mkdir(toolDir(dir), { recursive: true });
+  await fs.copyFile(path.join(dir, '바로.jpg'), path.join(toolDir(dir), '도구 것.jpg'));
+  const list = await listAssets(dir);
+  expect(list.map((a) => a.ref.path)).toEqual(['바로.jpg']);
+  expect(list[0]!.aliases.map((r) => r.path)).toEqual(['다른 날/같은 내용.jpg']);
+  expect(await describeListed(dir, '바로.jpg')).toEqual(list[0]);
+  expect(await describeListed(dir, '다른 날/같은 내용.jpg')).toEqual(list[0]);
+  expect(await describeListed(dir, '없는.jpg')).toBeNull();
+  expect(await describeListed(dir, '등록/_도구/도구 것.jpg')).toBeNull();
 });
 
 test('listAssets finds photos and videos, sorted by takenAt', async () => {

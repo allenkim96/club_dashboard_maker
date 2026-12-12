@@ -6,6 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { readUserConfig, writeUserConfig } from '../../src/core/config';
+import { folderId, openFolder } from '../../src/core/folders';
 import { StoryStore } from '../../src/core/store';
 import { buildApp } from '../../src/server/app';
 import { LISTEN, listenOnFreePort } from '../../src/server/main';
@@ -26,17 +27,19 @@ async function newApp(opts?: Parameters<typeof buildApp>[0]): Promise<FastifyIns
   apps.push(a);
   return a;
 }
-/** 동호회 폴더를 설정에 넣은 앱 */
+/** 활동 폴더를 연 앱(POST /api/folders). base는 그 폴더 id로 만든 길이다. */
 async function setup(opts: Parameters<typeof makeClub>[0] = {}) {
   const c = await club(opts);
-  await writeUserConfig({ clubRoot: c.roots.clubRoot });
   const app = await newApp();
+  const opened = await app.inject({ method: 'POST', url: '/api/folders', payload: { path: c.roots.activityDir } });
+  expect(opened.statusCode).toBe(200);
+  const id = opened.json().id as string;
   const activity = path.basename(c.roots.activityDir);
-  return { c, app, base: `/api/activities/${encodeURIComponent(activity)}`, activity };
+  return { c, app, id, base: `/api/activities/${id}`, activity };
 }
 
 beforeEach(async () => {
-  await writeUserConfig({ clubRoot: null });
+  await writeUserConfig({ recent: [] });
 });
 afterEach(async () => {
   await Promise.all(apps.splice(0).map((a) => a.close()));
@@ -47,43 +50,44 @@ afterEach(async () => {
 const insertText = (text: string) => ({ type: 'insertText', at: 0, text });
 
 describe('config', () => {
-  test('first run: no club root', async () => {
+  test('first run: no folders, no members', async () => {
     const app = await newApp();
     const res = await app.inject({ url: '/api/config' });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ clubRoot: null, club: null });
+    expect(res.json()).toEqual({ club: { members: [] } });
+    expect((await app.inject({ url: '/api/folders' })).json()).toEqual([]);
   });
 
-  test('rejects non-existent club root with 400', async () => {
+  test('rejects a non-existent folder with 400 and leaves the list alone', async () => {
     const { c, app } = await setup();
     const missing = path.join(c.roots.clubRoot, '없는 폴더');
-    const res = await app.inject({ method: 'PUT', url: '/api/config', payload: { clubRoot: missing } });
+    const res = await app.inject({ method: 'POST', url: '/api/folders', payload: { path: missing } });
     expect(res.statusCode).toBe(400);
-    expect(res.json()).toEqual({ error: expect.any(String) });
-    const rel = await app.inject({ method: 'PUT', url: '/api/config', payload: { clubRoot: '상대/경로' } });
+    expect(res.json()).toEqual({ error: '폴더를 찾을 수 없습니다' });
+    const rel = await app.inject({ method: 'POST', url: '/api/folders', payload: { path: '상대/경로' } });
     expect(rel.statusCode).toBe(400);
-    expect((await readUserConfig()).clubRoot).toBe(c.roots.clubRoot);
+    expect((await readUserConfig()).recent.map((r) => r.path)).toEqual([path.resolve(c.roots.activityDir)]);
   });
 
-  test('PUT config answers like GET, and club is null when the folder vanished', async () => {
+  test('opening answers like the list, and the entry says exists: false once the folder vanished', async () => {
     const c = await club();
     const app = await newApp();
-    const put = await app.inject({ method: 'PUT', url: '/api/config', payload: { clubRoot: c.roots.clubRoot } });
+    const put = await app.inject({ method: 'POST', url: '/api/folders', payload: { path: c.roots.activityDir } });
     expect(put.statusCode).toBe(200);
-    expect(put.json()).toEqual({ clubRoot: c.roots.clubRoot, club: { members: [] } });
-    expect((await app.inject({ url: '/api/config' })).json()).toEqual(put.json());
-    await writeUserConfig({ clubRoot: path.join(c.roots.clubRoot, '사라진 폴더') });
-    expect((await app.inject({ url: '/api/config' })).json().club).toBeNull();
+    expect(put.json()).toMatchObject({ id: folderId(c.roots.activityDir), path: path.resolve(c.roots.activityDir), exists: true });
+    expect((await app.inject({ url: '/api/folders' })).json()).toEqual([put.json()]);
+    await fs.rm(c.roots.activityDir, { recursive: true });
+    expect((await app.inject({ url: '/api/folders' })).json()[0].exists).toBe(false);
   });
 
-  test('club routes answer 409 while no club folder is set', async () => {
+  test('folder routes answer 404 for an id that is not in the recent list; members need no folder', async () => {
     const app = await newApp();
-    for (const url of ['/api/activities', '/api/activities/x/story', '/api/activities/x/assets']) {
+    for (const url of ['/api/activities/x/story', '/api/activities/x/assets']) {
       const res = await app.inject({ url });
-      expect(res.statusCode, url).toBe(409);
-      expect(res.json()).toEqual({ error: expect.any(String) });
+      expect(res.statusCode, url).toBe(404);
+      expect(res.json()).toEqual({ error: '최근 목록에 없는 폴더입니다. 폴더를 다시 열어 주세요' });
     }
-    expect((await app.inject({ method: 'PUT', url: '/api/club', payload: { members: [] } })).statusCode).toBe(409);
+    expect((await app.inject({ method: 'PUT', url: '/api/club', payload: { members: [] } })).statusCode).toBe(200);
   });
 });
 
@@ -134,10 +138,10 @@ describe('club', () => {
 });
 
 describe('activities', () => {
-  test('activity name with spaces and Korean round-trips', async () => {
+  test('a folder with spaces and Korean in its name round-trips', async () => {
     const { app, base, activity } = await setup();
     expect(activity).toContain(' ');
-    const list = (await app.inject({ url: '/api/activities' })).json();
+    const list = (await app.inject({ url: '/api/folders' })).json();
     expect(list.map((a: { name: string }) => a.name)).toEqual([activity]);
     const story = await app.inject({ url: `${base}/story` });
     expect(story.statusCode).toBe(200);
@@ -145,10 +149,11 @@ describe('activities', () => {
     expect((await app.inject({ url: `${base}/assets` })).json()).toEqual([]);
   });
 
-  test('bad activity names are 404', async () => {
+  test('bad folder ids are 404', async () => {
     const { c, app } = await setup();
     await fs.mkdir(path.join(c.roots.clubRoot, '_숨김'));
-    for (const name of ['%EC%97%86%EC%9D%8C', '.', '%2E', '..', '%2E%2E', 'x.', '%20', 'a%2F..%2F..', '%5C..', '_%EC%88%A8%EA%B9%80', '..%2F']) {
+    // 폴더 이름이나 경로를 id 자리에 넣어도 열리지 않는다: 목록에 있는 id만 쓴다.
+    for (const name of [encodeURIComponent(path.basename(c.roots.activityDir)), '%EC%97%86%EC%9D%8C', '.', '%2E', '..', '%2E%2E', 'x.', '%20', 'a%2F..%2F..', '%5C..', '_%EC%88%A8%EA%B9%80', '..%2F']) {
       const res = await app.inject({ url: `/api/activities/${name}/story` });
       expect(res.statusCode, name).toBe(404);
       expect(res.json()).toEqual({ error: expect.any(String) });
@@ -156,6 +161,7 @@ describe('activities', () => {
     const dot = await app.inject({ method: 'POST', url: '/api/activities/%2E/commands', payload: insertText('x') });
     expect(dot.statusCode).toBe(404);
     expect(await fs.access(path.join(c.roots.clubRoot, '등록')).then(() => true, () => false)).toBe(false);
+    expect(await fs.access(path.join(c.roots.activityDir, '등록')).then(() => true, () => false)).toBe(false);
   });
 
   test('command flow: insertText → story has block → undo → empty', async () => {
@@ -316,8 +322,6 @@ describe('request guard', () => {
   });
 
   test('origins listed in CLUB_POST_MAKER_DEV_ORIGINS are accepted (Vite dev server)', async () => {
-    const c = await club();
-    await writeUserConfig({ clubRoot: c.roots.clubRoot });
     const before = process.env.CLUB_POST_MAKER_DEV_ORIGINS;
     process.env.CLUB_POST_MAKER_DEV_ORIGINS = ' http://127.0.0.1:5173 , http://localhost:5173';
     try {
@@ -351,27 +355,32 @@ describe('request guard', () => {
     expect((await app.inject({ url: `${base}/story` })).json().blocks).toEqual([]);
   });
 
-  test('network (UNC) and drive-less paths are refused for dirs and config', async () => {
+  test('network (UNC) and drive-less paths are refused for dirs and folders', async () => {
     const c = await club();
     const app = await newApp();
     for (const p of ['\\\\evil-host\\share', '//evil-host/share', '\\\\?\\C:\\Windows', '\\Windows', '/Windows', 'C:Windows']) {
       const dirs = await app.inject({ url: `/api/dirs?path=${encodeURIComponent(p)}` });
       expect(dirs.statusCode, p).toBe(400);
       expect(dirs.json().error, p).toMatch(/드라이브/);
-      const put = await app.inject({ method: 'PUT', url: '/api/config', payload: { clubRoot: p } });
+      const put = await app.inject({ method: 'POST', url: '/api/folders', payload: { path: p } });
       expect(put.statusCode, p).toBe(400);
       expect(put.json().error, p).toMatch(/드라이브/);
     }
-    expect((await readUserConfig()).clubRoot).toBeNull();
+    expect((await readUserConfig()).recent).toEqual([]);
     // 드라이브 문자로 시작하는 경로는 그대로 된다(한글과 공백 포함).
     expect((await app.inject({ url: `/api/dirs?path=${encodeURIComponent(c.roots.clubRoot)}` })).statusCode).toBe(200);
-    expect((await app.inject({ method: 'PUT', url: '/api/config', payload: { clubRoot: c.roots.clubRoot } })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'POST', url: '/api/folders', payload: { path: c.roots.clubRoot } })).statusCode).toBe(200);
   });
 
-  test('one story store per activity folder, whatever the letter case in the address', async () => {
-    const { app, activity } = await setup();
-    const lower = `/api/activities/${encodeURIComponent(activity.toLowerCase().replace('cc', 'cC'))}`;
-    const upper = `/api/activities/${encodeURIComponent(activity)}`;
+  test('one story store per folder, whatever the letter case of the path it was opened with', async () => {
+    const { c, app, id } = await setup();
+    const lowerPath = path.join(path.dirname(c.roots.activityDir), path.basename(c.roots.activityDir).toLowerCase().replace('cc', 'cC'));
+    const lowerId = process.platform === 'win32'
+      ? ((await app.inject({ method: 'POST', url: '/api/folders', payload: { path: lowerPath } })).json().id as string)
+      : id;
+    expect(lowerId).toBe(id);
+    const lower = `/api/activities/${lowerId}`;
+    const upper = `/api/activities/${id}`;
     // 두 주소로 번갈아 동시에 보낸다: 저장소가 하나면 하나씩 실행되어 모두 남는다.
     const sends = Array.from({ length: 12 }, (_, i) =>
       app.inject({ method: 'POST', url: `${i % 2 ? lower : upper}/commands`, payload: insertText(`글 ${i}`) }));
@@ -444,11 +453,11 @@ describe('events cleanup', () => {
 
   test('sends heartbeat comments and stops both timers when the client disconnects', async () => {
     const c = await club();
-    await writeUserConfig({ clubRoot: c.roots.clubRoot });
+    const folder = await openFolder(c.roots.activityDir);
     const w = watchTimers([37, 211]);
     try {
       const app = await newApp({ pollMs: 37, heartbeatMs: 211 });
-      const url = `/api/activities/${encodeURIComponent(path.basename(c.roots.activityDir))}/events`;
+      const url = `/api/activities/${folder.id}/events`;
       const { ctl, reader } = await open(app, url);
       const dec = new TextDecoder();
       let seen = '';
@@ -467,11 +476,11 @@ describe('events cleanup', () => {
 
   test('app.close() ends the stream and stops both timers', async () => {
     const c = await club();
-    await writeUserConfig({ clubRoot: c.roots.clubRoot });
+    const folder = await openFolder(c.roots.activityDir);
     const w = watchTimers([41, 223]);
     try {
       const app = await newApp({ pollMs: 41, heartbeatMs: 223 });
-      const url = `/api/activities/${encodeURIComponent(path.basename(c.roots.activityDir))}/events`;
+      const url = `/api/activities/${folder.id}/events`;
       const { reader } = await open(app, url);
       await reader.read();
       expect(w.made).toHaveLength(2);

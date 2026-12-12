@@ -15,14 +15,20 @@ let clock: number;
 const now = () => new Date(clock);
 const tick = (ms = 1000) => { clock += ms; };
 
+/** POST /api/folders로 폴더를 열고 id를 돌려받는다. */
+async function openId(app: FastifyInstance, dir: string): Promise<string> {
+  const res = await app.inject({ method: 'POST', url: '/api/folders', payload: { path: dir } });
+  expect(res.statusCode).toBe(200);
+  return res.json().id as string;
+}
+
 async function setup(opts: Parameters<typeof makeClub>[0] = {}) {
   const c = await makeClub(opts);
   clubs.push(c);
-  await writeUserConfig({ clubRoot: c.roots.clubRoot });
   const app = await buildApp({ now });
   apps.push(app);
   const activity = path.basename(c.roots.activityDir);
-  const base = `/api/activities/${encodeURIComponent(activity)}`;
+  const base = `/api/activities/${await openId(app, c.roots.activityDir)}`;
   const get = (url: string) => app.inject({ url: `${base}${url}` });
   const post = (url: string, payload?: unknown) => app.inject({ method: 'POST', url: `${base}${url}`, ...(payload === undefined ? {} : { payload: payload as object }) });
   const text = (t: string) => post('/commands', { type: 'insertText', at: 0, text: t });
@@ -32,7 +38,7 @@ async function setup(opts: Parameters<typeof makeClub>[0] = {}) {
 
 beforeEach(async () => {
   clock = new Date(2026, 11, 12, 14, 0, 0).getTime();
-  await writeUserConfig({ clubRoot: null });
+  await writeUserConfig({ recent: [] });
 });
 afterEach(async () => {
   await Promise.all(apps.splice(0).map((a) => a.close()));
@@ -257,10 +263,9 @@ describe('change notices', () => {
   test('a jump of several steps, a restore and a load each send exactly one notice', async () => {
     const c = await makeClub();
     clubs.push(c);
-    await writeUserConfig({ clubRoot: c.roots.clubRoot });
     const app = await buildApp({ now, pollMs: 20 });
     apps.push(app);
-    const base = `/api/activities/${encodeURIComponent(path.basename(c.roots.activityDir))}`;
+    const base = `/api/activities/${await openId(app, c.roots.activityDir)}`;
     const post = (url: string, payload?: object) => app.inject({ method: 'POST', url: `${base}${url}`, payload });
     for (const t of ['a', 'b', 'c', 'd']) await post('/commands', { type: 'insertText', at: 0, text: t });
     await app.listen({ host: '127.0.0.1', port: 0 });

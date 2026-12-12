@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import type { FastifyInstance } from 'fastify';
 import sharp from 'sharp';
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
-import { writeUserConfig } from '../../src/core/config';
+import { openFolder } from '../../src/core/folders';
 import { FFMPEG_MISSING, stopAllFfmpeg } from '../../src/core/ffmpeg';
 import { listAssets } from '../../src/core/library';
 import type { GifFile } from '../../src/core/gif';
@@ -91,7 +91,7 @@ function expectNotCached(res: { headers: Record<string, unknown> }, label: strin
 beforeAll(async () => {
   club = await makeClub({ photos: [{ name: '사진 1.jpg', width: 64, height: 48, color: '#ff0000' }] });
   roots = club.roots;
-  base = `/api/activities/${encodeURIComponent(path.basename(roots.activityDir))}`;
+  base = `/api/activities/${(await openFolder(roots.activityDir)).id}`;
   const file = await makeVideo(clips(), marked);
   // 내용이 같은 별칭, 목록에 실리지 않는 자리(도구 폴더, 세 단계 아래, 동호회 폴더)의 영상
   await fs.mkdir(path.join(roots.activityDir, '다른 날'), { recursive: true });
@@ -100,7 +100,6 @@ beforeAll(async () => {
     await fs.mkdir(dir, { recursive: true });
     await fs.copyFile(file, path.join(dir, '숨은 영상.mp4'));
   }
-  await writeUserConfig({ clubRoot: roots.clubRoot });
 }, 60_000);
 afterEach(async () => {
   delete process.env.CLUB_POST_MAKER_FFMPEG;

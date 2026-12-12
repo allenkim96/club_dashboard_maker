@@ -52,3 +52,9 @@ export async function makeClub(opts: { photos?: FixturePhoto[] } = {}): Promise<
     cleanup: () => fs.rm(tmpRoot, { recursive: true, force: true }),
   };
 }
+
+/** 폴더를 최근 목록에 올리고(POST /api/folders와 같은 일) 그 id를 돌려준다. 테스트의 CLUB_POST_MAKER_HOME에만 쓴다. */
+export async function openFolderId(dir: string): Promise<string> {
+  const { openFolder } = await import('../../src/core/folders');
+  return (await openFolder(dir)).id;
+}

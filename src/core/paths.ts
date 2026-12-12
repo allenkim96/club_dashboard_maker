@@ -39,6 +39,7 @@ export function workFilesDir(activityDir: string): string {
   return path.join(outputDir(activityDir), '작업 파일');
 }
 
+/** 옛 동호회 폴더 안의 도구 폴더. 이제 쓰지 않는다: 옛 설정을 옮겨 올 때 읽기만 한다. */
 export function clubToolDir(clubRoot: string): string {
   return path.join(path.resolve(clubRoot), '_등록도구');
 }
@@ -71,7 +72,7 @@ export function resolveAsset(ref: AssetRef, roots: Roots): string {
 
 export function assertWritable(absPath: string, roots: Roots, story?: Story): void {
   const target = path.resolve(absPath);
-  const always = [toolDir(roots.activityDir), clubToolDir(roots.clubRoot), userDir()];
+  const always = [toolDir(roots.activityDir), userDir()];
   if (always.some((dir) => isInside(target, dir))) return;
   // 작업 파일 폴더는 그 바로 아래의 '.cpm.json' 파일만(하위 폴더나 다른 파일은 아니다). 남의 파일을 덮어쓰지 않는 검사는 workfiles.ts가 한다.
   // 이름은 경로로 바꾸지 않고 글자 그대로 본다. ':'는 NTFS의 다른 데이터 흐름(memo.docx:x.cpm.json)이므로 받지 않는다.
