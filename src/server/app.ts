@@ -6,12 +6,14 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { z } from 'zod';
 import { CommandError, CommandSchema } from '../core/commands';
 import { RefusedError } from '../core/errors';
-import { readClub, readUserConfig, writeClub, writeUserConfig, type ClubData } from '../core/config';
+import { readClub, writeClub, type ClubData } from '../core/config';
+import { copyDroppedFile, DROP_MAX_BYTES, DROP_TOO_BIG_MESSAGE as DROP_TOO_BIG } from '../core/dropin';
+import { findFolder, folderId, listFolders, openFolder, removeFolder } from '../core/folders';
 import { composeParts, ExportError, saveExport, shootStory, staleExports, type ExportPart } from '../core/export';
 import { FFMPEG_MISSING, stopAllFfmpeg, VideoError } from '../core/ffmpeg';
 import { gifFilePath, makeGif } from '../core/gif';
 import { thumbnail } from '../core/images';
-import { listActivities, listAssets, listedVideoPath } from '../core/library';
+import { describeListed, listAssets, listedVideoPath } from '../core/library';
 import { outputDir, PathError, resolveAsset, type Roots } from '../core/paths';
 import { HISTORY_LIMIT, StoryStore, StoryVersionError } from '../core/store';
 import type { AssetRef, Story } from '../core/types';
@@ -68,12 +70,13 @@ function isLocalDrivePath(p: string): boolean {
   return p.startsWith('/') && !p.startsWith('//');
 }
 
+const FOLDER_NOT_FOUND = '폴더를 찾을 수 없습니다';
 const isDir = (p: string) => fs.stat(p).then((s) => s.isDirectory(), () => false);
 
 /** story: 준비한 때의 문서. 저장에 성공하면 이 문서를 'export' 버전으로 남긴다. */
 type Prepared = { activityDir: string; story: Story; width: number; title: string; parts: ExportPart[]; expires: number };
 
-const PutConfigBody = z.object({ clubRoot: z.string() });
+const OpenFolderBody = z.object({ path: z.string() });
 const PutClubBody = z.object({ members: z.array(z.string()) });
 const CommitBody = z.object({
   token: z.string(),
@@ -126,8 +129,8 @@ function safeBaseName(title: string, fallback: string): string {
   return name;
 }
 
-/** now: 지금 시각(작업 기록·버전·작업 파일의 시각). 테스트가 기다리지 않고 시간을 옮기려고 바꾼다. */
-export type BuildOptions = { webRoot?: string; pollMs?: number; heartbeatMs?: number; now?: () => Date };
+/** now: 지금 시각(작업 기록·버전·작업 파일의 시각). 테스트가 기다리지 않고 시간을 옮기려고 바꾼다. maxUploadBytes: 끌어다 놓은 파일 하나의 최대 크기(기본 4 GB, 테스트가 줄인다). */
+export type BuildOptions = { webRoot?: string; pollMs?: number; heartbeatMs?: number; now?: () => Date; maxUploadBytes?: number };
 
 export async function buildApp(options: BuildOptions = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: 'error' }, forceCloseConnections: true });
@@ -185,26 +188,13 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   });
 
   // ---------- 도우미 ----------
-  async function requireClubRoot(): Promise<string> {
-    const { clubRoot } = await readUserConfig();
-    if (!clubRoot) throw new HttpError(409, '동호회 폴더를 먼저 정해 주세요');
-    if (!(await isDir(clubRoot))) throw new HttpError(409, '정해 둔 동호회 폴더를 찾을 수 없습니다');
-    return clubRoot;
-  }
-
+  /** :a는 최근 목록의 폴더 id다. 목록에 없거나 폴더가 없어졌으면 404. clubRoot는 폴더의 부모다(옛 로고 같은 root: 'club' 자료만 쓴다). */
   async function activityRoots(req: FastifyRequest): Promise<Roots> {
-    const clubRoot = await requireClubRoot();
-    const name = (req.params as { a: string }).a;
-    if (!name || /[/\\]|\.\./.test(name) || name.startsWith('_')) throw new HttpError(404, '활동 폴더를 찾을 수 없습니다');
-    const activityDir = path.join(clubRoot, name);
-    // '.'이나 끝에 점/공백이 붙은 이름처럼 Windows가 바꿔 읽는 이름을 막는다: 동호회 폴더 바로 아래의 같은 이름이어야 한다.
-    const sameFolder = (a: string, b: string) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
-    const resolved = path.resolve(activityDir);
-    if (!sameFolder(path.dirname(resolved), path.resolve(clubRoot)) || !sameFolder(path.basename(resolved), name)) {
-      throw new HttpError(404, '활동 폴더를 찾을 수 없습니다');
-    }
-    if (!(await isDir(activityDir))) throw new HttpError(404, '활동 폴더를 찾을 수 없습니다');
-    return { clubRoot, activityDir };
+    const id = (req.params as { a: string }).a;
+    const folder = await findFolder(id);
+    if (!folder) throw new HttpError(404, '최근 목록에 없는 폴더입니다. 폴더를 다시 열어 주세요');
+    if (!folder.exists) throw new HttpError(404, FOLDER_NOT_FOUND);
+    return { clubRoot: path.dirname(folder.path), activityDir: folder.path };
   }
 
   // 폴더 하나에 저장소 하나: Windows는 경로의 대소문자를 가리지 않으므로 키도 가리지 않는다.
@@ -219,21 +209,22 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     return s;
   };
 
-  const configView = async () => {
-    const config = await readUserConfig();
-    const usable = config.clubRoot !== null && (await isDir(config.clubRoot));
-    return { ...config, club: usable ? await readClub(config.clubRoot!) : null };
-  };
-
   // ---------- 설정 ----------
-  app.get('/api/config', configView);
+  app.get('/api/config', async () => ({ club: await readClub() }));
 
-  app.put('/api/config', async (req) => {
-    const { clubRoot } = parse(PutConfigBody, req.body, '폴더 경로가 올바르지 않습니다');
-    if (!isLocalDrivePath(clubRoot)) throw new HttpError(400, DRIVE_PATH_MESSAGE);
-    if (!(await isDir(clubRoot))) throw new HttpError(400, '폴더를 찾을 수 없습니다');
-    await writeUserConfig({ clubRoot: path.resolve(clubRoot) });
-    return configView();
+  // ---------- 최근 연 폴더 ----------
+  app.get('/api/folders', async () => listFolders());
+
+  app.post('/api/folders', async (req) => {
+    const { path: wanted } = parse(OpenFolderBody, req.body, '폴더 경로가 올바르지 않습니다');
+    if (!isLocalDrivePath(wanted)) throw new HttpError(400, DRIVE_PATH_MESSAGE);
+    if (!(await isDir(wanted))) throw new HttpError(400, FOLDER_NOT_FOUND);
+    return openFolder(wanted, now().getTime());
+  });
+
+  app.delete('/api/folders/:id', async (req, reply) => {
+    await removeFolder((req.params as { id: string }).id);
+    return reply.code(204).send();
   });
 
   app.get('/api/dirs', async (req) => {
@@ -261,19 +252,15 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     return { path: resolved, parent: up === resolved ? '' : up, dirs }; // 드라이브 맨 위의 parent는 ''(드라이브 목록)
   });
 
-  // ---------- 동호회 ----------
+  // ---------- 회원 이름 (이 PC의 도구 설정 폴더) ----------
   app.put('/api/club', async (req): Promise<ClubData> => {
-    const clubRoot = await requireClubRoot();
     const { members } = parse(PutClubBody, req.body, '회원 목록이 올바르지 않습니다');
-    const clean = [...new Set(members.map((m) => m.trim()).filter((m) => m !== ''))];
-    const next = { ...(await readClub(clubRoot)), members: clean };
-    await writeClub(clubRoot, next);
+    const next = { ...(await readClub()), members: [...new Set(members.map((m) => m.trim()).filter((m) => m !== ''))] };
+    await writeClub(next);
     return next;
   });
 
-  // ---------- 활동 ----------
-  app.get('/api/activities', async () => listActivities(await requireClubRoot()));
-
+  // ---------- 활동(연 폴더) ----------
   app.get('/api/activities/:a/assets', async (req) => listAssets((await activityRoots(req)).activityDir));
 
   app.get('/api/activities/:a/image', async (req, reply) => {
@@ -291,6 +278,30 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
       throw new HttpError(400, '사진을 읽을 수 없습니다');
     }
     return reply.type('image/jpeg').header('Cache-Control', 'private, max-age=3600').send(body);
+  });
+
+  // ---------- 끌어다 놓은 파일 ----------
+  // 본문(파일 바이트)을 흘려서 쓰려고 이 길에서만 모든 본문 형식을 '그대로 흐르는 본문'으로 받는다. 다른 길은 지금처럼 JSON만 받는다.
+  const uploadLimit = options.maxUploadBytes ?? DROP_MAX_BYTES;
+  await app.register(async (scope) => {
+    scope.removeAllContentTypeParsers();
+    scope.addContentTypeParser('*', (_req, payload, done) => done(null, payload));
+    scope.post('/api/activities/:a/files', async (req) => {
+      const roots = await activityRoots(req);
+      const header = req.headers['x-file-name'];
+      let name = '';
+      try {
+        name = typeof header === 'string' ? decodeURIComponent(header) : '';
+      } catch {
+        throw new HttpError(400, '파일 이름이 올바르지 않습니다');
+      }
+      const length = Number(req.headers['content-length']);
+      if (length > uploadLimit) throw new HttpError(413, DROP_TOO_BIG);
+      const saved = await copyDroppedFile(roots.activityDir, name, req.raw, { maxBytes: uploadLimit });
+      const asset = await describeListed(roots.activityDir, saved.rel);
+      if (!asset) throw new HttpError(400, '넣은 파일을 읽을 수 없습니다. 사진이나 영상이 맞는지 확인해 주세요');
+      return { asset };
+    });
   });
 
   // ---------- 영상 ----------

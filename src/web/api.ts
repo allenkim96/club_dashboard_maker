@@ -1,11 +1,12 @@
 import type { Command } from '../core/commands';
-import type { ClubData, UserConfig } from '../core/config';
+import type { ClubData } from '../core/config';
 import type { GifFile, GifSpeed } from '../core/gifRules';
 import type { Activity, AssetInfo } from '../core/library';
 import type { AssetRef, Story } from '../core/types';
 import type { CutFile, VideoSheet } from '../core/video';
 
-export type ConfigView = UserConfig & { club: ClubData | null };
+// 임시(컴파일용): 화면 세션이 새 약속(GET /api/config → { club })에 맞춰 다시 쓴다.
+export type ConfigView = { clubRoot: string | null; club: ClubData | null };
 /** parent: null이면 지금 드라이브 목록을 보는 중, ''이면 한 단계 위가 드라이브 목록이다. */
 export type DirListing = { path: string; parent: string | null; dirs: string[] };
 /** 높이 제한 없이 저장할 때의 파일 하나(올릴 순서). 이미지는 이어 붙인 블록과 높이, 움짤은 파일 그대로의 크기와 바이트 수. */

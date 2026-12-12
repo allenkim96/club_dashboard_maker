@@ -14,8 +14,8 @@ export type AssetInfo = {
   width: number; height: number; takenAt: number | null; topLuma: number | null;
 };
 
-const PHOTO_EXT = new Set(['.jpg', '.jpeg', '.png', '.gif']);
-const VIDEO_EXT = new Set(['.mp4', '.mov']);
+export const PHOTO_EXT = new Set(['.jpg', '.jpeg', '.png', '.gif']);
+export const VIDEO_EXT = new Set(['.mp4', '.mov']);
 const TOOL_DIR_NAME = '_도구';
 const MAX_DEPTH = 2; // 활동 폴더 아래 2단계까지
 const CONCURRENCY = 6;
@@ -252,6 +252,23 @@ export async function listedVideoPath(activityDir: string, rel: string): Promise
     current = path.join(current, part);
   }
   return current;
+}
+
+/**
+ * rel(폴더 기준 '/' 경로)의 파일 하나를 listAssets가 설명할 모양 그대로 설명한다. 같은 내용의 파일이 있어
+ * 목록에서 그것의 별칭으로 빠지는 파일이면 목록에 실린 쪽(aliases에 이 파일이 든)을 설명한다. 목록에 없는 파일이면 null.
+ * 폴더를 훑지만(파일마다 stat) 그림을 풀지 않으므로, 같은 종류·같은 크기의 파일이 있을 때만 내용을 비교한다.
+ */
+export async function describeListed(activityDir: string, rel: string): Promise<AssetInfo | null> {
+  const out = outputDir(activityDir);
+  const exported = new Set([...(await readExports(activityDir))].map((n) => path.join(out, n)));
+  const found: Found[] = [];
+  await walk(activityDir, activityDir, 0, exported, found);
+  const target = found.find((f) => f.rel === rel);
+  if (!target) return null;
+  const group = found.filter((f) => f.kind === target.kind && f.bytes === target.bytes);
+  const kept = (await dedupe(group)).find((k) => k.rel === rel || k.aliases.some((a) => a.rel === rel));
+  return kept ? describe(kept) : null;
 }
 
 export async function listAssets(activityDir: string): Promise<AssetInfo[]> {

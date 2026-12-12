@@ -65,7 +65,7 @@ test('whole flow on a Korean-path club folder', async () => {
   let app: FastifyInstance | undefined;
   let browser: Browser | undefined;
   try {
-    const { activityDir, clubRoot } = club.roots;
+    const { activityDir } = club.roots;
     expect(path.basename(activityDir)).toBe(ACTIVITY);
     const before = await snapshot(activityDir);
     const namesBefore = (await fs.readdir(activityDir)).sort();
@@ -91,13 +91,12 @@ test('whole flow on a Korean-path club folder', async () => {
       expect(res.ok, `${method} ${url} → ${res.status}`).toBe(true);
       return res.json() as Promise<T>;
     };
-    await api('PUT', '/api/config', { clubRoot });
-    const activityApi = `/api/activities/${encodeURIComponent(ACTIVITY)}`;
+    const folder = await api<{ id: string }>('POST', '/api/folders', { path: activityDir });
+    const activityApi = `/api/activities/${folder.id}`;
 
     browser = await launchBrowser();
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    await page.goto(base);
-    await page.getByRole('button', { name: new RegExp('베르힐 영종 CC') }).click();
+    await page.goto(`${base}/#/${folder.id}`);
     await page.getByText('왼쪽에서 사진을 끌어다 놓거나, 여기를 눌러 글을 쓰세요.').waitFor();
     const saveButton = page.getByRole('button', { name: '긴 이미지로 저장' });
     expect(await saveButton.isDisabled()).toBe(true);
@@ -207,7 +206,7 @@ test('sequence cuts from a video: strip, story, title, saved image and untouched
   let app: FastifyInstance | undefined;
   let browser: Browser | undefined;
   try {
-    const { activityDir, clubRoot } = club.roots;
+    const { activityDir } = club.roots;
     // 휴대폰 세로 영상(HEVC 180×320, 90프레임), 프레임마다 번호 표식
     await makeVideo(activityDir, { name: VIDEO_NAME, width: 180, height: 320, frames: 90, mark: true, draw: () => ({}) });
     const before = await snapshot(activityDir);
@@ -218,13 +217,13 @@ test('sequence cuts from a video: strip, story, title, saved image and untouched
     app = await buildApp({ webRoot, pollMs: 100 });
     await app.listen({ host: '127.0.0.1', port: 0 });
     const base = `http://127.0.0.1:${(app.server.address() as net.AddressInfo).port}`;
-    const put = await fetch(`${base}/api/config`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clubRoot }) });
+    const put = await fetch(`${base}/api/folders`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: activityDir }) });
     expect(put.ok).toBe(true);
+    const folderHash = `#/${((await put.json()) as { id: string }).id}`;
 
     browser = await launchBrowser();
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    await page.goto(base);
-    await page.getByRole('button', { name: new RegExp('베르힐 영종 CC') }).click();
+    await page.goto(`${base}/${folderHash}`);
     await page.getByText('왼쪽에서 사진을 끌어다 놓거나, 여기를 눌러 글을 쓰세요.').waitFor();
 
     // 영상 칸을 누르면 필름 띠가 열리고 표시가 다섯 개다
@@ -318,7 +317,7 @@ test('an animated gif between two photo bundles: split paper, three files in ord
   let app: FastifyInstance | undefined;
   let browser: Browser | undefined;
   try {
-    const { activityDir, clubRoot } = club.roots;
+    const { activityDir } = club.roots;
     await makeVideo(activityDir, { name: VIDEO_NAME, width: 180, height: 320, frames: 90, mark: true, draw: () => ({}) });
     const before = await snapshot(activityDir);
     const namesBefore = (await fs.readdir(activityDir)).sort();
@@ -328,13 +327,13 @@ test('an animated gif between two photo bundles: split paper, three files in ord
     app = await buildApp({ webRoot, pollMs: 100 });
     await app.listen({ host: '127.0.0.1', port: 0 });
     const base = `http://127.0.0.1:${(app.server.address() as net.AddressInfo).port}`;
-    const put = await fetch(`${base}/api/config`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clubRoot }) });
+    const put = await fetch(`${base}/api/folders`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: activityDir }) });
     expect(put.ok).toBe(true);
+    const folderHash = `#/${((await put.json()) as { id: string }).id}`;
 
     browser = await launchBrowser();
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    await page.goto(base);
-    await page.getByRole('button', { name: new RegExp('베르힐 영종 CC') }).click();
+    await page.goto(`${base}/${folderHash}`);
     await page.getByText('왼쪽에서 사진을 끌어다 놓거나, 여기를 눌러 글을 쓰세요.').waitFor();
     const sections = page.locator('.paper .story > section[data-block-id]');
 

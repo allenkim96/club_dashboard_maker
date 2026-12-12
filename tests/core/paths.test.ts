@@ -26,7 +26,7 @@ test('tool/output dir names', () => {
 test('allows tool dirs, refuses originals', () => {
   assertWritable(path.join(toolDir(roots.activityDir), 'story.json'), roots);
   assertWritable(path.join(toolDir(roots.activityDir), 'sub', 'x.json'), roots);
-  assertWritable(path.join(clubToolDir(roots.clubRoot), 'club.json'), roots);
+  expect(() => assertWritable(path.join(clubToolDir(roots.clubRoot), 'club.json'), roots)).toThrow(PathError); // 옛 동호회 도구 폴더 규칙은 없다
   assertWritable(path.join(userDir(), 'settings.json'), roots);
   expect(() => assertWritable(path.join(roots.activityDir, '20260508_170619.jpg'), roots)).toThrow(PathError);
   expect(() => assertWritable(path.join(outputDir(roots.activityDir), '300야드 베르힐 영종.docx'), roots)).toThrow(PathError);

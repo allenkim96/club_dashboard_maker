@@ -1,8 +1,9 @@
 /**
- * 화면을 눈으로 확인할 때 쓰는 버릴 동호회 폴더를 OS 임시 폴더에 만든다(실제 폴더는 건드리지 않는다).
+ * 화면을 눈으로 확인할 때 쓰는 버릴 사진 폴더 둘을 OS 임시 폴더에 만든다(실제 폴더는 건드리지 않는다).
  * 활동 폴더 두 개, 서로 다른 모양(가로·세로·EXIF로 돌린 사진)의 사진 14장, 시험용 영상 두 개(ffmpeg으로 만든다):
  * 회전 정보가 붙은 세로 영상(한 번 크게 움직인다)과 가로 영상(두 번 움직인다).
- * 사진마다 큰 번호를 그려 구별한다. 실행: npx tsx scripts/demo-club.ts → 동호회 폴더 경로를 출력한다.
+ * 사진마다 큰 번호를 그려 구별한다. 실행: npx tsx scripts/demo-club.ts → 활동 폴더 두 곳의 경로를 한 줄씩 출력한다.
+ * 도구의 시작 화면에 이 경로를 붙여 넣어 연다(이 스크립트는 사용자의 최근 목록을 건드리지 않는다).
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -74,7 +75,8 @@ async function main(): Promise<void> {
     name: 'VID_20260524_084800.mp4', width: 960, height: 540, frames: 240,
     draw: (i) => ({ box: { x: 40 + (i < 120 ? sweep(i, 50, 25, 960) : 800 - sweep(i, 150, 25, 960)), y: 190, w: 120, h: 160 } }),
   });
-  console.log(roots.clubRoot);
+  console.log(first);
+  console.log(second);
 }
 
 main().catch((e) => {

@@ -1,9 +1,14 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { assertWritable, clubToolDir, userDir } from './paths';
+import { listActivities, PHOTO_EXT, VIDEO_EXT } from './library';
+import { assertWritable, clubToolDir, toolDir, userDir } from './paths';
 
-export type UserConfig = { clubRoot: string | null };
+/** 최근에 연 폴더 하나. id와 이름은 경로에서 정해지므로 적어 두지 않는다. */
+export type RecentEntry = { path: string; openedAt: number };
+/** recent: 최근 것이 먼저(최대 RECENT_MAX개). */
+export type UserConfig = { recent: RecentEntry[] };
 export type ClubData = { members: string[] }; // 옛 club.json의 logo 필드는 읽지 않는다
+export const RECENT_MAX = 20;
 
 async function readJson(file: string): Promise<unknown> {
   try {
@@ -13,31 +18,88 @@ async function readJson(file: string): Promise<unknown> {
   }
 }
 
-async function writeJson(file: string, roots: { clubRoot: string; activityDir: string }, value: unknown): Promise<void> {
-  assertWritable(file, roots);
+async function writeJson(file: string, value: unknown): Promise<void> {
+  // 도구 설정 폴더는 늘 쓸 수 있는 곳이다.
+  assertWritable(file, { clubRoot: userDir(), activityDir: userDir() });
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(file, JSON.stringify(value, null, 2), 'utf8');
 }
 
-const userRoots = () => ({ clubRoot: userDir(), activityDir: userDir() });
-const clubRoots = (clubRoot: string) => ({ clubRoot, activityDir: clubRoot });
+const configFile = () => path.join(userDir(), 'config.json');
+const clubFile = () => path.join(userDir(), 'club.json');
+
+function parseMembers(v: unknown): string[] | null {
+  const members = (v as { members?: unknown } | undefined)?.members;
+  return Array.isArray(members) && members.every((m) => typeof m === 'string') ? (members as string[]) : null;
+}
+
+function parseRecent(v: unknown): RecentEntry[] {
+  if (!Array.isArray(v)) return [];
+  const out: RecentEntry[] = [];
+  for (const e of v as Array<{ path?: unknown; openedAt?: unknown } | null>) {
+    if (e && typeof e.path === 'string' && e.path !== '') {
+      out.push({ path: e.path, openedAt: typeof e.openedAt === 'number' && Number.isFinite(e.openedAt) ? e.openedAt : 0 });
+    }
+  }
+  return out.slice(0, RECENT_MAX);
+}
+
+const exists = (p: string) => fs.access(p).then(() => true, () => false);
+
+/**
+ * 옛 설정(clubRoot)을 한 번 옮긴다. 옛 폴더에는 아무것도 쓰지 않는다(읽기만 한다).
+ * 회원 이름: 도구 설정 폴더에 club.json이 없을 때만 옛 `_등록도구\club.json`에서 옮긴다.
+ * 최근 목록: 만들던 활동(등록\_도구\story.json이 있는 하위 폴더)과, 사진·영상이 바로 든 옛 폴더 자신.
+ */
+async function migrateOldClubRoot(oldRoot: string): Promise<RecentEntry[]> {
+  const root = path.resolve(oldRoot);
+  if (!(await exists(clubFile()))) {
+    const members = parseMembers(await readJson(path.join(clubToolDir(root), 'club.json')));
+    if (members) await writeJson(clubFile(), { members });
+  }
+  const found: RecentEntry[] = [];
+  const now = Date.now();
+  const storyTime = async (dir: string) => (await fs.stat(path.join(toolDir(dir), 'story.json')).catch(() => null))?.mtimeMs ?? null;
+  const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => null);
+  if (!entries) return [];
+  if (entries.some((e) => e.isFile() && (PHOTO_EXT.has(path.extname(e.name).toLowerCase()) || VIDEO_EXT.has(path.extname(e.name).toLowerCase())))) {
+    found.push({ path: root, openedAt: now });
+  }
+  for (const a of await listActivities(root).catch(() => [])) {
+    if (!a.hasStory) continue;
+    found.push({ path: path.resolve(a.dir), openedAt: Math.min(now, Math.round((await storyTime(a.dir)) ?? now)) });
+  }
+  found.sort((x, y) => y.openedAt - x.openedAt);
+  return found.slice(0, RECENT_MAX);
+}
 
 export async function readUserConfig(): Promise<UserConfig> {
-  const v = await readJson(path.join(userDir(), 'config.json'));
-  const root = (v as { clubRoot?: unknown } | undefined)?.clubRoot;
-  return { clubRoot: typeof root === 'string' && root !== '' ? root : null };
+  const v = (await readJson(configFile())) as { recent?: unknown; clubRoot?: unknown } | undefined;
+  if (Array.isArray(v?.recent)) return { recent: parseRecent(v!.recent) };
+  const old = v?.clubRoot;
+  if (typeof old === 'string' && old !== '') {
+    let config: UserConfig;
+    try {
+      config = { recent: await migrateOldClubRoot(old) };
+      await writeUserConfig(config); // clubRoot를 빼고 recent를 적는다 = 옮기기를 마쳤다는 표시
+    } catch {
+      return { recent: [] }; // 옮기지 못하면 다음에 다시 해 본다
+    }
+    return config;
+  }
+  return { recent: [] };
 }
 
 export async function writeUserConfig(c: UserConfig): Promise<void> {
-  await writeJson(path.join(userDir(), 'config.json'), userRoots(), { clubRoot: c.clubRoot });
+  await writeJson(configFile(), { recent: c.recent.map((r) => ({ path: r.path, openedAt: r.openedAt })) });
 }
 
-export async function readClub(clubRoot: string): Promise<ClubData> {
-  const v = (await readJson(path.join(clubToolDir(clubRoot), 'club.json'))) as { members?: unknown } | undefined;
-  const members = Array.isArray(v?.members) && v.members.every((m) => typeof m === 'string') ? (v.members as string[]) : [];
-  return { members };
+/** 회원 이름은 동호회 전체에 하나뿐이다: 이 PC의 도구 설정 폴더에 둔다. */
+export async function readClub(): Promise<ClubData> {
+  await readUserConfig(); // 옛 설정이 있으면 먼저 옮긴다(회원 이름도 그때 옮겨 온다)
+  return { members: parseMembers(await readJson(clubFile())) ?? [] };
 }
 
-export async function writeClub(clubRoot: string, d: ClubData): Promise<void> {
-  await writeJson(path.join(clubToolDir(clubRoot), 'club.json'), clubRoots(clubRoot), { members: d.members });
+export async function writeClub(d: ClubData): Promise<void> {
+  await writeJson(clubFile(), { members: d.members });
 }
