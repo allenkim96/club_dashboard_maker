@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { writeUserConfig } from '../../src/core/config';
 import { buildApp } from '../../src/server/app';
 import { emptyStory } from '../../src/core/types';
@@ -104,27 +104,28 @@ describe('history', () => {
 describe('versions', () => {
   test('list, preview, restore (one rev change, undoable), 404s', async () => {
     const { get, post, text, rev } = await setup();
-    await text('a');
-    tick(11 * 60 * 1000);
+    await text('a'); // 빈 문서는 남기지 않는다
     await text('b');
+    tick(11 * 60 * 1000);
+    await text('c');
     const list = (await get('/versions')).json();
     expect(list).toHaveLength(2);
-    expect(list[0]).toEqual({ id: expect.any(String), at: now().toISOString(), reason: 'auto', blocks: 1, photos: 0 });
-    expect(list[1]).toMatchObject({ reason: 'auto', blocks: 0 });
+    expect(list[0]).toEqual({ id: expect.any(String), at: now().toISOString(), reason: 'auto', blocks: 2, photos: 0 });
+    expect(list[1]).toMatchObject({ reason: 'auto', blocks: 1 });
     const preview = await get(`/versions/${list[0].id}`);
     expect(preview.statusCode).toBe(200);
-    expect(preview.json().blocks).toHaveLength(1);
-    expect((await get('/story')).json().blocks).toHaveLength(2); // 미리 보기는 고치지 않는다
+    expect(preview.json().blocks).toHaveLength(2);
+    expect((await get('/story')).json().blocks).toHaveLength(3); // 미리 보기는 고치지 않는다
 
     const r0 = await rev();
     tick();
     const restored = await post(`/versions/${list[0].id}/restore`);
     expect(restored.statusCode).toBe(200);
-    expect(restored.json().blocks).toHaveLength(1);
+    expect(restored.json().blocks).toHaveLength(2);
     expect(restored.json().rev).toBe(r0 + 1);
-    expect((await get('/versions')).json()[0]).toMatchObject({ reason: 'restore', blocks: 2 });
+    expect((await get('/versions')).json()[0]).toMatchObject({ reason: 'restore', blocks: 3 });
     expect((await get('/history')).json().undo[0].label).toBe('12월 12일 14:11 버전으로 되돌림');
-    expect((await post('/undo')).json().blocks).toHaveLength(2);
+    expect((await post('/undo')).json().blocks).toHaveLength(3);
 
     const storyBefore = (await get('/story')).json();
     for (const id of ['nope', '20261212T000000000Z', '%2e%2e', '..%2F..%2Fstory', 'story', '%2e%2e%2Fstory']) {
@@ -302,6 +303,50 @@ describe('change notices', () => {
 });
 
 describe('safety', () => {
+  test('a hostile work file whose exports name an original cannot make export overwrite it', async () => {
+    const { c, get, post } = await setup({ photos: [{ name: '빨강.jpg', width: 400, height: 300, color: '#ff0000' }] });
+    const out = path.join(c.roots.activityDir, '등록');
+    await fs.mkdir(out, { recursive: true });
+    const original = path.join(out, '사용자 문서.docx');
+    await fs.writeFile(original, 'the user\'s own document');
+    const before = await fs.readFile(original);
+    const story = {
+      ...emptyStory('사용자 문서'), exports: ['사용자 문서.docx', '사용자 문서.png', '../메모.txt'],
+      blocks: [{ id: 'p', type: 'photos', layout: 'auto', items: [{ id: 'i', src: { root: 'activity', path: '빨강.jpg' }, focus: { x: 0.5, y: 0.5 }, labels: [] }] }],
+    };
+    const content = JSON.stringify({ kind: 'club-post-maker/work', version: 1, savedAt: '', activity: '', story });
+    const loaded = await post('/workfiles/load', { content });
+    expect(loaded.statusCode).toBe(200);
+    expect(loaded.json().exports).toEqual([]); // 지금 문서의 것을 이어 간다
+    const { token } = (await post('/export/prepare')).json();
+    const commit = await post('/export/commit', { token, format: 'png', maxHeight: null });
+    expect(commit.statusCode).toBe(200);
+    expect(commit.json().files).toEqual([path.join(out, '사용자 문서.png')]);
+    expect(await fs.readFile(original)).toEqual(before);
+    expect((await get('/story')).json().exports).toEqual(['사용자 문서.png']);
+  }, 60_000);
+
+  test('a history file that cannot be read answers a Korean sentence and keeps the story', async () => {
+    const { c, get, text } = await setup();
+    await text('a');
+    const historyFile = path.join(c.roots.activityDir, '등록', '_도구', 'story.history.json');
+    const real = fs.readFile.bind(fs);
+    const spy = vi.spyOn(fs, 'readFile').mockImplementation((async (p: unknown, ...rest: unknown[]) => {
+      if (String(p) === historyFile) throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+      return (real as (...a: unknown[]) => Promise<unknown>)(p, ...rest);
+    }) as typeof fs.readFile);
+    try {
+      const res = await text('b');
+      expect(res.statusCode).toBe(503);
+      expect(res.json()).toEqual({ error: '작업 기록을 읽지 못했습니다. 잠시 뒤 다시 시도하세요.' });
+      expect((await get('/history')).statusCode).toBe(503);
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await get('/story')).json().blocks).toHaveLength(1);
+    expect((await get('/history')).json().undo).toHaveLength(1);
+  });
+
   test('nothing is written outside 등록\\_도구 and 등록\\작업 파일', async () => {
     const { c, get, post, text } = await setup({ photos: [{ name: '빨강.jpg', width: 40, height: 30, color: '#ff0000' }] });
     await fs.mkdir(path.join(c.roots.activityDir, '등록'), { recursive: true });

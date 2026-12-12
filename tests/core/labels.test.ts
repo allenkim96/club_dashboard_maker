@@ -20,6 +20,8 @@ const overlay = (text: string) => ({ text, color: 'auto', size: 34 });
 test.each<[Command, string]>([
   [{ type: 'insertPhotos', at: 0, photos: [photo, photo, photo] }, '사진 3장 넣음'],
   [{ type: 'addPhotosToBlock', blockId: 'p', photos: [photo] }, '묶음에 사진 1장 더함'],
+  [{ type: 'addPhotosToBlock', blockId: 'p', photos: [photo, photo] }, '묶음에 사진 2장 더함'],
+  [{ type: 'addPhotosToBlock', blockId: 'p', photos: [photo, photo, photo] }, '사진 3장 더함'], // 넘친 한 장은 새 묶음이 된다
   [{ type: 'insertSequence', at: 0, video: ref('v.mp4'), cuts: [] }, '연속 컷 넣음'],
   [{ type: 'setSequenceCuts', blockId: 's', cuts: [] }, '연속 컷 바꿈'],
   [{ type: 'insertGif', at: 0, gif: { video: ref('v.mp4'), from: 0, to: 1, speed: 1, src: ref('x'), width: 1, height: 1, bytes: 1 } }, '움짤 넣음'],

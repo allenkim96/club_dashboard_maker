@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { RefusedError } from '../../src/core/errors';
 import { workFilesDir, type Roots } from '../../src/core/paths';
 import { StoryStore, StoryVersionError } from '../../src/core/store';
@@ -87,6 +87,85 @@ test('parse: broken JSON, not a work file, newer tool, bad story', () => {
   const tooBig = file({ pad: 'x'.repeat(WORK_CONTENT_LIMIT) });
   expect(() => parseWorkFile(tooBig, roots)).toThrow(RefusedError);
   expect(WORK_CONTENT_LIMIT).toBe(5 * 1024 * 1024);
+});
+
+test('parse: a leading BOM is ignored, by content and by name', async () => {
+  expect(parseWorkFile(`\uFEFF${file()}`, roots).activity).toBe(activity());
+  const dir = workFilesDir(roots.activityDir);
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, '메모장.cpm.json'), `\uFEFF${file()}`, 'utf8');
+  expect(parseWorkFile(await readWorkFileByName(roots, '메모장'), roots).activity).toBe(activity());
+  expect((await listWorkFiles(roots)).files.map((f) => f.name)).toEqual(['메모장']);
+  await expect(writeWorkFile(roots, store, '메모장', true, now)).resolves.toBe(path.join(dir, '메모장.cpm.json'));
+});
+
+const photosBlock = (id: string, items: { id: string; labels?: unknown[]; focus?: { x: number; y: number }; title?: unknown }[], extra: Record<string, unknown> = {}) => ({
+  id, type: 'photos', layout: 'auto', ...extra,
+  items: items.map((it) => ({ src: { root: 'activity', path: '빨강.jpg' }, focus: { x: 0.5, y: 0.5 }, labels: [], ...it })),
+});
+const label = (id: string, over: Record<string, unknown> = {}) => ({ id, text: 'a', x: 0.5, y: 0.5, rotate: 0, color: '#fff', size: 34, ...over });
+const withBlocks = (blocks: unknown[]) => file({ story: { ...emptyStory('t'), blocks } });
+
+test('parse: duplicate block, item or label ids are refused as broken', () => {
+  const cases = [
+    [photosBlock('p', [{ id: 'i' }]), { id: 'p', type: 'text', paragraphs: ['a'] }],
+    [photosBlock('p', [{ id: 'i' }, { id: 'i' }])],
+    [photosBlock('p', [{ id: 'i' }]), photosBlock('q', [{ id: 'i' }])],
+    [photosBlock('p', [{ id: 'i', labels: [label('l'), label('l')] }])],
+    [photosBlock('p', [{ id: 'i', labels: [label('l')] }, { id: 'j', labels: [label('l')] }])],
+    [{ id: 's', type: 'sequence', video: { root: 'activity', path: 'v.mp4' }, cuts: [1, 2, 3, 3].map((k) => ({ id: `c${k}`, src: { root: 'activity', path: `등록/_도구/컷/${k}.jpg` }, t: k })) }],
+  ];
+  for (const blocks of cases) expect(() => parseWorkFile(withBlocks(blocks), roots), JSON.stringify(blocks)).toThrow('파일이 깨져서 읽을 수 없습니다');
+  expect(parseWorkFile(withBlocks([photosBlock('p', [{ id: 'i', labels: [label('l')] }, { id: 'j', labels: [label('m')] }])]), roots).story.blocks).toHaveLength(1);
+});
+
+test('parse: values a command would never produce are refused as broken, nothing is clamped', () => {
+  const overlay = (size: number) => ({ text: '제목', color: 'auto', size });
+  const cut = (k: number) => ({ id: `c${k}`, src: { root: 'activity', path: `등록/_도구/컷/${k}.jpg` }, t: k });
+  const seq = (n: number) => ({ id: 's', type: 'sequence', video: { root: 'activity', path: 'v.mp4' }, cuts: Array.from({ length: n }, (_, k) => cut(k)) });
+  const gif = (over: Record<string, unknown>) => ({
+    id: 'g', type: 'gif', video: { root: 'activity', path: 'v.mp4' }, from: 0, to: 29, speed: 1,
+    src: { root: 'activity', path: '등록/_도구/움짤/a.gif' }, width: 360, height: 640, bytes: 1000, ...over,
+  });
+  const bad = [
+    [photosBlock('p', [1, 2, 3, 4, 5].map((k) => ({ id: `i${k}` })))],
+    [photosBlock('p', [])],
+    [photosBlock('p', [{ id: 'i', focus: { x: 1.5, y: 0.5 } }])],
+    [photosBlock('p', [{ id: 'i', title: overlay(500) }])],
+    [photosBlock('p', [{ id: 'i' }], { title: overlay(2) })],
+    [photosBlock('p', [{ id: 'i', labels: [label('l', { size: 999 })] }])],
+    [photosBlock('p', [{ id: 'i', labels: [label('l', { x: -1 })] }])],
+    [photosBlock('p', [{ id: 'i', labels: [label('l', { rotate: 90 })] }])],
+    [seq(3)],
+    [seq(7)],
+    [gif({ from: 30, to: 29 })],
+    [gif({ src: { root: 'activity', path: '빨강.jpg' } })],
+    [gif({ bytes: 0 })],
+    [{ id: 't', type: 'text', paragraphs: [] }],
+  ];
+  for (const blocks of bad) expect(() => parseWorkFile(withBlocks(blocks), roots), JSON.stringify(blocks)).toThrow('파일이 깨져서 읽을 수 없습니다');
+  const good = [
+    photosBlock('p', [1, 2, 3, 4].map((k) => ({ id: `i${k}`, focus: { x: 0, y: 1 }, labels: [label(`l${k}`, { x: 0, y: 1, rotate: -45, size: 8 })] })), { title: overlay(200) }),
+    seq(4), seq(6), gif({}), { id: 't', type: 'text', paragraphs: ['글'] }, { id: 'l', type: 'logo' },
+  ].map((b, k) => ({ ...b, id: `b${k}`, ...(b.type === 'sequence' ? { cuts: (b as ReturnType<typeof seq>).cuts.map((c) => ({ ...c, id: `${k}${c.id}` })) } : {}) }));
+  expect(parseWorkFile(withBlocks(good), roots).story.blocks).toHaveLength(6);
+});
+
+test('a work file whose rename fails leaves the target unchanged and no temp file', async () => {
+  const p = await writeWorkFile(roots, store, '그대로', false, now);
+  const before = await fs.readFile(p, 'utf8');
+  await store.apply({ type: 'insertText', at: 0, text: '바뀜' });
+  const rename = vi.spyOn(fs, 'rename').mockRejectedValue(Object.assign(new Error('EIO: i/o error, rename'), { code: 'EIO' }));
+  try {
+    await expect(writeWorkFile(roots, store, '그대로', true, now)).rejects.toThrow('EIO');
+    await expect(writeWorkFile(roots, store, '새 이름', false, now)).rejects.toThrow('EIO');
+  } finally {
+    rename.mockRestore();
+  }
+  expect(await fs.readFile(p, 'utf8')).toBe(before);
+  expect(await fs.readdir(workFilesDir(roots.activityDir))).toEqual(['그대로.cpm.json']);
+  const tool = await fs.readdir(path.join(roots.activityDir, '등록', '_도구'));
+  expect(tool.filter((n) => n.endsWith('.tmp'))).toEqual([]);
 });
 
 test('parse: asset paths outside the activity or club folder are refused', () => {

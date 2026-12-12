@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { assetKey } from '../render/StoryView';
 import { indexAssets } from './assetIndex';
+import { storyFault } from './commands';
 import { RefusedError } from './errors';
 import { readGifFile } from './export';
 import { listAssets } from './library';
@@ -64,6 +65,9 @@ export function workFileName(raw: string): string {
   return name.replace(RESERVED, '$1_');
 }
 
+/** 메모장 등이 앞에 붙이는 BOM을 뗀다. */
+const stripBom = (text: string) => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** 문서가 가리키는 모든 파일: 사진, 연속 컷의 영상과 컷, 움짤의 영상과 GIF. */
@@ -85,7 +89,7 @@ export function parseWorkFile(text: string, roots: Roots): ParsedWorkFile {
   if (text.length > WORK_CONTENT_LIMIT) throw new RefusedError(413, TOO_BIG);
   let json: unknown;
   try {
-    json = JSON.parse(text);
+    json = JSON.parse(stripBom(text));
   } catch {
     throw new RefusedError(400, BROKEN);
   }
@@ -98,6 +102,7 @@ export function parseWorkFile(text: string, roots: Roots): ParsedWorkFile {
   if (!parsed.success) throw new RefusedError(400, BROKEN);
   const story = parsed.data;
   if (!Number.isInteger(story.width) || story.width < WIDTH_MIN || story.width > WIDTH_MAX) throw new RefusedError(400, BROKEN);
+  if (storyFault(story) !== null) throw new RefusedError(400, BROKEN); // 고쳐 맞추지 않는다: 파일도 지금 문서도 그대로 남는다
   for (const ref of storyRefs(story)) {
     if (ref.path === '' || ref.path.includes('\0')) throw new RefusedError(400, BROKEN);
     try {
@@ -152,7 +157,7 @@ export async function readWorkFileByName(roots: Roots, name: string): Promise<st
 /** 이 도구가 쓴 작업 파일인가(내용의 kind로 본다). */
 async function isOwnWorkFile(file: string): Promise<boolean> {
   try {
-    const json: unknown = JSON.parse(await readCapped(file));
+    const json: unknown = JSON.parse(stripBom(await readCapped(file)));
     return isObject(json) && json.kind === WORK_KIND;
   } catch {
     return false;

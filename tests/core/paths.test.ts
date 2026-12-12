@@ -46,6 +46,9 @@ test('versions live in the tool folder; work files directly in 등록\\작업 �
   assertWritable(path.join(versionsDir(roots.activityDir), '20261212T052000000Z.json'), roots);
   assertWritable(path.join(workFilesDir(roots.activityDir), '1차 정리.cpm.json'), roots);
   expect(() => assertWritable(workFilesDir(roots.activityDir), roots)).toThrow(PathError);
+  for (const name of ['메모.txt', 'x.cpm.json.tmp', 'x.json', 'cpm.json', '사용자 문서.docx']) {
+    expect(() => assertWritable(path.join(workFilesDir(roots.activityDir), name), roots), name).toThrow(PathError);
+  }
   expect(() => assertWritable(path.join(workFilesDir(roots.activityDir), '하위', 'x.cpm.json'), roots)).toThrow(PathError);
   expect(() => assertWritable(path.join(workFilesDir(roots.activityDir), '..', 'x.cpm.json'), roots)).toThrow(PathError);
   expect(() => assertWritable(path.join(outputDir(roots.activityDir), '작업 파일2', 'x.cpm.json'), roots)).toThrow(PathError);

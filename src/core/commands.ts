@@ -92,7 +92,7 @@ export class CommandError extends Error {
   }
 }
 
-const MAX_PER_BLOCK = 4;
+export const MAX_PER_BLOCK = 4;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const clampInt = (v: number, lo: number, hi: number) => clamp(Math.trunc(v), lo, hi);
@@ -214,6 +214,59 @@ function toGif(gif: GifInput): GifInput {
   if (!isCount(width) || !isCount(height) || !isCount(bytes)) throw new CommandError('움짤 크기가 올바르지 않습니다');
   if (src.root !== 'activity' || !GIF_SRC.test(src.path)) throw new CommandError('움짤 파일이 올바르지 않습니다');
   return { video: { root: video.root, path: video.path }, from, to, speed, src: { root: src.root, path: src.path }, width, height, bytes };
+}
+
+/**
+ * 명령으로는 만들어지지 않는 문서인가(밖에서 온 작업 파일을 검사한다). 고쳐 맞추지 않고 알리기만 한다:
+ * 겹치는 id(블록, 사진·컷, 사진 위 글자), 4장보다 많거나 빈 사진 묶음, 0~1 밖의 보이는 부분·글자 자리,
+ * ±45도 밖의 기울기, 글자 크기 범위 밖의 제목·글자, 4~6개가 아닌 컷, 맞지 않는 움짤, 빈 글 블록, 끝이 아닌 로고나 두 개의 로고.
+ */
+export function storyFault(story: Story): string | null {
+  const ids = { block: new Set<string>(), item: new Set<string>(), label: new Set<string>() };
+  const fresh = (kind: keyof typeof ids, id: string) => {
+    if (ids[kind].has(id)) return false;
+    ids[kind].add(id);
+    return true;
+  };
+  const inside = (v: number, lo: number, hi: number) => Number.isFinite(v) && v >= lo && v <= hi;
+  const sizeOk = (t?: Overlay) => t === undefined || inside(t.size, MIN_SIZE, MAX_SIZE);
+  for (const [i, b] of story.blocks.entries()) {
+    if (!fresh('block', b.id)) return `블록 id가 겹칩니다: ${b.id}`;
+    switch (b.type) {
+      case 'photos':
+        if (b.items.length < 1 || b.items.length > MAX_PER_BLOCK) return '사진 묶음의 사진 수';
+        if (!sizeOk(b.title)) return '제목 크기';
+        for (const it of b.items) {
+          if (!fresh('item', it.id)) return `사진 id가 겹칩니다: ${it.id}`;
+          if (!inside(it.focus.x, 0, 1) || !inside(it.focus.y, 0, 1)) return '보이는 부분';
+          if (!sizeOk(it.title)) return '제목 크기';
+          for (const l of it.labels) {
+            if (!fresh('label', l.id)) return `글자 id가 겹칩니다: ${l.id}`;
+            if (!inside(l.x, 0, 1) || !inside(l.y, 0, 1) || !inside(l.rotate, -45, 45) || !inside(l.size, MIN_SIZE, MAX_SIZE)) return '사진 위 글자';
+          }
+        }
+        break;
+      case 'sequence':
+        if (b.cuts.length < MIN_CUTS || b.cuts.length > MAX_CUTS) return '컷 수';
+        if (!sizeOk(b.title)) return '제목 크기';
+        for (const c of b.cuts) if (!fresh('item', c.id)) return `컷 id가 겹칩니다: ${c.id}`;
+        break;
+      case 'gif':
+        try {
+          toGif(b);
+        } catch {
+          return '움짤';
+        }
+        break;
+      case 'text':
+        if (b.paragraphs.length === 0) return '빈 글';
+        break;
+      case 'logo':
+        if (i !== story.blocks.length - 1) return '로고 자리';
+        break;
+    }
+  }
+  return null;
 }
 
 function splitParagraphs(text: string): string[] {

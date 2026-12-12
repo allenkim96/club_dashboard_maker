@@ -73,8 +73,9 @@ export function assertWritable(absPath: string, roots: Roots, story?: Story): vo
   const target = path.resolve(absPath);
   const always = [toolDir(roots.activityDir), clubToolDir(roots.clubRoot), userDir()];
   if (always.some((dir) => isInside(target, dir))) return;
-  // 작업 파일 폴더는 그 바로 아래 파일만(하위 폴더는 아니다). 남의 파일을 덮어쓰지 않는 검사는 workfiles.ts가 한다.
-  if (norm(path.dirname(target)) === norm(workFilesDir(roots.activityDir))) return;
+  // 작업 파일 폴더는 그 바로 아래의 '.cpm.json' 파일만(하위 폴더나 다른 파일은 아니다). 남의 파일을 덮어쓰지 않는 검사는 workfiles.ts가 한다.
+  const base = norm(path.basename(target));
+  if (norm(path.dirname(target)) === norm(workFilesDir(roots.activityDir)) && base.endsWith('.cpm.json') && base.length > '.cpm.json'.length) return;
 
   if (story) {
     const out = outputDir(roots.activityDir);

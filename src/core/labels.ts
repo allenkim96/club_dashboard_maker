@@ -1,3 +1,4 @@
+import { MAX_PER_BLOCK } from './commands';
 import type { LayoutKind, Overlay, Story } from './types';
 
 /**
@@ -48,7 +49,13 @@ function titleLabel(cmd: AnyCommand, before: Story): string {
 
 const LABELS: Record<string, Namer> = {
   insertPhotos: (cmd) => `사진 ${count(cmd.photos)}장 넣음`,
-  addPhotosToBlock: (cmd) => `묶음에 사진 ${count(cmd.photos)}장 더함`,
+  // 묶음에 자리가 모자라면 남은 사진은 같은 일에서 바로 뒤의 새 묶음이 된다: 그때는 '묶음에'라고 하지 않는다.
+  addPhotosToBlock: (cmd, before) => {
+    const block = blockOf(before, cmd.blockId);
+    const room = block?.type === 'photos' ? Math.max(0, MAX_PER_BLOCK - block.items.length) : Infinity;
+    const n = count(cmd.photos);
+    return n > room ? `사진 ${n}장 더함` : `묶음에 사진 ${n}장 더함`;
+  },
   insertSequence: '연속 컷 넣음',
   setSequenceCuts: '연속 컷 바꿈',
   insertGif: '움짤 넣음',
