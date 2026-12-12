@@ -5,12 +5,12 @@ import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { MAX_BUNDLE_HEIGHT, MISSING_ASPECT } from '../../src/core/place';
 import type { Block, Label, PhotoItem, Story } from '../../src/core/types';
-import { DRAG_PX, SNAP_PX, dragMaxY } from '../../src/web/photoDrag';
+import { DRAG_PX, SNAP_PX, dragMaxY, swapMate } from '../../src/web/photoDrag';
 import { B, bundle, photoItem, ref, storyOf } from '../helpers/bundles';
 import { ctxOf, fakeLayout, fig, photoAsset, pull, renderPane } from '../helpers/weblayout';
 
 // 묶음 p: '한 줄' a, b, c (모두 '세로반.jpg' 800×1600 → 칸 (0,0,400,800), (400,0,400,800), (800,0,400,800)). 아래에 글 t1
-const ctx = ctxOf([photoAsset('세로반.jpg', 800, 1600), photoAsset('가로.jpg', 1600, 1200)]);
+const ctx = ctxOf([photoAsset('세로반.jpg', 800, 1600), photoAsset('가로.jpg', 1600, 1200), photoAsset('세로.jpg', 750, 1000), photoAsset('넓은.jpg', 1500, 1000)]);
 const half = (id: string, over: Partial<PhotoItem> = {}) => photoItem(id, { src: ref('세로반.jpg'), ...over });
 const text = (id: string, line = '베르힐 첫 홀'): Block => ({ id, type: 'text', paragraphs: [line] });
 
@@ -125,11 +125,16 @@ describe('dragging a photo inside its bundle', () => {
     expect(run).toHaveBeenCalledTimes(1);
     expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'setItemBox', box: { x: 400, y: 300, w: 400, h: 800 } }));
     await settle();
-    // 빠르게 c 안까지 끌어도 c의 가장자리에 붙어 멈춘다: 시작 자리 그대로라 보내지 않는다
-    pull(fig('b'), [500, 100], [[1100, 100]]);
-    expect(run).toHaveBeenCalledTimes(1);
+    // 빠르게 c 안까지 끌어도 c의 가장자리에 붙어 멈춘다: 시작 자리 그대로라 setItemBox는 없다. 포인터가 c 안이므로 c와 맞바꾼다(설계 9.12, Task 16)
+    pull(fig('b'), [500, 100], [[1100, 100]], { up: false });
+    expect(fig('b').style.left).toBe('400px');
+    up(fig('b'), 1100, 100);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'swapPhotos', a: 'b', b: 'c' }));
+    await settle();
     // 아래로는 끌기를 시작할 때의 묶음 높이(800)까지만 간다: 위 끝이 800에서 멈춘다(설계 9.2)
     pull(fig('b'), [500, 100], [[500, 5000]]);
+    expect(run).toHaveBeenCalledTimes(3);
     expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ box: { x: 400, y: 800, w: 400, h: 800 } }));
     await settle();
   });
@@ -594,5 +599,126 @@ describe('dragging a photo inside its bundle', () => {
     const gif = document.querySelector('section[data-block-type="gif"] > *') as HTMLElement;
     pull(gif, [600, 1500], [[600, 1800]]);
     expect(third.run).not.toHaveBeenCalled();
+  });
+});
+
+const mark = () => document.querySelector('.mark-drop') as HTMLElement | null;
+
+describe('swapMate', () => {
+  test('swapMate', () => {
+    const r = [B(0, 0, 400, 800), B(400, 0, 400, 800), B(800, 0, 400, 800)];
+    expect(swapMate(r, 1, r[1]!, { x: 500, y: 100 })).toBeNull(); // 끄는 사진 안
+    expect(swapMate(r, 1, r[1]!, { x: 850, y: 100 })).toBe(2);
+    expect(swapMate(r, 1, r[1]!, { x: 850, y: 900 })).toBeNull(); // 빈 곳
+    // 끄는 사진이 지금 있는 칸(live) 안이면 그 아래의 이웃 칸이어도 짝이 아니다
+    expect(swapMate(r, 1, B(600, 0, 400, 800), { x: 850, y: 100 })).toBeNull();
+    // 칸의 오른쪽·아래 끝은 칸 밖이다(맞닿은 이웃의 칸이 아니라)
+    expect(swapMate(r, 1, r[1]!, { x: 800, y: 100 })).toBe(2);
+    expect(swapMate(r, 0, r[0]!, { x: 400, y: 100 })).toBe(1);
+  });
+});
+
+describe('swapping by dragging onto a neighbour', () => {
+  test('blocked, then the pointer over the neighbour: a mate appears, and releasing there sends one swapPhotos and no setItemBox', async () => {
+    const { run } = renderPane(rowStory(), B_SELECTED, ctx);
+    expect(mark()).toBeNull();
+    pull(fig('b'), [500, 100], [[850, 100]], { up: false });
+    // b는 c에 막혀 시작 자리에 있다. 짝 c의 칸에 틀과 글이 뜨고, b는 흐려진다
+    expect(fig('b').style.left).toBe('400px');
+    expect(fig('b').style.top).toBe('0px');
+    expect(fig('b').classList.contains('is-leaving')).toBe(true);
+    expect(fig('c').classList.contains('is-leaving')).toBe(false);
+    expect(mark()).not.toBeNull();
+    expect(mark()!.textContent).toBe('자리 바꾸기');
+    expect([mark()!.style.left, mark()!.style.top, mark()!.style.width, mark()!.style.height]).toEqual(['800px', '0px', '400px', '800px']);
+    expect(guide()).toBeNull();
+    expect(run).not.toHaveBeenCalled();
+    up(fig('b'), 850, 100);
+    fireEvent.click(fig('b'));
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith({ type: 'swapPhotos', blockId: 'p', a: 'b', b: 'c', aspects: { a: 0.5, b: 0.5, c: 0.5 } });
+    expect(mark()).toBeNull();
+    expect(fig('b').classList.contains('is-leaving')).toBe(false);
+    await settle();
+  });
+
+  test('leaving the mate continues the drag; releasing off it sends setItemBox', async () => {
+    const { run } = renderPane(rowStory(), B_SELECTED, ctx);
+    pull(fig('b'), [500, 100], [[850, 100]], { up: false });
+    expect(mark()).not.toBeNull();
+    fireEvent.pointerMove(fig('b'), { pointerId: 1, buttons: 1, clientX: 500, clientY: 400 });
+    expect(mark()).toBeNull();
+    expect(fig('b').classList.contains('is-leaving')).toBe(false);
+    expect(fig('b').style.top).toBe('300px');
+    up(fig('b'), 500, 400);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ type: 'setItemBox', itemId: 'b', box: { x: 400, y: 300, w: 400, h: 800 } }));
+    await settle();
+  });
+
+  test('a pair whose swap would look the same gets no frame', async () => {
+    // 큰 사진+아래: L2가 위에 크게, P1·P3가 아래에 나란히. P1과 L2를 맞바꿔도 보이는 순서가 같다
+    const big = storyOf(bundle('p', [photoItem('P1', { src: ref('세로.jpg') }), photoItem('L2', { src: ref('넓은.jpg') }), photoItem('P3', { src: ref('세로.jpg') })], 'bigTop'));
+    const { run } = renderPane(big, null, ctx);
+    expect(document.querySelector('figure[data-item-id="L2"]')).not.toBeNull();
+    pull(fig('P1'), [300, 1000], [[300, 100]], { up: false });
+    expect(mark()).toBeNull();
+    expect(fig('P1').classList.contains('is-leaving')).toBe(false);
+    up(fig('P1'), 300, 100);
+    expect(run).not.toHaveBeenCalled();
+    // P1을 P3 위로는 보이는 순서가 달라진다: 틀이 뜬다
+    pull(fig('P1'), [300, 1000], [[900, 1000]], { up: false });
+    expect(mark()).not.toBeNull();
+    up(fig('P1'), 900, 1000);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0]![0]).toMatchObject({ type: 'swapPhotos', a: 'P1', b: 'P3' });
+    await settle();
+  });
+
+  test('in a free bundle the mate is offered and swapPhotos is sent', async () => {
+    const { run } = renderPane(freeStory(), B_SELECTED, ctx);
+    pull(fig('b'), [500, 500], [[150, 150]], { up: false });
+    expect(fig('b').style.left).toBe('400px'); // 시작 자리
+    expect(fig('b').style.top).toBe('400px');
+    expect(mark()!.textContent).toBe('자리 바꾸기');
+    expect([mark()!.style.left, mark()!.style.top, mark()!.style.width, mark()!.style.height]).toEqual(['0px', '0px', '300px', '300px']);
+    up(fig('b'), 150, 150);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith({ type: 'swapPhotos', blockId: 'p', a: 'b', b: 'a', aspects: { a: 0.5, b: 0.5 } });
+    await settle();
+  });
+
+  test('Esc, a lost pointer or a changed story during the mate state clear the frame and send nothing', async () => {
+    const { run, show } = renderPane(rowStory(), B_SELECTED, ctx);
+    const watch = watchWindow();
+    pull(fig('b'), [500, 100], [[850, 100]], { up: false });
+    expect(mark()).not.toBeNull();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(mark()).toBeNull();
+    expect(fig('b').classList.contains('is-leaving')).toBe(false);
+    up(document.body, 850, 100);
+    pull(fig('b'), [500, 100], [[850, 100]], { up: false });
+    fireEvent.pointerCancel(fig('b'), { pointerId: 1 });
+    expect(mark()).toBeNull();
+    pull(fig('b'), [500, 100], [[850, 100]], { up: false });
+    expect(() => show(storyOf(bundle('p', [half('a'), half('c')], 'row'), text('t1')))).not.toThrow();
+    expect(mark()).toBeNull();
+    expect(run).not.toHaveBeenCalled();
+    cleanup();
+    expect(watch.leftover().filter((t) => t !== 'click')).toEqual([]);
+    await settle();
+  });
+
+  test('a mate that went away with the drag leaves the figure fully drawn: no is-leaving stays after release', async () => {
+    renderPane(rowStory(), B_SELECTED, ctx);
+    pull(fig('b'), [500, 100], [[850, 100]]);
+    expect(document.querySelector('.is-leaving')).toBeNull();
+    await settle();
+  });
+
+  test('the frame and the leaving look are styled: dashed pick outline, 40% opacity, none of it clickable', () => {
+    const css = readFileSync(path.resolve('src/web/app.css'), 'utf8');
+    expect(/\.paper figure\.is-leaving\s*\{[^}]*opacity:\s*0\.4/.test(css)).toBe(true);
+    expect(/\.mark-drop\.mark-swap\s*\{/.test(css)).toBe(true);
   });
 });

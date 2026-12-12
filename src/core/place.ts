@@ -306,6 +306,25 @@ export function orderAfter(block: PhotosBlock, aspects: number[], width: number,
   return after.every((id, i) => id === seen[i]) ? null : next;
 }
 
+/**
+ * 두 사진 a, b를 맞바꾸면 화면에 달라지는가(설계 9.12). 직접 놓은 묶음은 칸이 서로 옮겨 가므로 늘 그렇다.
+ * 템플릿 묶음은 items에서 두 자리(와 비율)를 맞바꾼 묶음의 보이는 순서(readingOrder)가 지금과 다를 때만 그렇다(큰 사진+아래의 경우 같다).
+ * 같은 사진이거나 묶음에 없는 사진이면 false. aspects: items 순서의 돌리기 전 비율(safeAspect로 읽는다). swapPhotos 명령과 화면이 함께 쓴다.
+ */
+export function swapChangesOrder(block: PhotosBlock, aspects: number[], width: number, a: string, b: string): boolean {
+  const i = block.items.findIndex((it) => it.id === a);
+  const j = block.items.findIndex((it) => it.id === b);
+  if (i < 0 || j < 0 || i === j) return false;
+  if (isFree(block)) return true;
+  const safe = block.items.map((_, k) => safeAspect(aspects[k]));
+  const visible = (blk: PhotosBlock, asp: number[]) => readingOrder(bundleGeometry(blk, asp, width).rects).map((k) => blk.items[k]!.id);
+  const seen = visible(block, safe);
+  const items = block.items.slice();
+  [items[i], items[j]] = [items[j]!, items[i]!];
+  [safe[i], safe[j]] = [safe[j]!, safe[i]!];
+  return visible({ ...block, items }, safe).some((id, k) => id !== seen[k]);
+}
+
 // ---------- 묶음 안에서 옮기기(설계 7.3, 7.5) ----------
 
 /**

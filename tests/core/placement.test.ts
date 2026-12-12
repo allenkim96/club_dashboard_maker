@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { applyCommand, CommandError, CommandSchema, storyFault, type Aspects, type Command } from '../../src/core/commands';
-import { bundleGeometry, isFree, repairBoxes } from '../../src/core/place';
+import { bundleGeometry, isFree, repairBoxes, swapChangesOrder } from '../../src/core/place';
 import { StorySchema, type Box, type Label, type LayoutKind, type PhotoItem, type PhotosBlock, type Story, type TextBlock } from '../../src/core/types';
 import { B, boxesOf, bundle, freeBundle, ids, photoItem, ref, storyOf } from '../helpers/bundles';
 
@@ -413,6 +413,27 @@ describe('swapPhotos', () => {
     const big = storyOf(bundle('p', [photoItem('P1'), photoItem('L2'), photoItem('P3')], 'bigTop'));
     refuse(() => swap(big, 'P1', 'L2', { P1: 0.75, L2: 1.5, P3: 0.75 }), '사진의 순서가 그대로입니다');
     refuse(() => swap(tpl, 'a', 'zzz', A), '사진을 찾을 수 없습니다');
+  });
+});
+
+describe('swapChangesOrder', () => {
+  const big = storyOf(bundle('p', [photoItem('P1'), photoItem('L2'), photoItem('P3')], 'bigTop')).blocks[0] as PhotosBlock;
+  const BA = [0.75, 1.5, 0.75];
+  test('a template swap that leaves the visible order alone is not a change', () => {
+    expect(swapChangesOrder(big, BA, 1200, 'P1', 'L2')).toBe(false);
+    expect(swapChangesOrder(big, BA, 1200, 'L2', 'P1')).toBe(false);
+    expect(swapChangesOrder(big, BA, 1200, 'P1', 'P3')).toBe(true);
+    expect(swapChangesOrder(big, BA, 1200, 'L2', 'P3')).toBe(false);
+  });
+  test('a free bundle always changes; the same or an unknown photo never does', () => {
+    const free = freeBundle('p', { a: B(0, 0, 400, 300), b: B(400, 0, 400, 300) });
+    expect(swapChangesOrder(free, [1, 1], 1200, 'a', 'b')).toBe(true);
+    expect(swapChangesOrder(free, [1, 1], 1200, 'a', 'a')).toBe(false);
+    expect(swapChangesOrder(free, [1, 1], 1200, 'a', 'zzz')).toBe(false);
+  });
+  test('a bad aspect is read like the command does (4/3)', () => {
+    const grid = bundle('p', ['a', 'b', 'c', 'd'].map((i) => photoItem(i)), 'grid');
+    expect(swapChangesOrder(grid, [Number.NaN, 0, -1, 1], 1200, 'a', 'd')).toBe(true);
   });
 });
 

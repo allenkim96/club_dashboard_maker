@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { PhotoInput } from '../core/arrange';
 import { applyCommand, type Aspects, type Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
-import { bundleBottom, bundleBoxes, cleanZoom, cropNudge, cropZoom, guidesOn, moveStep, snapMove, zoomOf, type Guides } from '../core/place';
+import { bundleBottom, bundleBoxes, cleanZoom, cropNudge, cropZoom, guidesOn, moveStep, snapMove, swapChangesOrder, zoomOf, type Guides } from '../core/place';
 import type { AssetRef, Block, GifBlock, Label, PhotoItem, PhotosBlock, SequenceBlock, Story, Turn } from '../core/types';
 import { assetAspect, assetKey, StoryView, type RenderCtx } from '../render/StoryView';
 import { DRAG_TYPE, VIDEO_DRAG_TYPE } from './AssetPane';
@@ -14,7 +14,7 @@ import { Icon } from './Icon';
 import { clampLabelCenter, LabelLayer } from './LabelLayer';
 import { barPosition, TILT } from './fields';
 import { EASE_OUT, flyPhoto, reducedMotion, slideFrom } from './motion';
-import { DRAG_PX, dragMaxY, SNAP_PX } from './photoDrag';
+import { DRAG_PX, dragMaxY, SNAP_PX, swapMate } from './photoDrag';
 import { formatBytes, piecesOf, unsavedIn, type Piece } from './pieces';
 import { Toolbar } from './Toolbar';
 
@@ -89,7 +89,11 @@ type Entry = { kind: 'insert'; at: number } | { kind: 'edit'; blockId: string };
 type LabelMove = Extract<Command, { type: 'updateLabel' }>;
 
 /** 묶음 안에서 끄는 사진(자유 배치 설계 7.3, 9.1) 가운데 화면에 그릴 것: 끄는 사진, 묶음의 종이 위 자리(이야기 px)와 높이, 안내선. */
-type MoveView = { blockId: string; itemId: string; origin: { x: number; y: number }; height: number; guides: Guides };
+type MoveView = {
+  blockId: string; itemId: string; origin: { x: number; y: number }; height: number; guides: Guides;
+  /** 맞바꿀 짝의 칸(묶음 안 이야기 px). 있으면 끄는 사진은 시작 자리로 돌아가 흐려지고 이 칸에 틀이 뜬다(설계 9.12) */
+  mate: Box | null;
+};
 /**
  * 누른 사진 하나의 끌기. 값은 모두 이야기 px(묶음 안), down·last만 화면(client) px.
  * 계획(Task 14)의 이름과의 짝: x0·y0 → down(누른 화면 점; 이야기 px로는 p0), startHeight → maxY(= dragMaxY(시작 때 묶음 높이, h)로
@@ -114,8 +118,14 @@ type PhotoDrag = {
   last: { x: number; y: number; alt: boolean };
   /** 지금까지 받아들인 자리 */
   current: Box;
-  /** 얹어 둔 명령(시작 자리면 null) */
+  /** 얹어 둔 명령(시작 자리면 null). 맞바꿀 짝이 있으면 swapPhotos, 없으면 setItemBox */
   cmd: Command | null;
+  /** 지금 미리 보기로 얹혀 있는 값: 짝이 있는 동안은 null(끄는 사진은 시작 자리에 있고 맞바꾸기는 놓은 뒤에 보인다) */
+  shown: Command | null;
+  /** 시작할 때 보이던 묶음, 그 사진들의 돌리기 전 비율(items 순서), 끄는 사진의 색인: 맞바꿀 짝을 가리는 데 쓴다 */
+  block: PhotosBlock;
+  ratios: number[];
+  index: number;
   moved: boolean;
   frame: number | null;
   stop(): void;
@@ -1036,16 +1046,32 @@ export function StoryPane(props: {
     const want = { ...d.start, x: d.start.x + p.x - d.p0.x, y: d.start.y + p.y - d.p0.y };
     const snapped = alt ? { box: want, guides: NO_GUIDES } : snapMove(d.others, want, d.width, SNAP_PX / k);
     const next = moveStep(d.others, d.current, snapped.box, d.width, { maxY: d.maxY });
-    const guides = guidesOn(next, snapped.guides, d.width);
-    if (!sameBox(next, d.current)) {
-      d.current = next;
-      d.cmd = sameBox(next, d.start) ? null : { type: 'setItemBox', blockId: d.blockId, itemId: d.itemId, box: next, aspects: d.aspects };
-      setDragPreview(d.cmd);
+    d.current = next;
+    // 이웃에 막혀 멈춘 뒤 포인터만 이웃 칸 안으로 넘어가면 그 이웃이 맞바꿀 짝이다(보이는 순서가 달라질 때만). 짝이 있는 동안
+    // 끄는 사진은 시작 자리로 돌아가고 안내선도 없다. 포인터가 짝을 벗어나면 d.current에서 이어 간다(설계 9.12)
+    const at = { x: p.x - d.origin.x, y: p.y - d.origin.y };
+    const found = swapMate(d.boxes, d.index, next, at);
+    const mateIndex = found !== null && swapChangesOrder(d.block, d.ratios, d.width, d.itemId, d.ids[found]!) ? found : null;
+    const was = d.cmd; // 같은 값이면 그 객체를 그대로 둔다: 포인터가 움직일 때마다 미리 보기를 다시 얹지 않게
+    if (mateIndex !== null) {
+      const b = d.ids[mateIndex]!;
+      d.cmd = was?.type === 'swapPhotos' && was.b === b ? was : { type: 'swapPhotos', blockId: d.blockId, a: d.itemId, b, aspects: d.aspects };
+    } else if (sameBox(next, d.start)) {
+      d.cmd = null;
+    } else {
+      d.cmd = was?.type === 'setItemBox' && sameBox(was.box, next) ? was : { type: 'setItemBox', blockId: d.blockId, itemId: d.itemId, box: next, aspects: d.aspects };
     }
-    const height = bundleBottom([...d.others, next]);
-    setMoving((v) => (v && v.guides.x === guides.x && v.guides.y === guides.y && v.height === height
+    const preview = mateIndex === null ? d.cmd : null;
+    if (preview !== d.shown) {
+      d.shown = preview;
+      setDragPreview(preview);
+    }
+    const guides = mateIndex === null ? guidesOn(next, snapped.guides, d.width) : NO_GUIDES;
+    const height = bundleBottom(mateIndex === null ? [...d.others, next] : d.boxes);
+    const mate = mateIndex === null ? null : d.boxes[mateIndex]!;
+    setMoving((v) => (v && v.guides.x === guides.x && v.guides.y === guides.y && v.height === height && v.mate === mate
       ? v
-      : { blockId: d.blockId, itemId: d.itemId, origin: d.origin, height, guides }));
+      : { blockId: d.blockId, itemId: d.itemId, origin: d.origin, height, guides, mate }));
   }
 
   /** 작업 면의 위·아래 끝 가까이에 있으면 굴리며 따라간다(블록 손잡이와 같은 값). 끝에 닿아 더 굴러가지 않으면 멈춘다. */
@@ -1131,7 +1157,7 @@ export function StoryPane(props: {
     setMoving(null);
     if (d.last.alt) guardAlt();
     if (commit && d.cmd) commitAfterPending(d.cmd);
-    else setDragPreview((p) => (p === d.cmd ? null : p));
+    else setDragPreview((p) => (p === d.shown ? null : p));
     if (!commit) swallowClick(d.pointerId);
   }
 
@@ -1169,6 +1195,10 @@ export function StoryPane(props: {
       last: { x: e.clientX, y: e.clientY, alt: e.altKey },
       current: start,
       cmd: null,
+      shown: null,
+      block: shownBlock,
+      ratios: aspectList(shownBlock, ctx.assets),
+      index,
       moved: false,
       frame: null,
       stop: () => {},
@@ -1269,6 +1299,18 @@ export function StoryPane(props: {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [movingKey]);
+
+  // 맞바꿀 짝이 있는 동안(설계 9.12) 끄는 사진은 시작 자리로 돌아가 흐려진다(is-leaving, 불투명도 40%)
+  const leavingKey = moving?.mate ? movingKey : '';
+  useLayoutEffect(() => {
+    if (!moving?.mate) return;
+    const figure = paper.current?.querySelector<HTMLElement>(
+      `section[data-block-id="${CSS.escape(moving.blockId)}"] > .photos > figure[data-item-id="${CSS.escape(moving.itemId)}"]`,
+    );
+    figure?.classList.add('is-leaving');
+    return () => figure?.classList.remove('is-leaving');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leavingKey]);
 
   // ---------- 끌어 놓기 ----------
   /** 종이 위의 어디에 놓이는지: 사진 묶음 가운데면 그 묶음, 가장자리나 글 블록이면 가까운 경계. */
@@ -1416,6 +1458,7 @@ export function StoryPane(props: {
     return outline({ ...b, y: b.y - (above ? g : 0), h: b.h + (above ? g : 0) + (below ? g : 0) });
   })();
   const dropBox = drop?.kind === 'block' ? outline(geo.blocks[drop.blockId]) : undefined;
+  const mateBox = moving?.mate ? outline({ x: moving.origin.x + moving.mate.x, y: moving.origin.y + moving.mate.y, w: moving.mate.w, h: moving.mate.h }) : undefined;
   const lineAt = drop?.kind === 'slot' && drop.index < editable.length ? drop.index : railTarget;
   const editBlock = entry?.kind === 'edit' ? story.blocks.find((b) => b.id === entry.blockId) : undefined;
   const isEmpty = editable.length === 0;
@@ -1627,6 +1670,11 @@ export function StoryPane(props: {
           {dropBox && (
             <div className="mark mark-drop" style={dropBox} aria-hidden="true">
               <span className="mark-note">이 묶음에 더하기</span>
+            </div>
+          )}
+          {mateBox && (
+            <div className="mark mark-drop mark-swap" style={mateBox} aria-hidden="true">
+              <span className="mark-note">자리 바꾸기</span>
             </div>
           )}
           {lineAt !== null && (

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { groupPhotos, type PhotoInput } from './arrange';
-import { bundleBottom, bundleBoxes, bundleGeometry, cleanZoom, fitBox, hits, isFree, MAX_BUNDLE_HEIGHT, orderAfter, placeBelow, readingOrder, repairBoxes, round4, safeAspect, tidyBoxes, turnedAspect, turnedBox } from './place';
+import { bundleBottom, bundleBoxes, cleanZoom, fitBox, hits, isFree, MAX_BUNDLE_HEIGHT, orderAfter, placeBelow, readingOrder, repairBoxes, round4, safeAspect, swapChangesOrder, tidyBoxes, turnedAspect, turnedBox } from './place';
 import {
   docVersion, type AssetRef, type Block, type Box, type GifBlock, type Label, type LayoutKind, type Overlay, type PhotoItem, type PhotosBlock,
   type SequenceBlock, type SequenceCut, type Story, type TextBlock,
@@ -602,14 +602,9 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
         second.box = boxes[i]!;
       } else {
         const aspects = block.items.map((it) => safeAspect(cmd.aspects?.[it.id]));
-        const visible = (b: PhotosBlock, a: number[]) => readingOrder(bundleGeometry(b, a, s.width).rects).map((k) => b.items[k]!.id);
-        const seen = visible(block, aspects);
+        if (!swapChangesOrder(block, aspects, s.width, cmd.a, cmd.b)) throw new CommandError('사진의 순서가 그대로입니다');
         const items = block.items.slice();
-        const swapped = aspects.slice();
         [items[i], items[j]] = [items[j]!, items[i]!];
-        [swapped[i], swapped[j]] = [swapped[j]!, swapped[i]!];
-        const after = visible({ ...block, items }, swapped);
-        if (after.every((id, k) => id === seen[k])) throw new CommandError('사진의 순서가 그대로입니다');
         block.items = items;
       }
       break;
