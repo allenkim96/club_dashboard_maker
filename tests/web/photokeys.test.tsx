@@ -61,6 +61,43 @@ describe('moving and resizing a selected photo with the keys', () => {
     expect(run.mock.calls[0]![0]).toMatchObject({ type: 'setItemBox', box: { x: 30, y: 0, w: 400, h: 300 } });
   });
 
+  test('a held arrow key is announced once, after the burst', async () => {
+    renderPane(twoFree(), A, ctx);
+    const seen: string[] = [];
+    const live = document.querySelector('[data-announce]')!;
+    new MutationObserver(() => seen.push(live.textContent ?? '')).observe(live, { childList: true, characterData: true, subtree: true });
+    for (let i = 0; i < 30; i++) {
+      key('ArrowRight', { repeat: i > 0 });
+      await wait(30);
+    }
+    expect(seen.filter((t) => t !== '')).toEqual([]);
+    await wait(500);
+    expect(seen.filter((t) => t !== '')).toEqual(['왼쪽에서 30, 위에서 0. 폭 400, 높이 300.']);
+  });
+
+  test('the same blocked nudge twice, more than 0.4 s apart, is announced afresh each time', async () => {
+    renderPane(twoFree(), A, ctx);
+    const seen: string[] = [];
+    const live = document.querySelector('[data-announce]')!;
+    new MutationObserver(() => seen.push(live.textContent ?? '')).observe(live, { childList: true, characterData: true, subtree: true });
+    key('ArrowLeft');
+    await wait(500);
+    key('ArrowLeft');
+    await wait(500);
+    expect(seen).toEqual(['묶음 가장자리입니다.', '', '묶음 가장자리입니다.']) // 처음에는 이미 비어 있어 바뀌지 않는다;
+  });
+
+  test('a key on photo A then a key on photo B within 0.4 s sends A\'s value, then B\'s', async () => {
+    const { run, show } = renderPane(twoFree(), A, ctx);
+    key('ArrowRight');
+    show(twoFree(), { blockId: 'p', itemId: 'b' });
+    key('ArrowDown');
+    await wait(400);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run.mock.calls[0]![0]).toMatchObject({ itemId: 'a', box: { x: 1, y: 0 } });
+    expect(run.mock.calls[1]![0]).toMatchObject({ itemId: 'b', box: { x: 600, y: 1 } });
+  });
+
   test('going back to where the burst started sends nothing', async () => {
     const { run } = renderPane(twoFree(), A, ctx);
     key('ArrowRight');
@@ -127,6 +164,10 @@ describe('moving and resizing a selected photo with the keys', () => {
     key('ArrowRight');
     key('ArrowRight');
     key('ArrowDown', { shiftKey: true });
+    await wait(100);
+    expect(said()).toBe(''); // 쉬기 전에는 말하지 않는다
+    await wait(300);
+    await wait(50);
     expect(said()).toBe('왼쪽에서 2, 위에서 10. 폭 400, 높이 300.');
   });
 

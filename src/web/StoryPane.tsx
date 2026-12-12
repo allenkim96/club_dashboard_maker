@@ -55,6 +55,7 @@ const SETTLE_FORGET_MS = 500; // 명령이 답한 뒤 이만큼 지나도 새 �
 const NEAR_PX = 14; // 화면 px: 블록 경계에서 이만큼 안을 가리키면 넣기 자리를 드러낸다
 const NUDGE = 0.01;
 const NUDGE_BIG = 0.05;
+const SAY_DELAY_MS = 40; // 알림 줄을 비운 뒤 다시 채우기까지
 const NUDGE_PX_BIG = 10; // 사진을 키로 옮길 때 Shift와 함께면 걸음(이야기 px)
 type PhotoKey = { move: [number, number] } | { edge: 'e' | 's'; by: number } | { ratio: number };
 const STUCK_SAYS = { neighbour: '옆 사진에 닿아 멈췄습니다.', edge: '묶음 가장자리입니다.', min: '더 줄일 수 없습니다.' } as const;
@@ -323,6 +324,13 @@ export function StoryPane(props: {
   const keyBurst = useRef<{ blockId: string; itemId: string; start: Box; min: { w: number; h: number }; maxBottom: number } | null>(null);
   /** 읽어 주는 알림 줄의 글(설계 9.9) */
   const [announce, setAnnounce] = useState('');
+  const sayTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** 알림 줄을 비웠다가 다음 틈에 채운다: 같은 글이 다시 와도 읽어 주는 쪽이 새 알림으로 안다. */
+  const say = useCallback((text: string) => {
+    clearTimeout(sayTimer.current);
+    setAnnounce('');
+    sayTimer.current = setTimeout(() => setAnnounce(text), SAY_DELAY_MS);
+  }, []);
   /** 묶음 안에서 끄는 사진: 화면에 그릴 것(4px을 넘어 움직인 뒤에만)과 끌기의 값 */
   const [moving, setMoving] = useState<MoveView | null>(null);
   const photoDrag = useRef<PhotoDrag | null>(null);
@@ -675,6 +683,8 @@ export function StoryPane(props: {
     if (n) {
       nudge.current = null;
       clearTimeout(n.timer);
+      // 키로 옮긴 묶음은 보내는 이 순간(쉬었을 때, 되돌리기·다른 사진 고르기로 먼저 나갈 때) 한 번만 알린다
+      if (n.cmd.type === 'setItemBox') say(`왼쪽에서 ${n.cmd.box.x}, 위에서 ${n.cmd.box.y}. 폭 ${n.cmd.box.w}, 높이 ${n.cmd.box.h}.`);
       // 이미 가는 값이 있으면 그 뒤에(앞의 것이 실패해도 이 값은 따로 보낸다). 없으면 바로. 끄는 중인 미리 보기는 덮어쓰지 않는다.
       return enqueue(n.cmd, async () => {
         const ok = await Promise.resolve(runRef.current(n.cmd));
@@ -683,7 +693,7 @@ export function StoryPane(props: {
       });
     }
     return inflight.current ?? Promise.resolve();
-  }, [enqueue]);
+  }, [enqueue, say]);
 
   /** 미리 보기로 얹고 NUDGE_SETTLE_MS 뒤에 보낸다. 다시 부르면 값을 바꾸고 시간을 다시 잰다. */
   const holdPreview = useCallback((cmd: Command): void => {
@@ -726,6 +736,8 @@ export function StoryPane(props: {
   // 다른 것을 고르거나 칸이 닫히면 기다리던 값을 바로 보낸다.
   // (고른 사진이 바뀔 때도: 키로 옮기던 값이 다른 사진의 키에 덮이지 않게)
   useEffect(() => () => void flushPending().catch(() => {}), [selected?.blockId, selected?.itemId, selected?.labelId, flushPending]);
+
+  useEffect(() => () => clearTimeout(sayTimer.current), []); // 위의 flush가 만든 알림 타이머까지 거둔다(선언 차례가 뒤라 나중에 정리된다)
 
   // 바깥(되돌리기, 다시 하기, 작업 내역)이 먼저 보내라고 부를 수 있게 건다.
   // 떠날 때 가는 중인 값이 있으면 슬롯은 그 답이 올 때까지 그것을 기다리게 둔다.
@@ -1011,10 +1023,9 @@ export function StoryPane(props: {
       next = resizeStep(others, cur, 'se', want, width, { min, maxBottom, keepRatio: ratio, start });
     }
     if (sameBox(next, cur)) {
-      setAnnounce(STUCK_SAYS[stuckReason(want, width, { min, maxBottom })]);
+      say(STUCK_SAYS[stuckReason(want, width, { min, maxBottom })]);
       return;
     }
-    setAnnounce(`왼쪽에서 ${next.x}, 위에서 ${next.y}. 폭 ${next.w}, 높이 ${next.h}.`);
     const docBox = bundleBoxes(docBlk, aspectList(docBlk, ctx.assets), width)[index]!;
     if (isFree(docBlk) && sameBox(next, docBox) && !inflight.current) {
       // 키 묶음이 처음 자리로 돌아왔다: 보낼 것이 없다
