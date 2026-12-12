@@ -353,3 +353,18 @@ export async function saveExport(files: ExportFile[], roots: Roots, store: Story
   }
   return written;
 }
+
+/**
+ * 도구가 예전에 저장한 파일(story.exports) 가운데 아직 등록 폴더에 있는데 이번에 쓰지 않은 것의 이름(기록된 순서).
+ * 지우지 않는다: 화면이 "올릴 때 섞이지 않게" 알리는 데 쓴다. 도구가 만들지 않은 파일은 들어가지 않는다.
+ */
+export async function staleExports(roots: Roots, store: StoryStore, written: string[]): Promise<string[]> {
+  const out = outputDir(roots.activityDir);
+  const own = (await store.load()).exports;
+  const left: string[] = [];
+  for (const name of own) {
+    if (name !== path.basename(name) || written.some((w) => sameName(w, name))) continue;
+    if (await exists(path.join(out, name))) left.push(name);
+  }
+  return left;
+}

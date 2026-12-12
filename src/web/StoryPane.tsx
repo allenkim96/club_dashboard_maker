@@ -177,7 +177,11 @@ export function StoryPane(props: {
   /** 움짤 블록의 `구간 바꾸기` */
   onChangeGif?(block: GifBlock, video: AssetInfo): void;
   /** 움짤 블록의 속도 단추: 같은 구간으로 다시 만들어 바꾼다 */
-  onGifSpeed?(block: GifBlock, speed: 1 | 0.5): Promise<unknown>;
+  onGifSpeed?(block: GifBlock, speed: 1 | 0.5): void;
+  /** 속도를 바꿔 다시 만드는 중인 움짤 블록(id) */
+  remakingGifs?: ReadonlySet<string>;
+  /** 다시 만들지 못한 움짤 블록(id)과 그 문장 */
+  gifErrors?: ReadonlyMap<string, string>;
   /** 이 블록을 고른 채 도구 띠가 열리면 `제목` 판도 연다 */
   openTitleFor?: string | null;
   /** 바뀔 때마다 이 블록이 화면 밖이면 그리로 굴린다(필름 띠에서 넣은 블록) */
@@ -1000,6 +1004,8 @@ export function StoryPane(props: {
               onChangeCuts={props.onChangeCuts}
               onChangeGif={props.onChangeGif}
               onGifSpeed={props.onGifSpeed}
+              remakingGifs={props.remakingGifs}
+              gifErrors={props.gifErrors}
               openTitleFor={props.openTitleFor}
             />
           </div>

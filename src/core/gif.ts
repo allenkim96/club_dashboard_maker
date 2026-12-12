@@ -5,7 +5,8 @@ import sharp from 'sharp';
 import { VideoError, runFfmpeg } from './ffmpeg';
 import { assertWritable, gifsDir, resolveAsset, type Roots } from './paths';
 import type { AssetRef } from './types';
-import { CUT_RANGE, FRAME_CHAIN, PREVIEW_FPS, TEMP_PREFIX, renameWithRetry, videoNameHash, videoSheet } from './video';
+import { renameWithRetry } from './rename';
+import { FRAME_CHAIN, PREVIEW_FPS, TEMP_PREFIX, removeStaleTemps, videoNameHash, videoSheet } from './video';
 import { GIF_FPS, GIF_MAX_SECONDS, GIF_MIN_SECONDS, gifSize, type GifFile, type GifSpeed } from './gifRules';
 
 export {
@@ -13,6 +14,8 @@ export {
   type GifFile, type GifSpeed,
 } from './gifRules';
 
+/** 영상에 없는 프레임이나 거꾸로 된 구간을 고른 요청. */
+const GIF_RANGE = '영상 길이를 벗어난 구간입니다.';
 const GIF_LENGTH = '움짤은 0.5초에서 10초 사이로 고르세요.';
 const GIF_SPEED = '움짤 속도는 보통(1배)이나 느리게(0.5배) 중에서 고르세요.';
 const GIF_UNSAVED = '움짤을 저장하지 못했습니다. 다시 시도하세요.';
@@ -76,14 +79,15 @@ async function writeGif(roots: Roots, absVideo: string, from: number, to: number
  */
 export async function makeGif(roots: Roots, video: AssetRef, from: number, to: number, speed: GifSpeed): Promise<GifFile> {
   if (speed !== 1 && speed !== 0.5) throw new VideoError(GIF_SPEED);
-  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || from >= to) throw new VideoError(CUT_RANGE);
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || from >= to) throw new VideoError(GIF_RANGE);
   const seconds = (to - from + 1) / PREVIEW_FPS;
   if (seconds < GIF_MIN_SECONDS || seconds > GIF_MAX_SECONDS) throw new VideoError(GIF_LENGTH);
   const abs = resolveAsset(video, roots);
   const sheet = await videoSheet(abs);
-  if (to >= sheet.frameCount) throw new VideoError(CUT_RANGE);
+  if (to >= sheet.frameCount) throw new VideoError(GIF_RANGE);
 
   const dir = gifsDir(roots.activityDir);
+  await removeStaleTemps(dir, roots);
   const relDir = path.relative(path.resolve(roots.activityDir), dir).split(path.sep).join('/');
   const st = await fs.stat(abs);
   const pad = (n: number) => String(n).padStart(5, '0');

@@ -503,3 +503,30 @@ test('an empty or broken file under a cut name is replaced by a valid cut', asyn
   }
   expect((await cutsListing()).filter((n) => n.startsWith('.'))).toEqual([]);
 });
+
+test('a cut run removes temp entries an earlier run left more than an hour ago, and nothing else', async () => {
+  const dir = cutsDir(roots.activityDir);
+  await fs.mkdir(dir, { recursive: true });
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 3600 * 1000);
+  const oldFolder = path.join(dir, '.tmp-999-oldfold');
+  const oldFile = path.join(dir, '.tmp-999-oldfile.jpg');
+  const fresh = path.join(dir, '.tmp-999-fresh');
+  const oldOther = path.join(dir, '오래된 컷 메모.jpg');
+  await fs.mkdir(oldFolder, { recursive: true });
+  await fs.writeFile(path.join(oldFolder, 'c-00.jpg'), 'half');
+  await fs.writeFile(oldFile, 'half');
+  await fs.mkdir(fresh, { recursive: true });
+  await fs.writeFile(oldOther, 'not ours to judge');
+  for (const p of [oldFolder, oldFile, oldOther]) await fs.utimes(p, hoursAgo(2), hoursAgo(2));
+  await fs.utimes(fresh, hoursAgo(0.5), hoursAgo(0.5));
+
+  const cuts = await extractCuts(roots, markedRef, [61]); // 새로 뽑는 컷(아직 없는 프레임)
+  expect(cuts).toHaveLength(1);
+  const names = await cutsListing();
+  expect(names).not.toContain('.tmp-999-oldfold');
+  expect(names).not.toContain('.tmp-999-oldfile.jpg');
+  expect(names).toContain('.tmp-999-fresh'); // 한 시간이 지나지 않은 것은 지금 도는 작업일 수 있다
+  expect(names).toContain('오래된 컷 메모.jpg'); // .tmp-로 시작하지 않는 것은 건드리지 않는다
+  await fs.rm(fresh, { recursive: true, force: true });
+  await fs.rm(oldOther, { force: true });
+});

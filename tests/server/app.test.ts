@@ -535,6 +535,34 @@ describe('export', () => {
     expect(meta.width).toBe(1200);
     expect(meta.height).toBe(info.height);
     expect((await app.inject({ url: `${base}/story` })).json().exports).toEqual(['베르힐  영종 CC.png']);
+    expect(commit.json().stale).toEqual([]);
+  }, 60_000);
+
+  test('commit names the tool\'s earlier exports left beside the new files, and deletes none', async () => {
+    const { c, app, base } = await setup();
+    const post = (url: string, payload: unknown) => app.inject({ method: 'POST', url: `${base}${url}`, payload: payload as object });
+    const save = async () => {
+      const info = (await post('/export/prepare', undefined)).json();
+      const res = await post('/export/commit', { token: info.token, format: 'png', maxHeight: null });
+      expect(res.statusCode).toBe(200);
+      return res.json() as { files: string[]; stale: string[] };
+    };
+    await post('/commands', { type: 'insertText', at: 0, text: '위 글' });
+    await post('/commands', { type: 'setTitleText', title: '베르힐' });
+    expect(await save()).toMatchObject({ stale: [] });
+    const gifDir = path.join(c.roots.activityDir, '등록', '_도구', '움짤');
+    await fs.mkdir(gifDir, { recursive: true });
+    const gif = await sharp({ create: { width: 36, height: 64, channels: 3, background: '#22aa44' } }).gif().toBuffer();
+    await fs.writeFile(path.join(gifDir, 'g.gif'), gif);
+    await post('/commands', {
+      type: 'insertGif', at: 1,
+      gif: { video: { root: 'activity', path: '영상/스윙.mp4' }, from: 20, to: 49, speed: 1, src: { root: 'activity', path: '등록/_도구/움짤/g.gif' }, width: 360, height: 640, bytes: gif.length },
+    });
+    await post('/commands', { type: 'insertText', at: 2, text: '아래 글' });
+    const second = await save();
+    expect(second.files.map((f) => path.basename(f))).toEqual(['베르힐-1.png', '베르힐-2.gif', '베르힐-3.png']);
+    expect(second.stale).toEqual(['베르힐.png']);
+    expect(await fs.readdir(path.join(c.roots.activityDir, '등록'))).toContain('베르힐.png');
   }, 60_000);
 
   test('prepare names the story photos it could not use', async () => {

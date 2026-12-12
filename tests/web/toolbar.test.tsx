@@ -428,7 +428,7 @@ describe('gif toolbar', () => {
     const user = userEvent.setup();
     const run = vi.fn();
     const onChangeGif = vi.fn();
-    const onGifSpeed = vi.fn(async () => {});
+    const onGifSpeed = vi.fn();
     render(<Toolbar story={gifStory} selected={{ blockId: 'g1' }} members={MEMBERS} run={run} assets={withVideo} onChangeGif={onChangeGif} onGifSpeed={onGifSpeed} />);
     const bar = within(screen.getByRole('toolbar', { name: '움짤 도구' }));
     expect(bar.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['구간 바꾸기', '보통 속도', '느리게', '움짤 지우기']);
@@ -452,7 +452,7 @@ describe('gif toolbar', () => {
   test('the gif buttons are off when the video is gone', async () => {
     const user = userEvent.setup();
     const onChangeGif = vi.fn();
-    const onGifSpeed = vi.fn(async () => {});
+    const onGifSpeed = vi.fn();
     render(<Toolbar story={gifStory} selected={{ blockId: 'g1' }} members={MEMBERS} run={vi.fn()} assets={ctx.assets} onChangeGif={onChangeGif} onGifSpeed={onGifSpeed} />);
     for (const name of ['구간 바꾸기', '보통 속도', '느리게']) {
       const off = screen.getByRole('button', { name });
@@ -467,13 +467,28 @@ describe('gif toolbar', () => {
     expect(screen.getByRole('button', { name: '움짤 지우기' }).getAttribute('aria-disabled')).toBeNull();
   });
 
-  test('a failed remake says so in one sentence and the buttons work again', async () => {
+  test('the remake state comes from the caller: while it runs the buttons are off, a failure shows its sentence', async () => {
     const user = userEvent.setup();
-    const onGifSpeed = vi.fn(async () => { throw new Error('끊김'); });
-    render(<Toolbar story={gifStory} selected={{ blockId: 'g1' }} members={MEMBERS} run={vi.fn()} assets={withVideo} onChangeGif={vi.fn()} onGifSpeed={onGifSpeed} />);
-    await user.click(screen.getByRole('button', { name: '느리게' }));
-    expect((await screen.findByRole('alert')).textContent).toBe('움짤을 만들지 못했습니다. 다시 시도하세요.');
+    const onGifSpeed = vi.fn();
+    const onChangeGif = vi.fn();
+    const bar = (extra: { remakingGifs?: ReadonlySet<string>; gifErrors?: ReadonlyMap<string, string> }) => (
+      <Toolbar story={gifStory} selected={{ blockId: 'g1' }} members={MEMBERS} run={vi.fn()} assets={withVideo} onChangeGif={onChangeGif} onGifSpeed={onGifSpeed} {...extra} />
+    );
+    const { rerender } = render(bar({ remakingGifs: new Set(['g1']) }));
+    expect(screen.getByRole('status').textContent).toBe('움짤을 만드는 중입니다');
+    for (const name of ['구간 바꾸기', '보통 속도', '느리게']) {
+      expect(screen.getByRole('button', { name }).getAttribute('aria-disabled'), name).toBe('true');
+      await user.click(screen.getByRole('button', { name }));
+    }
+    expect(onGifSpeed).not.toHaveBeenCalled();
+    expect(onChangeGif).not.toHaveBeenCalled();
+    // 다른 블록을 만드는 중이면 이 블록은 그대로 쓸 수 있다
+    rerender(bar({ remakingGifs: new Set(['g9']), gifErrors: new Map([['g1', '움짤 구간이 영상 길이를 벗어났습니다.']]) }));
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByRole('alert').textContent).toBe('움짤 구간이 영상 길이를 벗어났습니다.');
     expect(screen.getByRole('button', { name: '느리게' }).getAttribute('aria-disabled')).toBeNull();
+    await user.click(screen.getByRole('button', { name: '느리게' }));
+    expect(onGifSpeed).toHaveBeenCalledWith(gifStory.blocks[1], 0.5);
   });
 });
 

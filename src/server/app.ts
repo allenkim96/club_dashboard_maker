@@ -6,7 +6,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { z } from 'zod';
 import { CommandError, CommandSchema } from '../core/commands';
 import { readClub, readUserConfig, saveLogo, writeClub, writeUserConfig, type ClubData } from '../core/config';
-import { composeParts, ExportError, saveExport, shootStory, type ExportPart } from '../core/export';
+import { composeParts, ExportError, saveExport, shootStory, staleExports, type ExportPart } from '../core/export';
 import { FFMPEG_MISSING, stopAllFfmpeg, VideoError } from '../core/ffmpeg';
 import { gifFilePath, makeGif } from '../core/gif';
 import { thumbnail } from '../core/images';
@@ -88,6 +88,8 @@ const CUTS_REQUEST = '컷 요청이 올바르지 않습니다. 화면을 새로 
 const VIDEO_FAILED = '영상을 처리하지 못했습니다. 잠시 뒤 다시 시도하세요.';
 /** 미리보기 프레임은 영상이 바뀌면 key가 바뀌므로, 지금의 key로 부른 주소는 내용이 바뀌지 않는다. */
 const IMMUTABLE = 'private, max-age=31536000, immutable';
+/** 닫을 때 멈춘 영상 작업이 정리(임시 파일 지우기)를 마치기를 기다리는 가장 긴 시간. */
+const VIDEO_SETTLE_MS = 5000;
 const MAX_CUT_FRAMES = 64; // 몇 개까지 뽑는지는 extractCuts가 문장으로 알린다. 이것은 터무니없이 큰 본문만 막는다.
 const VideoQuery = z.object({ path: z.string().min(1) });
 const FrameQuery = z.object({ path: z.string().min(1), i: z.string().regex(/^\d{1,6}$/), k: z.string().optional() });
@@ -118,6 +120,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   const stores = new Map<string, StoryStore>();
   const prepared = new Map<string, Prepared>();
   const closers = new Set<() => void>();
+  const videoJobs = new Set<Promise<unknown>>();
   const pollMs = options.pollMs ?? DEFAULT_POLL_MS;
   const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
 
@@ -125,6 +128,13 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     for (const close of [...closers]) close();
     prepared.clear();
     await stopAllFfmpeg();
+    // 멈춘 작업은 곧 자기 임시 파일(등록\_도구\컷, 움짤의 .tmp-*)을 지우고 끝난다. 그것을 기다린 뒤에 닫혔다고 알린다.
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      Promise.allSettled([...videoJobs]),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, VIDEO_SETTLE_MS); }),
+    ]);
+    clearTimeout(timer);
   });
 
   // ---------- 요청 검사: 이 PC의 이 도구 화면만 허용한다 ----------
@@ -316,13 +326,17 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
    * 그사이 영상이 사라졌으면 404, 그 밖의 것(영어 Node 오류 등)은 서버에 적어 두고 일반 문장으로 500.
    */
   async function videoWork<T>(req: FastifyRequest, abs: string, work: () => Promise<T>): Promise<T> {
+    const job = work();
+    videoJobs.add(job);
     try {
-      return await work();
+      return await job;
     } catch (e) {
       if (e instanceof VideoError) throw new HttpError(e.message === FFMPEG_MISSING ? 500 : 400, e.message);
       if (!(await fs.stat(abs).then((s) => s.isFile(), () => false))) throw new HttpError(404, VIDEO_NOT_FOUND);
       req.log.error(e);
       throw new HttpError(500, VIDEO_FAILED);
+    } finally {
+      videoJobs.delete(job);
     }
   }
 
@@ -499,8 +513,11 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     const base = safeBaseName(job.title, path.basename(roots.activityDir));
     // 움짤이 있으면 올릴 순서대로 이미지, GIF, 이미지, … 파일이 된다. 각각 도구가 만든 파일로 기록된다.
     const files = await composeParts(job.parts, job.width, base, { format: body.format, maxHeight: body.maxHeight });
-    const names = await saveExport(files, roots, storeFor(roots));
-    return { files: names.map((n) => path.join(outputDir(roots.activityDir), n)) };
+    const store = storeFor(roots);
+    const names = await saveExport(files, roots, store);
+    // 예전에 저장한 도구의 파일이 남아 있으면 이름을 알린다(지우지 않는다): 올릴 때 섞이지 않게.
+    const stale = await staleExports(roots, store, names).catch(() => [] as string[]);
+    return { files: names.map((n) => path.join(outputDir(roots.activityDir), n)), stale };
   });
 
   // ---------- 화면 파일 ----------

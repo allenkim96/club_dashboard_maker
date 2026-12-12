@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { saveLogo, writeClub } from '../../src/core/config';
 import crypto from 'node:crypto';
 import {
-  compose, composeParts, EXPORT_TIMEOUT_MS, ExportError, planPages, saveExport, shootBlocks, shootStory, type ExportFile, type ExportOptions, type Shot,
+  compose, composeParts, EXPORT_TIMEOUT_MS, ExportError, planPages, saveExport, shootBlocks, shootStory, staleExports, type ExportFile, type ExportOptions, type Shot,
 } from '../../src/core/export';
 import { computeLayout } from '../../src/core/layout';
 import { listAssets } from '../../src/core/library';
@@ -168,6 +168,38 @@ describe('saveExport', () => {
     const names = await saveExport([file('a-1.png', '1'), file('a-2.png', '2')], c.roots, store);
     expect(names).toEqual(['a-1.png', 'a-2.png']);
     expect((await store.load()).exports).toEqual(['a-1.png', 'a-2.png']);
+  });
+});
+
+describe('staleExports', () => {
+  const file = (name: string, content: string): ExportFile => ({ name, buffer: Buffer.from(content), width: 1, height: 1 });
+
+  test('names the tool\'s own earlier files still in 등록 that this save did not write', async () => {
+    const c = await club();
+    const store = new StoryStore(c.roots);
+    const out = outputDir(c.roots.activityDir);
+    // 처음: 한 장
+    const first = await saveExport([file('베르힐.png', 'one')], c.roots, store);
+    expect(await staleExports(c.roots, store, first)).toEqual([]);
+    // 움짤을 넣고 다시: 세 파일, 예전 한 장이 남아 있다
+    const second = await saveExport([file('베르힐-1.png', 'a'), file('베르힐-2.gif', 'b'), file('베르힐-3.png', 'c')], c.roots, store);
+    expect(second).toEqual(['베르힐-1.png', '베르힐-2.gif', '베르힐-3.png']);
+    expect(await staleExports(c.roots, store, second)).toEqual(['베르힐.png']);
+    // 움짤을 빼고 다시: 새 한 장 곁에 번호 붙은 세 파일이 남아 있다. 지우지 않는다.
+    await fs.writeFile(path.join(out, '남의 파일.png'), 'not ours'); // 도구가 만들지 않은 파일은 말하지 않는다
+    const third = await saveExport([file('베르힐.png', 'two')], c.roots, store);
+    expect(await staleExports(c.roots, store, third)).toEqual(['베르힐-1.png', '베르힐-2.gif', '베르힐-3.png']);
+    expect((await fs.readdir(out)).filter((n) => n !== '_도구').sort()).toEqual(['남의 파일.png', '베르힐-1.png', '베르힐-2.gif', '베르힐-3.png', '베르힐.png']);
+    // 사용자가 지운 예전 파일은 더 말하지 않는다
+    await fs.rm(path.join(out, '베르힐-2.gif'));
+    expect(await staleExports(c.roots, store, third)).toEqual(['베르힐-1.png', '베르힐-3.png']);
+  });
+
+  test('a name written this time is not stale, whatever its letter case', async () => {
+    const c = await club();
+    const store = new StoryStore(c.roots);
+    const names = await saveExport([file('Berhill.png', 'one')], c.roots, store);
+    expect(await staleExports(c.roots, store, names.map((n) => n.toUpperCase()))).toEqual(process.platform === 'win32' ? [] : ['Berhill.png']);
   });
 });
 

@@ -387,6 +387,25 @@ describe('video routes', () => {
     const cache = path.join(process.env.CLUB_POST_MAKER_HOME!, 'cache', 'video');
     expect((await fs.readdir(cache)).filter((n) => n.startsWith('.tmp'))).toEqual([]);
   }, 60_000);
+
+  test('closing the app waits until stopped cut work has removed its temp folder', async () => {
+    const name = '닫기 cutclose.mp4';
+    const rel = `${CLIPS}/${name}`;
+    await makeVideo(clips(), { ...still(name, 150), width: 720, height: 1280 });
+    const app = await buildApp(); // 이 테스트가 직접 닫는다
+    expect((await app.inject({ url: `${base}/video/sheet?${q({ path: rel })}` })).statusCode).toBe(200);
+    const cutting = new Promise<void>((resolve) => {
+      ffmpegRuns.started = (args) => { if (args.some((a) => a.endsWith('c-%02d.jpg'))) resolve(); };
+    });
+    const pending = app.inject({ method: 'POST', url: `${base}/video/cuts`, payload: { path: rel, frames: [149] } });
+    await cutting;
+    expect((await fs.readdir(cutsDir(roots.activityDir))).some((n) => n.startsWith('.tmp-'))).toBe(true);
+    await app.close();
+    // close가 풀릴 때는 멈춘 작업이 이미 자기 임시 폴더를 지웠다: 곧바로 끝나는 프로세스도 등록 폴더에 남기지 않는다.
+    expect((await fs.readdir(cutsDir(roots.activityDir))).filter((n) => n.startsWith('.tmp-'))).toEqual([]);
+    expect(await ffmpegProcessesUsing('cutclose.mp4')).toEqual([]);
+    expect((await pending).json()).toEqual({ error: '영상 처리가 중단되었습니다. 다시 시도하세요.' });
+  }, 60_000);
 });
 
 describe('gif routes', () => {

@@ -112,6 +112,20 @@ test('stopAllFfmpeg ends running work', async () => {
   expect(await b).toBeInstanceOf(VideoError);
 }, 30_000);
 
+test('a throwing onStdout stops ffmpeg and rejects instead of crashing the process', async () => {
+  const file = await makeVideo(await tempDir(), { ...still(30), name: 'throwing.mp4' });
+  let calls = 0;
+  const err = await runFfmpeg(['-stream_loop', '-1', '-re', '-i', file, '-f', 'rawvideo', '-pix_fmt', 'gray', 'pipe:1'], {
+    timeoutMs: 10_000,
+    onStdout: () => { calls++; throw new Error('parser broke'); },
+  }).catch((e: unknown) => e);
+  expect(calls).toBeGreaterThanOrEqual(1);
+  expect(err).toBeInstanceOf(VideoError);
+  expect((err as VideoError).message).toBe('영상을 읽지 못했습니다. 영상 파일이 손상되었거나 지원하지 않는 형식인지 확인하세요.');
+  expect(((err as VideoError).cause as Error).message).toBe('parser broke');
+  expect(await ffmpegProcessesUsing('throwing.mp4')).toEqual([]);
+}, 30_000);
+
 test('rotate: 90 is stored sideways and decodes upright-rotated', async () => {
   const file = await makeVideo(await tempDir(), { name: 'rot.mp4', width: 320, height: 180, frames: 10, rotate: 90, draw: () => ({}) });
   const meta = await sharp(await firstFrame(file)).metadata();

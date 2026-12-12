@@ -74,7 +74,7 @@ describe('ExportDialog', () => {
   test('photos the export could not read are named before the save button, and saving still works', async () => {
     const user = userEvent.setup();
     vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan({ missing: ['사라진 사진.jpg', 'IMG_0002.jpg'] }));
-    const commit = vi.spyOn(api, 'exportCommit').mockResolvedValue({ files: [`${OUT}\\a.png`] });
+    const commit = vi.spyOn(api, 'exportCommit').mockResolvedValue({ files: [`${OUT}\\a.png`], stale: [] });
     open();
     const warning = await screen.findByText('사진 2장을 읽지 못했습니다');
     const list = screen.getByRole('list', { name: '읽지 못한 사진' });
@@ -132,7 +132,7 @@ describe('ExportDialog', () => {
     const user = userEvent.setup();
     vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan());
     const files = [`${OUT}\\${ACTIVITY}.png`];
-    const commit = vi.spyOn(api, 'exportCommit').mockResolvedValue({ files });
+    const commit = vi.spyOn(api, 'exportCommit').mockResolvedValue({ files, stale: [] });
     open();
     await user.click(await screen.findByRole('button', { name: '저장' }));
     expect(commit).toHaveBeenCalledWith(ACTIVITY, 't1', { format: 'png', maxHeight: null });
@@ -143,11 +143,46 @@ describe('ExportDialog', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '닫기' }));
   });
 
+  test('after saving, the tool\'s earlier files still in the folder are named once, under the saved list', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan());
+    vi.spyOn(api, 'exportCommit').mockResolvedValue({ files: [`${OUT}\\${ACTIVITY}.png`], stale: [`${ACTIVITY}-1.png`, `${ACTIVITY}-2.gif`, `${ACTIVITY}-3.png`] });
+    open();
+    expect(screen.queryByText(/예전에 저장한 파일/)).toBeNull();
+    await user.click(await screen.findByRole('button', { name: '저장' }));
+    await screen.findByText('저장했습니다');
+    const note = screen.getByText(`예전에 저장한 파일이 폴더에 남아 있습니다: ${ACTIVITY}-1.png, ${ACTIVITY}-2.gif, ${ACTIVITY}-3.png. 올릴 때 섞이지 않게 하세요.`);
+    expect(note.classList.contains('export-notice')).toBe(true);
+    const list = screen.getByRole('list', { name: '저장한 파일' });
+    expect(list.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test('more than five earlier files: the first five and how many more', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan());
+    const stale = ['a.png', 'b.png', 'c.png', 'd.png', 'e.png', 'f.png', 'g.png'];
+    vi.spyOn(api, 'exportCommit').mockResolvedValue({ files: [`${OUT}\\${ACTIVITY}.png`], stale });
+    open();
+    await user.click(await screen.findByRole('button', { name: '저장' }));
+    await screen.findByText('저장했습니다');
+    expect(screen.getByText('예전에 저장한 파일이 폴더에 남아 있습니다: a.png, b.png, c.png, d.png, e.png 외 2개. 올릴 때 섞이지 않게 하세요.')).toBeTruthy();
+  });
+
+  test('no earlier-file sentence when nothing earlier is left', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan());
+    vi.spyOn(api, 'exportCommit').mockResolvedValue({ files: [`${OUT}\\${ACTIVITY}.png`], stale: [] });
+    open();
+    await user.click(await screen.findByRole('button', { name: '저장' }));
+    await screen.findByText('저장했습니다');
+    expect(screen.queryByText(/예전에 저장한 파일/)).toBeNull();
+  });
+
   test('split saves jpg pages with the chosen maximum height', async () => {
     const user = userEvent.setup();
     vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan({ height: 23_000 }));
     const files = [1, 2, 3].map((n) => `${OUT}\\${ACTIVITY}-${n}.jpg`);
-    const commit = vi.spyOn(api, 'exportCommit').mockResolvedValue({ files });
+    const commit = vi.spyOn(api, 'exportCommit').mockResolvedValue({ files, stale: [] });
     open();
     await user.click(await screen.findByRole('button', { name: /^JPG/ }));
     await user.click(screen.getByRole('checkbox', { name: '여러 장으로 나누기' }));
@@ -177,7 +212,7 @@ describe('ExportDialog', () => {
       .mockResolvedValueOnce(plan({ token: 't2' }));
     const commit = vi.spyOn(api, 'exportCommit')
       .mockRejectedValueOnce(new ApiError(400, EXPIRED))
-      .mockResolvedValueOnce({ files: [`${OUT}\\a.png`] });
+      .mockResolvedValueOnce({ files: [`${OUT}\\a.png`], stale: [] });
     open();
     await user.click(await screen.findByRole('button', { name: '저장' }));
     expect(await screen.findByText('저장했습니다')).toBeTruthy();
@@ -223,7 +258,7 @@ describe('ExportDialog', () => {
   test('Escape closes, but not while saving', async () => {
     const user = userEvent.setup();
     vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan());
-    let finish: (v: { files: string[] }) => void = () => {};
+    let finish: (v: { files: string[]; stale: string[] }) => void = () => {};
     vi.spyOn(api, 'exportCommit').mockReturnValue(new Promise((r) => { finish = r; }));
     const onClose = open();
     await user.click(await screen.findByRole('button', { name: '저장' }));
@@ -234,7 +269,7 @@ describe('ExportDialog', () => {
     expect((screen.getByRole('button', { name: '닫기' }) as HTMLButtonElement).disabled).toBe(true);
     expect(onClose).not.toHaveBeenCalled();
 
-    await act(async () => finish({ files: [`${OUT}\\a.png`] }));
+    await act(async () => finish({ files: [`${OUT}\\a.png`], stale: [] }));
     const later = new Event('cancel', { cancelable: true });
     fireEvent(dialog(), later);
     expect(later.defaultPrevented).toBe(false);
@@ -291,7 +326,7 @@ describe('Editor save button', () => {
     const writeText = vi.fn(async (_text: string) => {});
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan());
-    vi.spyOn(api, 'exportCommit').mockResolvedValue({ files: [`${OUT}\\${ACTIVITY}-1.png`, `${OUT}\\${ACTIVITY}-2.png`] });
+    vi.spyOn(api, 'exportCommit').mockResolvedValue({ files: [`${OUT}\\${ACTIVITY}-1.png`, `${OUT}\\${ACTIVITY}-2.png`], stale: [] });
     open();
     await user.click(await screen.findByRole('button', { name: '저장' }));
     await user.click(await screen.findByRole('button', { name: '경로 복사' }));
@@ -328,7 +363,7 @@ describe('ExportDialog with gifs', () => {
     const user = userEvent.setup();
     vi.spyOn(api, 'exportPrepare').mockResolvedValue(threeParts);
     const files = [`${OUT}\\${ACTIVITY}-1.png`, `${OUT}\\${ACTIVITY}-2.gif`, `${OUT}\\${ACTIVITY}-3.png`];
-    vi.spyOn(api, 'exportCommit').mockResolvedValue({ files });
+    vi.spyOn(api, 'exportCommit').mockResolvedValue({ files, stale: [] });
     openGif();
     expect(screen.getByRole('dialog', { name: '파일 3개로 저장' })).toBeTruthy();
     // 미리 보기는 화면과 같은 조각 모양이다
@@ -345,6 +380,19 @@ describe('ExportDialog with gifs', () => {
     expect(document.querySelector('.export-folder')!.textContent).toBe(OUT);
     expect(rows('저장한 파일')).toEqual([['1', '이미지', `${ACTIVITY}-1.png`], ['2', '움짤', `${ACTIVITY}-2.gif`], ['3', '이미지', `${ACTIVITY}-3.png`]]);
     expect(screen.queryByText(/화면의 조각은/)).toBeNull(); // 화면과 같은 수
+    expect(screen.queryByText(/예전에 저장한 파일/)).toBeNull();
+  });
+
+  test('a gif save names the single image saved earlier that is still in the folder', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'exportPrepare').mockResolvedValue(threeParts);
+    const files = [`${OUT}\\${ACTIVITY}-1.png`, `${OUT}\\${ACTIVITY}-2.gif`, `${OUT}\\${ACTIVITY}-3.png`];
+    vi.spyOn(api, 'exportCommit').mockResolvedValue({ files, stale: [`${ACTIVITY}.png`] });
+    openGif();
+    await user.click(await screen.findByRole('button', { name: '저장' }));
+    await screen.findByText('저장했습니다');
+    const note = screen.getByText(`예전에 저장한 파일이 폴더에 남아 있습니다: ${ACTIVITY}.png. 올릴 때 섞이지 않게 하세요.`);
+    expect(screen.getByRole('list', { name: '저장한 파일' }).compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   test('a gif the export could not read is called 움짤, and the dialog says why there are fewer files', async () => {
@@ -367,7 +415,7 @@ describe('ExportDialog with gifs', () => {
       parts: [{ kind: 'image', height: 1000, blockIds: ['t1'] }, { kind: 'image', height: 700, blockIds: ['t2'] }],
     }));
     const files = [`${OUT}\\${ACTIVITY}-1.png`, `${OUT}\\${ACTIVITY}-2.png`];
-    vi.spyOn(api, 'exportCommit').mockResolvedValue({ files });
+    vi.spyOn(api, 'exportCommit').mockResolvedValue({ files, stale: [] });
     openGif();
     // 준비 전에는 화면의 수
     expect(screen.getByRole('dialog', { name: '파일 3개로 저장' })).toBeTruthy();
@@ -389,7 +437,7 @@ describe('ExportDialog with gifs', () => {
     const user = userEvent.setup();
     vi.spyOn(api, 'exportPrepare').mockResolvedValue(threeParts);
     const files = [1, 2, 3, 4].map((n) => `${OUT}\\${ACTIVITY}-${n}.${n === 3 ? 'gif' : 'png'}`);
-    vi.spyOn(api, 'exportCommit').mockResolvedValue({ files });
+    vi.spyOn(api, 'exportCommit').mockResolvedValue({ files, stale: [] });
     openGif();
     await user.click(await screen.findByRole('checkbox', { name: '여러 장으로 나누기' }));
     expect(screen.getByText('최대 세로 길이를 넘는 이미지는 여러 파일로 나뉘고, 번호는 올릴 순서대로 이어집니다.')).toBeTruthy();

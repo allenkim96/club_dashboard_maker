@@ -7,7 +7,7 @@ import type { AssetRef, Block, GifBlock, SequenceBlock } from '../core/types';
 import type { CutFile } from '../core/video';
 import { assetKey, type RenderCtx } from '../render/StoryView';
 import { ActivityPicker, splitActivityName } from './ActivityPicker';
-import { api, explain, type ConfigView } from './api';
+import { api, ApiError, explain, type ConfigView } from './api';
 import { AssetPane, DRAG_TYPE } from './AssetPane';
 import { ExportDialog } from './ExportDialog';
 import { FilmStrip } from './FilmStrip';
@@ -132,6 +132,10 @@ const NO_MEMBERS: string[] = [];
  * 그 블록을 따라가고, 그 블록이 없어졌으면 맨 끝에 넣는다. replace: 컷이나 구간을 바꿀 블록(넣지 않고 바꾼다).
  */
 type Film = { video: AssetInfo; before: string | null; replace?: SequenceBlock | GifBlock };
+const GIF_REMAKE_FAILED = '움짤을 만들지 못했습니다. 다시 시도하세요.';
+/** 움짤 블록이 같은 파일(같은 영상, 구간, 속도)을 가리키는가 */
+const sameGif = (a: GifBlock, b: GifBlock) =>
+  assetKey(a.video) === assetKey(b.video) && assetKey(a.src) === assetKey(b.src) && a.from === b.from && a.to === b.to && a.speed === b.speed;
 const STAGE_PAD = 32; // app.css의 .stage 위 여백과 같다
 
 /** 편집 화면의 틀: 위에 머리줄(활동 이름, 저장 상태, 되돌리기, 저장), 아래에 아이콘 띠 | 자료 칸 | 작업 면. */
@@ -240,18 +244,41 @@ export function Editor(props: {
     [story],
   );
   const changeCuts = useCallback((block: SequenceBlock, video: AssetInfo) => setFilm({ video, before: null, replace: block }), []);
-  const changeGif = useCallback((block: GifBlock, video: AssetInfo) => setFilm({ video, before: null, replace: block }), []);
+  // 속도 바꾸기는 블록마다 하나씩만 돈다(도구 띠는 고르기를 풀면 사라지므로 여기서 센다). 도는 동안 그 블록의 구간·속도 단추는 꺼진다.
+  const [remakingGifs, setRemakingGifs] = useState<ReadonlySet<string>>(() => new Set());
+  const [gifErrors, setGifErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const remaking = useRef(new Set<string>());
+  const latestStory = useRef(story);
+  latestStory.current = story;
+  const changeGif = useCallback((block: GifBlock, video: AssetInfo) => {
+    if (!remaking.current.has(block.id)) setFilm({ video, before: null, replace: block });
+  }, []);
 
   // 움짤 구간 바꾸기, 속도 바꾸기: 같은 블록(id, 자리 그대로)의 파일만 바꾼다. 값은 서버가 만든 파일의 것을 그대로 쓴다.
   const replaceGif = useCallback((block: GifBlock, gif: GifFile) => {
     setFilm(null);
     void runWithFreshAssets({ type: 'setGifRange', blockId: block.id, gif: { video: block.video, ...gif } });
   }, [runWithFreshAssets]);
-  const gifSpeed = useCallback(
-    (block: GifBlock, speed: 1 | 0.5) => api.makeGif(activity, block.video, { from: block.from, to: block.to, speed })
-      .then((gif) => runWithFreshAssets({ type: 'setGifRange', blockId: block.id, gif: { video: block.video, ...gif } })),
-    [activity, runWithFreshAssets],
-  );
+  const gifSpeed = useCallback((block: GifBlock, speed: 1 | 0.5) => {
+    if (remaking.current.has(block.id)) return;
+    remaking.current.add(block.id);
+    setRemakingGifs(new Set(remaking.current));
+    setGifErrors((m) => { const n = new Map(m); n.delete(block.id); return n; });
+    void api.makeGif(activity, block.video, { from: block.from, to: block.to, speed })
+      .then((gif) => {
+        // 그사이 블록이 바뀌었으면(되돌리기, 다른 창) 늦게 끝난 결과로 새 값을 덮어쓰지 않는다.
+        const now = latestStory.current?.blocks.find((b) => b.id === block.id);
+        if (now?.type !== 'gif' || !sameGif(now, block)) return;
+        return runWithFreshAssets({ type: 'setGifRange', blockId: block.id, gif: { video: block.video, ...gif } });
+      })
+      .catch((e: unknown) => {
+        setGifErrors((m) => new Map(m).set(block.id, e instanceof ApiError ? e.message : GIF_REMAKE_FAILED));
+      })
+      .finally(() => {
+        remaking.current.delete(block.id);
+        setRemakingGifs(new Set(remaking.current));
+      });
+  }, [activity, runWithFreshAssets]);
 
   // 컷 바꾸기: 같은 블록(제목, id, 자리 그대로)의 컷만 바꾼다.
   const replaceCuts = useCallback((blockId: string, cuts: CutFile[]) => {
@@ -476,6 +503,8 @@ export function Editor(props: {
                   onChangeCuts={changeCuts}
                   onChangeGif={changeGif}
                   onGifSpeed={gifSpeed}
+                  remakingGifs={remakingGifs}
+                  gifErrors={gifErrors}
                   openTitleFor={titleFor}
                   reveal={reveal}
                 />

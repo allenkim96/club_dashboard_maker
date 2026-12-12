@@ -4,6 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { applyCommand, type Command } from './commands';
 import { assertWritable, toolDir, type Roots } from './paths';
+import { renameWithRetry } from './rename';
 import { emptyStory, StorySchema, type Story } from './types';
 
 export const HISTORY_LIMIT = 50;
@@ -42,7 +43,6 @@ const timeStamp = (d: Date) =>
   `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}${pad2(d.getSeconds())}`;
 
 const isMissing = (e: unknown) => (e as NodeJS.ErrnoException)?.code === 'ENOENT';
-const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const capped = (list: Story[]) => list.slice(-HISTORY_LIMIT);
 
 /**
@@ -189,16 +189,7 @@ export class StoryStore {
     await fs.mkdir(path.dirname(target), { recursive: true });
     try {
       await fs.writeFile(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
-      for (let attempt = 0; ; attempt++) {
-        try {
-          await fs.rename(tmp, target);
-          return;
-        } catch (e) {
-          const code = (e as NodeJS.ErrnoException).code;
-          if (attempt >= 5 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw e;
-          await sleep(20 * (attempt + 1)); // Windows: 다른 프로세스가 잠깐 열고 있을 때
-        }
-      }
+      await renameWithRetry(tmp, target); // Windows: 다른 프로세스가 잠깐 열고 있을 때
     } catch (e) {
       await fs.rm(tmp, { force: true });
       throw e;

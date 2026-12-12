@@ -33,7 +33,7 @@ vi.mock('../../src/core/ffmpeg', async (importOriginal) => {
   };
 });
 
-const RANGE = '영상 길이를 벗어난 컷입니다.';
+const RANGE = '영상 길이를 벗어난 구간입니다.';
 const LENGTH = '움짤은 0.5초에서 10초 사이로 고르세요.';
 const CLIPS = '영상 모음';
 
@@ -383,3 +383,27 @@ test('estimateGifBytes is within a factor of three of the real size', async () =
     expect(guess / gif.bytes, `${video.name} ${speed}: guess ${guess}, real ${gif.bytes}`).toBeLessThan(3);
   }
 }, 60_000);
+
+test('a gif run removes temp entries an earlier run left more than an hour ago, and nothing else', async () => {
+  const dir = gifsDir(roots.activityDir);
+  await fs.mkdir(dir, { recursive: true });
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 3600 * 1000);
+  const oldGif = path.join(dir, '.tmp-999-oldgif.gif');
+  const fresh = path.join(dir, '.tmp-999-fresh.gif');
+  const oldOther = path.join(dir, '남겨 둘 움짤.gif');
+  for (const p of [oldGif, fresh, oldOther]) await fs.writeFile(p, 'half');
+  for (const p of [oldGif, oldOther]) await fs.utimes(p, hoursAgo(2), hoursAgo(2));
+  await fs.utimes(fresh, hoursAgo(0.5), hoursAgo(0.5));
+  // 다른 폴더의 .tmp-는 이 정리의 대상이 아니다
+  const elsewhere = path.join(roots.activityDir, '등록', '_도구', '.tmp-999-elsewhere');
+  await fs.writeFile(elsewhere, 'half');
+  await fs.utimes(elsewhere, hoursAgo(2), hoursAgo(2));
+
+  await makeGif(roots, markedRef, 3, 40, 0.5); // 아직 없는 구간: 새로 만든다
+  const names = await fs.readdir(dir);
+  expect(names).not.toContain('.tmp-999-oldgif.gif');
+  expect(names).toContain('.tmp-999-fresh.gif');
+  expect(names).toContain('남겨 둘 움짤.gif');
+  expect(await fs.readdir(path.dirname(elsewhere))).toContain('.tmp-999-elsewhere');
+  for (const p of [fresh, oldOther, elsewhere]) await fs.rm(p, { force: true });
+});

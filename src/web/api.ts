@@ -16,6 +16,8 @@ export type PlanPart =
  * height: 이미지 블록 높이의 합. missing: 회색 칸으로 남는 사진·컷의 파일 이름. missingGifs: 읽지 못해 저장하지 않는 움짤의 파일 이름.
  * parts: 서버가 실제로 만들 파일 조각(빠진 움짤은 없다).
  */
+export type ExportResult = { files: string[]; stale: string[] };
+
 export type ExportPlan = {
   token: string; width: number; height: number; bytes: { png: number; jpg: number };
   missing: string[]; missingGifs: string[]; parts: PlanPart[];
@@ -135,6 +137,7 @@ export const api = {
     return () => source.close();
   },
   exportPrepare: (a: string) => withJson<ExportPlan>('POST', `${activityPath(a)}/export/prepare`),
+  /** files: 저장한 파일(올릴 순서의 절대 경로). stale: 예전에 도구가 저장했고 아직 폴더에 남은 파일의 이름(지우지 않았다). */
   exportCommit: (a: string, token: string, opts: ExportOptions) =>
-    withJson<{ files: string[] }>('POST', `${activityPath(a)}/export/commit`, { token, ...opts }),
+    withJson<ExportResult>('POST', `${activityPath(a)}/export/commit`, { token, ...opts }),
 };

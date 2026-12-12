@@ -13,7 +13,7 @@ const NO_VIDEO = '이 컷을 뽑은 영상을 찾을 수 없습니다.';
 const NO_GIF_VIDEO = '이 움짤을 만든 영상을 찾을 수 없습니다.';
 const SPEEDS = [{ speed: 1, name: '보통 속도' }, { speed: 0.5, name: '느리게' }] as const;
 
-const Sep = () =><span className="bar-sep" aria-hidden="true" />;
+const Sep = () => <span className="bar-sep" aria-hidden="true" />;
 
 function Trash(props: { name: string; onClick(): void }): React.JSX.Element {
   return (
@@ -85,8 +85,12 @@ export function Toolbar(props: {
   onChangeCuts?(block: SequenceBlock, video: AssetInfo): void;
   /** 움짤 블록의 `구간 바꾸기`: 그 블록과, 자료 목록에서 찾은 그 영상 */
   onChangeGif?(block: GifBlock, video: AssetInfo): void;
-  /** 움짤 블록의 속도 단추: 같은 구간을 그 속도로 다시 만든다(끝나면 풀리는 약속) */
-  onGifSpeed?(block: GifBlock, speed: 1 | 0.5): Promise<unknown>;
+  /** 움짤 블록의 속도 단추: 같은 구간을 그 속도로 다시 만든다. 도는 동안과 실패는 아래 두 값으로 알려 준다. */
+  onGifSpeed?(block: GifBlock, speed: 1 | 0.5): void;
+  /** 다시 만드는 중인 움짤 블록(id): 그 블록의 구간·속도 단추를 끈다 */
+  remakingGifs?: ReadonlySet<string>;
+  /** 다시 만들지 못한 움짤 블록(id)과 화면에 보일 문장 */
+  gifErrors?: ReadonlyMap<string, string>;
   /** 이 블록(id)을 고른 채로 띠가 열리면 `제목` 판도 연다(연속 컷을 막 넣었을 때) */
   openTitleFor?: string | null;
 }): React.JSX.Element | null {
@@ -94,9 +98,6 @@ export function Toolbar(props: {
   const run = (cmd: Command) => void props.run(cmd);
   const [panel, setPanel] = useState<'text' | 'members' | null>(null);
   const [focusLabel, setFocusLabel] = useState<string | null>(null);
-  /** 움짤을 다시 만드는 중(블록 id)과, 실패했을 때의 블록 id */
-  const [remaking, setRemaking] = useState<string | null>(null);
-  const [remakeFailed, setRemakeFailed] = useState<string | null>(null);
   const pendingAdd = useRef<{ blockId: string; itemId: string; before: Set<string> } | null>(null);
   const titleButton = useRef<HTMLButtonElement>(null);
   const key = selected ? `${selected.blockId}/${selected.itemId ?? ''}/${selected.labelId ?? ''}` : '';
@@ -293,7 +294,8 @@ export function Toolbar(props: {
     const gif = block;
     const video = props.assets?.get(assetKey(gif.video));
     const source = video?.kind === 'video' ? video : null;
-    const busy = remaking === gif.id;
+    const busy = props.remakingGifs?.has(gif.id) ?? false;
+    const failed = props.gifErrors?.get(gif.id);
     const off = source === null || busy;
     const offProps = (what: string) => ({
       'aria-disabled': off ? true : undefined,
@@ -301,16 +303,8 @@ export function Toolbar(props: {
       title: source === null ? NO_GIF_VIDEO : what,
     });
     const remake = (speed: 1 | 0.5) => {
-      if (off || speed === gif.speed || !props.onGifSpeed) return;
-      setRemaking(gif.id);
-      setRemakeFailed(null);
-      props.onGifSpeed(gif, speed).then(
-        () => setRemaking(null),
-        () => {
-          setRemaking(null);
-          setRemakeFailed(gif.id);
-        },
-      );
+      if (off || speed === gif.speed) return;
+      props.onGifSpeed?.(gif, speed);
     };
     name = '움짤 도구';
     body = (
@@ -343,9 +337,9 @@ export function Toolbar(props: {
             움짤을 만드는 중입니다
           </span>
         )}
-        {remakeFailed === gif.id && !busy && (
+        {failed !== undefined && !busy && (
           <span className="bar-status is-error" role="alert">
-            움짤을 만들지 못했습니다. 다시 시도하세요.
+            {failed}
           </span>
         )}
       </>

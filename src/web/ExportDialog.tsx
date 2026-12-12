@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { Story } from '../core/types';
 import { assetKey, StoryView, type RenderCtx } from '../render/StoryView';
-import { api, ApiError, type ExportPlan } from './api';
+import { api, ApiError, type ExportPlan, type ExportResult } from './api';
 import { Icon } from './Icon';
 import { formatBytes, piecesOf, saveLabel, unsavedIn } from './pieces';
 import { withEndLogo } from './StoryPane';
@@ -27,6 +27,16 @@ const sentence = (e: unknown, fallback: string) => (e instanceof ApiError ? e.me
 
 const isTokenGone = (e: unknown) => e instanceof ApiError && e.status === 400 && e.message.startsWith(TOKEN_GONE);
 const kindOfFile = (f: string) => (/\.gif$/i.test(f) ? '움짤' : '이미지');
+/** 이름을 늘어놓는 가장 많은 수. 더 있으면 "외 N개". */
+const STALE_SHOWN = 5;
+
+/** 예전에 도구가 저장했고 아직 폴더에 남은 파일을 알리는 한 문장. 없으면 null. */
+export function staleSentence(names: string[]): string | null {
+  if (names.length === 0) return null;
+  const shown = names.slice(0, STALE_SHOWN).join(', ');
+  const more = names.length > STALE_SHOWN ? ` 외 ${names.length - STALE_SHOWN}개` : '';
+  return `예전에 저장한 파일이 폴더에 남아 있습니다: ${shown}${more}. 올릴 때 섞이지 않게 하세요.`;
+}
 
 /** 저장되는 파일 하나의 줄: 번호(올릴 순서), 종류, 내용(크기나 경로). */
 function FileRow(props: { no: number; kind: string; children: string }): React.JSX.Element {
@@ -56,6 +66,7 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
   const [split, setSplit] = useState(false);
   const [maxHeight, setMaxHeight] = useState(DEFAULT_MAX_HEIGHT);
   const [files, setFiles] = useState<string[]>([]);
+  const [stale, setStale] = useState<string[]>([]);
   const shown = useMemo(() => withEndLogo(props.story, props.ctx), [props.story, props.ctx]);
   const hasGif = shown.blocks.some((b) => b.type === 'gif');
   const onScreen = useMemo(() => piecesOf(shown.blocks, unsavedIn(props.ctx)), [shown, props.ctx]);
@@ -114,7 +125,7 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
     setPhase('saving');
     setError(null);
     try {
-      let result: { files: string[] };
+      let result: ExportResult;
       try {
         result = await api.exportCommit(activity, plan.token, opts);
       } catch (e) {
@@ -124,6 +135,7 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
       }
       if (!alive.current) return;
       setFiles(result.files);
+      setStale(result.stale);
       setPhase('saved');
     } catch (e) {
       if (!alive.current) return;
@@ -133,6 +145,7 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
   }
 
   const close = () => dialog.current?.close();
+  const staleNote = staleSentence(stale);
   const jpgSplits = plan !== null && format === 'jpg' && !split && plan.height > JPG_MAX_HEIGHT;
   const showOptions = plan !== null && phase !== 'preparing' && phase !== 'saved';
   // 화면의 조각 수와 저장할(저장한) 파일 수가 다르면 까닭을 말한다.
@@ -287,6 +300,7 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
               {files.map((f) => <li key={f}>{f}</li>)}
             </ul>
           )}
+          {staleNote && <p className="export-notice">{staleNote}</p>}
           {files.length > 0 && (
             <button
               type="button"

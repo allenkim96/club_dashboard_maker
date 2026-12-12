@@ -5,6 +5,7 @@ import sharp from 'sharp';
 import { VideoError, runFfmpeg } from './ffmpeg';
 import { motionScores, pickCandidates } from './motion';
 import { assertWritable, cutsDir, resolveAsset, userDir, type Roots } from './paths';
+import { renameWithRetry } from './rename';
 import type { AssetRef } from './types';
 
 export const PREVIEW_FPS = 30;
@@ -24,8 +25,8 @@ const TOO_LONG = '2분보다 긴 영상은 펼칠 수 없습니다. 필요한 �
 const NOT_VIDEO = '영상을 읽을 수 없습니다. 파일이 깨졌거나 영상이 아닙니다.';
 const OUT_OF_RANGE = '영상 길이를 벗어난 프레임은 볼 수 없습니다.';
 const CUT_COUNT = '컷은 한 번에 1~6개까지 뽑을 수 있습니다.';
-/** 영상에 없는 프레임을 고른 요청(컷, 움짤 구간)에 쓰는 문장. */
-export const CUT_RANGE = '영상 길이를 벗어난 컷입니다.';
+/** 영상에 없는 프레임을 고른 컷 요청에 쓰는 문장(움짤 구간은 gif.ts의 문장). */
+const CUT_RANGE = '영상 길이를 벗어난 컷입니다.';
 const CUT_DUPLICATE = '같은 프레임을 두 번 고를 수 없습니다. 다른 프레임을 고르세요.';
 const CUT_UNSAVED = '컷을 저장하지 못했습니다. 다시 시도하세요.';
 
@@ -49,6 +50,8 @@ const sheetFile = (key: string) => path.join(cacheRoot(), key, 'sheet.json');
 const frameFile = (key: string, index: number) => path.join(cacheRoot(), key, `f-${String(index + 1).padStart(5, '0')}.jpg`);
 const posterFile = (key: string) => path.join(cacheRoot(), `poster-${key}.jpg`);
 export const TEMP_PREFIX = '.tmp-';
+/** 이보다 오래된 .tmp- 항목은 갑자기 끝난 지난 실행이 남긴 것이다(한 작업은 길어야 몇 분). */
+const STALE_TEMP_MS = 3600 * 1000;
 
 async function videoKey(absPath: string): Promise<string> {
   const st = await fs.stat(absPath);
@@ -128,15 +131,26 @@ class MonoY4mReader {
 
 const frameName = /^f-(\d{5})\.jpg$/;
 
-export async function renameWithRetry(from: string, to: string): Promise<void> {
-  // Windows에서는 방금 쓴 파일을 다른 프로그램(백신, 색인)이 잠깐 잡고 있어 이름 바꾸기가 실패할 수 있다.
-  for (let attempt = 0; ; attempt++) {
+/**
+ * dir(활동의 등록\_도구\컷이나 움짤) 바로 아래에서, 이름이 .tmp-로 시작하고 한 시간 넘게 고치지 않은 항목을 지운다.
+ * 도구가 갑자기 끝나(창 닫기, 전원) 지우지 못한 임시 파일·폴더다. 지우지 못해도 사용자의 작업은 계속한다.
+ */
+export async function removeStaleTemps(dir: string, roots: Roots): Promise<void> {
+  let names: string[];
+  try {
+    names = await fs.readdir(dir);
+  } catch {
+    return;
+  }
+  const cutoff = Date.now() - STALE_TEMP_MS;
+  for (const name of names.filter((n) => n.startsWith(TEMP_PREFIX))) {
+    const full = path.join(dir, name);
     try {
-      await fs.rename(from, to);
-      return;
-    } catch (e) {
-      if (attempt >= 5 || (e as NodeJS.ErrnoException).code !== 'EPERM') throw e;
-      await new Promise((r) => setTimeout(r, 100));
+      assertWritable(full, roots);
+      if ((await fs.lstat(full)).mtimeMs >= cutoff) continue;
+      await fs.rm(full, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 });
+    } catch {
+      // 다음 작업 때 다시 해 본다.
     }
   }
 }
@@ -343,6 +357,7 @@ export async function extractCuts(roots: Roots, video: AssetRef, frames: number[
   if (frames.some((f) => f >= sheet.frameCount)) throw new VideoError(CUT_RANGE);
 
   const dir = cutsDir(roots.activityDir);
+  await removeStaleTemps(dir, roots);
   const relDir = path.relative(path.resolve(roots.activityDir), dir).split(path.sep).join('/');
   const st = await fs.stat(abs);
   const names = frames.map((f) => cutName(video, st, f));

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { AssetInfo } from '../../src/core/library';
 import type { AssetRef, Story } from '../../src/core/types';
 import { Editor } from '../../src/web/App';
-import { api } from '../../src/web/api';
+import { api, ApiError } from '../../src/web/api';
 
 const ACTIVITY = '20260524 베르힐 영종 CC';
 const ref = (p: string): AssetRef => ({ root: 'activity', path: p });
@@ -643,6 +643,61 @@ describe('Editor and sequence cuts in the story', () => {
     // 같은 속도를 다시 누르면 아무것도 하지 않는다
     await user.click(within(screen.getByRole('toolbar', { name: '움짤 도구' })).getByRole('button', { name: '느리게' }));
     expect(makeGif).toHaveBeenCalledTimes(1);
+  });
+
+  test('a running speed remake keeps the gif buttons off across reselection, and does not overwrite a range that changed meanwhile', async () => {
+    const user = userEvent.setup();
+    const g = gifBlock();
+    setup(base([text('t1'), g]), [photo('a.jpg'), VIDEO, gifAssetOf(g)]);
+    let finish!: (v: ReturnType<typeof made>) => void;
+    const makeGif = vi.spyOn(api, 'makeGif').mockImplementation(() => new Promise((r) => { finish = r; }));
+    const command = vi.spyOn(api, 'command');
+    await waitFor(() => expect(document.querySelector('.paper section[data-block-id="g1"]')).not.toBeNull());
+    fireEvent.click(document.querySelector('.paper section[data-block-id="g1"]')!);
+    await user.click(within(await screen.findByRole('toolbar', { name: '움짤 도구' })).getByRole('button', { name: '느리게' }));
+    expect(makeGif).toHaveBeenCalledTimes(1);
+
+    // 고르기를 풀었다가 다시 골라도(도구 띠가 새로 생겨도) 만드는 중이다: 구간·속도 단추는 꺼져 있다
+    (document.activeElement as HTMLElement | null)?.blur();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('toolbar')).toBeNull());
+    fireEvent.click(document.querySelector('.paper section[data-block-id="g1"]')!);
+    const bar = await screen.findByRole('toolbar', { name: '움짤 도구' });
+    expect(within(bar).getByText('움짤을 만드는 중입니다')).toBeTruthy();
+    for (const name of ['구간 바꾸기', '보통 속도', '느리게']) expect(within(bar).getByRole('button', { name }).getAttribute('aria-disabled'), name).toBe('true');
+    await user.click(within(bar).getByRole('button', { name: '보통 속도' }));
+    await user.click(within(bar).getByRole('button', { name: '구간 바꾸기' }));
+    expect(makeGif).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('dialog.film')).toBeNull();
+
+    // 그사이 블록의 구간이 바뀌었다(되돌리기): 늦게 끝난 속도 바꾸기는 새 구간을 덮어쓰지 않는다
+    const newer = { ...g, ...made(30, 59, 1) };
+    const undo = vi.spyOn(api, 'undo').mockResolvedValue(base([text('t1'), newer], 3));
+    fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
+    await waitFor(() => expect(undo).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    await act(async () => finish(made(20, 49, 0.5)));
+    await waitFor(() => expect(screen.queryByText('움짤을 만드는 중입니다')).toBeNull());
+    expect(command).not.toHaveBeenCalled();
+  });
+
+  test('a failed remake shows the server\'s sentence when there is one, else one general sentence', async () => {
+    const user = userEvent.setup();
+    const g = gifBlock();
+    setup(base([text('t1'), g]), [photo('a.jpg'), VIDEO, gifAssetOf(g)]);
+    const FFMPEG_MISSING = '영상 기능에 필요한 ffmpeg을 찾지 못했습니다. npm install을 다시 실행하세요.';
+    const makeGif = vi.spyOn(api, 'makeGif')
+      .mockRejectedValueOnce(new ApiError(500, FFMPEG_MISSING))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await waitFor(() => expect(document.querySelector('.paper section[data-block-id="g1"]')).not.toBeNull());
+    fireEvent.click(document.querySelector('.paper section[data-block-id="g1"]')!);
+    const bar = await screen.findByRole('toolbar', { name: '움짤 도구' });
+    await user.click(within(bar).getByRole('button', { name: '느리게' }));
+    expect((await within(bar).findByRole('alert')).textContent).toBe(FFMPEG_MISSING);
+    expect(within(bar).getByRole('button', { name: '느리게' }).getAttribute('aria-disabled')).toBeNull();
+    await user.click(within(bar).getByRole('button', { name: '느리게' }));
+    await waitFor(() => expect(within(bar).getByRole('alert').textContent).toBe('움짤을 만들지 못했습니다. 다시 시도하세요.'));
+    expect(makeGif).toHaveBeenCalledTimes(2);
   });
 
   test('dropping a video on a slot and choosing 움짤 inserts the gif there', async () => {
