@@ -159,6 +159,8 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   // 주소 모양과 상관없이 모든 요청에 한다(라우터는 %61pi처럼 인코딩된 경로도 풀어서 맞춘다).
   const devOrigins = devOriginsFromEnv();
   app.addHook('onRequest', async (req) => {
+    // 본문 없는 DELETE는 JSON 형식 머리글이 붙어 와도 받는다(빈 JSON 본문은 Fastify가 거절한다).
+    if (req.method === 'DELETE' && (req.headers['content-length'] ?? '0') === '0') delete req.headers['content-type'];
     const refuse = () => new HttpError(403, '허용되지 않은 접근입니다');
     const host = hostUrl(req.headers.host);
     if (host === null || !ALLOWED_HOSTNAMES.has(host.hostname)) throw refuse();
@@ -188,13 +190,13 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   });
 
   // ---------- 도우미 ----------
-  /** :a는 최근 목록의 폴더 id다. 목록에 없거나 폴더가 없어졌으면 404. clubRoot는 폴더의 부모다(옛 로고 같은 root: 'club' 자료만 쓴다). */
+  /** :a는 최근 목록의 폴더 id다. 목록에 없거나 폴더가 없어졌으면 404. clubRoot도 그 폴더 자신이다: 옛 root: 'club' 참조가 옆 폴더에 닿지 못하게. */
   async function activityRoots(req: FastifyRequest): Promise<Roots> {
     const id = (req.params as { a: string }).a;
     const folder = await findFolder(id);
     if (!folder) throw new HttpError(404, '최근 목록에 없는 폴더입니다. 폴더를 다시 열어 주세요');
     if (!folder.exists) throw new HttpError(404, FOLDER_NOT_FOUND);
-    return { clubRoot: path.dirname(folder.path), activityDir: folder.path };
+    return { clubRoot: folder.path, activityDir: folder.path };
   }
 
   // 폴더 하나에 저장소 하나: Windows는 경로의 대소문자를 가리지 않으므로 키도 가리지 않는다.
@@ -299,7 +301,10 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
       if (length > uploadLimit) throw new HttpError(413, DROP_TOO_BIG);
       const saved = await copyDroppedFile(roots.activityDir, name, req.raw, { maxBytes: uploadLimit });
       const asset = await describeListed(roots.activityDir, saved.rel);
-      if (!asset) throw new HttpError(400, '넣은 파일을 읽을 수 없습니다. 사진이나 영상이 맞는지 확인해 주세요');
+      if (!asset) {
+        await fs.rm(saved.abs, { force: true }).catch(() => undefined); // 다시 넣어도 (2)가 생기지 않게
+        throw new HttpError(400, '넣은 파일을 읽을 수 없습니다. 사진이나 영상이 맞는지 확인해 주세요');
+      }
       return { asset };
     });
   });

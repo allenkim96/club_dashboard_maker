@@ -129,6 +129,15 @@ describe('recent folders', () => {
     expect(await fs.readFile(path.join(a, '사진.jpg'), 'utf8')).toBe('bytes');
   });
 
+  test('DELETE accepts a JSON content type with an empty body', async () => {
+    const a = await tmpDir('지울 폴더');
+    const app = await newApp();
+    const f = (await open(app, a)).json();
+    const del = await app.inject({ method: 'DELETE', url: `/api/folders/${f.id}`, headers: { 'content-type': 'application/json' }, payload: '' });
+    expect(del.statusCode).toBe(204);
+    expect((await app.inject({ url: '/api/folders' })).json()).toEqual([]);
+  });
+
   test('a vanished folder is listed with exists: false and its routes answer 404; a story marks hasStory', async () => {
     const a = await tmpDir('사라질 폴더');
     const b = await tmpDir('만드는 중');
@@ -309,6 +318,26 @@ describe('dropping a file in', () => {
     // 헤더가 깨진 퍼센트 인코딩이면 400
     const bad = await app.inject({ method: 'POST', url: `/api/activities/${id}/files`, headers: { 'x-file-name': '%E0%A4%A' }, payload: Buffer.from('x') });
     expect(bad.statusCode).toBe(400);
+  });
+
+  test('a file that copied but cannot be read is removed before the 400, so a retry does not make (2)', async () => {
+    const { c, app, id } = await setup();
+    for (let i = 0; i < 2; i++) {
+      const res = await post(app, id, '깨진.jpg', Buffer.from('this is not a jpeg'));
+      expect(res.statusCode).toBe(400);
+      expect(await fs.readdir(c.roots.activityDir)).toEqual([]);
+    }
+  });
+
+  test('root: club in an image request cannot reach a sibling folder of the opened one', async () => {
+    const { c, app, id } = await setup();
+    const sibling = path.join(c.roots.clubRoot, '옆 폴더');
+    await fs.mkdir(sibling);
+    await sharp({ create: { width: 30, height: 30, channels: 3, background: '#445566' } }).jpeg().toFile(path.join(sibling, '비밀.jpg'));
+    for (const rel of [`../옆 폴더/비밀.jpg`, `..\\옆 폴더\\비밀.jpg`, `../${path.basename(c.roots.clubRoot)}/옆 폴더/비밀.jpg`]) {
+      const res = await app.inject({ url: `/api/activities/${id}/image?root=club&path=${encodeURIComponent(rel)}&size=320` });
+      expect(res.statusCode, rel).toBe(400);
+    }
   });
 
   test('other routes still refuse a binary body', async () => {

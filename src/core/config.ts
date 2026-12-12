@@ -44,6 +44,14 @@ function parseRecent(v: unknown): RecentEntry[] {
   return out.slice(0, RECENT_MAX);
 }
 
+// 설정을 고치는 일은 하나씩(옛 설정 옮기기, 폴더 열기·빼기가 서로 덮어쓰지 않게).
+let queue: Promise<unknown> = Promise.resolve();
+export function serial<T>(work: () => Promise<T>): Promise<T> {
+  const run = queue.then(work, work);
+  queue = run.catch(() => undefined);
+  return run;
+}
+
 const exists = (p: string) => fs.access(p).then(() => true, () => false);
 
 /**
@@ -53,6 +61,8 @@ const exists = (p: string) => fs.access(p).then(() => true, () => false);
  */
 async function migrateOldClubRoot(oldRoot: string): Promise<RecentEntry[]> {
   const root = path.resolve(oldRoot);
+  // 옛 폴더를 읽을 수 없으면(드라이브가 없다 등) 아무것도 쓰지 않고 던진다: clubRoot가 남아 다음에 다시 옮긴다.
+  const entries = await fs.readdir(root, { withFileTypes: true });
   if (!(await exists(clubFile()))) {
     const members = parseMembers(await readJson(path.join(clubToolDir(root), 'club.json')));
     if (members) await writeJson(clubFile(), { members });
@@ -60,8 +70,6 @@ async function migrateOldClubRoot(oldRoot: string): Promise<RecentEntry[]> {
   const found: RecentEntry[] = [];
   const now = Date.now();
   const storyTime = async (dir: string) => (await fs.stat(path.join(toolDir(dir), 'story.json')).catch(() => null))?.mtimeMs ?? null;
-  const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => null);
-  if (!entries) return [];
   if (entries.some((e) => e.isFile() && (PHOTO_EXT.has(path.extname(e.name).toLowerCase()) || VIDEO_EXT.has(path.extname(e.name).toLowerCase())))) {
     found.push({ path: root, openedAt: now });
   }
@@ -73,7 +81,8 @@ async function migrateOldClubRoot(oldRoot: string): Promise<RecentEntry[]> {
   return found.slice(0, RECENT_MAX);
 }
 
-export async function readUserConfig(): Promise<UserConfig> {
+/** 폴더 열기·빼기(serial 안)가 쓰는 읽기: 옛 설정이 있으면 여기서 옮긴다. serial을 다시 잡지 않는다. */
+export async function readUserConfigLocked(): Promise<UserConfig> {
   const v = (await readJson(configFile())) as { recent?: unknown; clubRoot?: unknown } | undefined;
   if (Array.isArray(v?.recent)) return { recent: parseRecent(v!.recent) };
   const old = v?.clubRoot;
@@ -83,11 +92,17 @@ export async function readUserConfig(): Promise<UserConfig> {
       config = { recent: await migrateOldClubRoot(old) };
       await writeUserConfig(config); // clubRoot를 빼고 recent를 적는다 = 옮기기를 마쳤다는 표시
     } catch {
-      return { recent: [] }; // 옮기지 못하면 다음에 다시 해 본다
+      return { recent: [] }; // 옮기지 못했다: 아무것도 쓰지 않았고 clubRoot가 남아 있으니 다음에 다시 해 본다
     }
     return config;
   }
   return { recent: [] };
+}
+
+export async function readUserConfig(): Promise<UserConfig> {
+  const v = (await readJson(configFile())) as { recent?: unknown; clubRoot?: unknown } | undefined;
+  if (Array.isArray(v?.recent) || typeof v?.clubRoot !== 'string' || v.clubRoot === '') return readUserConfigLocked();
+  return serial(readUserConfigLocked); // 옮겨야 한다: 폴더 열기와 겹치지 않게 하나씩
 }
 
 export async function writeUserConfig(c: UserConfig): Promise<void> {

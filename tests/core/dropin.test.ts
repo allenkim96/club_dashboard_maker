@@ -30,6 +30,15 @@ test('name rules: last segment only, bad characters become _, trailing dots and 
   expect(dropFileName('  .png').file).toBe('사진.png');
   expect(dropFileName('x.jpeg. . ').file).toBe('x.jpeg');
   expect(dropFileName('CON.jpg').file).toBe('CON_.jpg');
+  // 예약 이름은 첫 점 앞부분으로 본다(con.x.jpg, nul.tar.png도 예약이다)
+  expect(dropFileName('con.x.jpg').file).toBe('con_.x.jpg');
+  expect(dropFileName('NUL.tar.png').file).toBe('NUL_.tar.png');
+  expect(dropFileName('console.jpg').file).toBe('console.jpg');
+  expect(dropFileName('com1.mp4').file).toBe('com1_.mp4');
+  // 이름 부분은 120글자까지(확장자는 그대로)
+  const long = dropFileName(`${'가'.repeat(300)}.JPG`);
+  expect([...long.stem]).toHaveLength(120);
+  expect(long.file).toBe(`${'가'.repeat(120)}.jpg`);
 });
 
 test('only the listed extensions are taken (compared in lower case)', () => {
@@ -92,7 +101,7 @@ test('a body over the limit is refused with 413 and removed', async () => {
   expect(await names(dir)).toEqual([]);
 });
 
-test('assertWritable still refuses what the drop-in may create: no overwrite, no subfolder, no other extension', async () => {
+test('assertWritable itself still refuses every drop-in case (the new-file rule lives in the drop-in writer, not in assertWritable)', async () => {
   const dir = await activity();
   const roots = { clubRoot: path.dirname(dir), activityDir: dir };
   await fs.writeFile(path.join(dir, 'a.jpg'), 'original');

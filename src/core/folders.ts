@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { RECENT_MAX, readUserConfig, writeUserConfig, type RecentEntry } from './config';
+import { RECENT_MAX, readUserConfig, readUserConfigLocked, serial, writeUserConfig, type RecentEntry } from './config';
 import { toolDir } from './paths';
 
 export { RECENT_MAX };
@@ -24,14 +24,6 @@ async function describe(e: RecentEntry): Promise<Folder> {
   return { id: folderId(resolved), name: path.basename(resolved) || resolved, path: resolved, openedAt: e.openedAt, exists: isDir, hasStory };
 }
 
-// 목록을 고치는 일은 하나씩(읽고 고쳐 쓰는 사이에 다른 요청이 끼어들지 않게).
-let queue: Promise<unknown> = Promise.resolve();
-function serial<T>(work: () => Promise<T>): Promise<T> {
-  const run = queue.then(work, work);
-  queue = run.catch(() => undefined);
-  return run;
-}
-
 /** 최근 연 폴더(최근 것이 먼저). */
 export async function listFolders(): Promise<Folder[]> {
   return Promise.all((await readUserConfig()).recent.map(describe));
@@ -47,7 +39,7 @@ export function openFolder(p: string, at: number = Date.now()): Promise<Folder> 
   return serial(async () => {
     const resolved = path.resolve(p);
     const id = folderId(resolved);
-    const rest = (await readUserConfig()).recent.filter((e) => folderId(e.path) !== id);
+    const rest = (await readUserConfigLocked()).recent.filter((e) => folderId(e.path) !== id);
     const entry = { path: resolved, openedAt: at };
     await writeUserConfig({ recent: [entry, ...rest].slice(0, RECENT_MAX) });
     return describe(entry);
@@ -57,7 +49,7 @@ export function openFolder(p: string, at: number = Date.now()): Promise<Folder> 
 /** 목록에서만 뺀다. 폴더와 파일은 건드리지 않는다. 없는 id도 괜찮다. */
 export function removeFolder(id: string): Promise<void> {
   return serial(async () => {
-    const { recent } = await readUserConfig();
+    const { recent } = await readUserConfigLocked();
     const next = recent.filter((e) => folderId(e.path) !== id);
     if (next.length !== recent.length) await writeUserConfig({ recent: next });
   });

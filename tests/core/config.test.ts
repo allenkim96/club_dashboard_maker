@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { readClub, readUserConfig, writeClub, writeUserConfig } from '../../src/core/config';
+import { openFolder } from '../../src/core/folders';
 import { clubToolDir, toolDir, userDir } from '../../src/core/paths';
 import { makeClub } from '../helpers/fixtures';
 
@@ -123,7 +124,31 @@ test('migration keeps members already in the settings folder and does not fail o
   await writeOld(o.clubRoot);
   await readUserConfig();
   expect(await readClub()).toEqual({ members: ['새 회원'] });
-  await writeOld(path.join(os.tmpdir(), '없는 동호회 폴더 xyz'));
+});
+
+test('migration writes nothing when the old folder cannot be read: clubRoot stays and the next read tries again', async () => {
+  const gone = path.join(os.tmpdir(), '없는 동호회 폴더 xyz');
+  await fs.mkdir(userDir(), { recursive: true });
+  await writeOld(gone);
+  const raw = await fs.readFile(path.join(userDir(), 'config.json'), 'utf8');
   expect(await readUserConfig()).toEqual({ recent: [] });
-  expect(JSON.parse(await fs.readFile(path.join(userDir(), 'config.json'), 'utf8'))).toEqual({ recent: [] });
+  expect(await fs.readFile(path.join(userDir(), 'config.json'), 'utf8')).toBe(raw);
+  expect(await fs.access(path.join(userDir(), 'club.json')).then(() => true, () => false)).toBe(false);
+  // 폴더가 돌아오면 그때 옮겨진다(회원 이름도 잃지 않는다).
+  const o = await oldClub();
+  await writeOld(o.clubRoot);
+  expect((await readUserConfig()).recent.length).toBeGreaterThan(0);
+  expect(await readClub()).toEqual({ members: ['철수', '영희'] });
+});
+
+test('a first request that migrates cannot overwrite an entry opened at the same time', async () => {
+  const o = await oldClub();
+  await fs.mkdir(userDir(), { recursive: true });
+  await writeOld(o.clubRoot);
+  const fresh = path.join(o.clubRoot, '방금 연 폴더');
+  await fs.mkdir(fresh);
+  const [, opened] = await Promise.all([readUserConfig(), openFolder(fresh, 5)]);
+  const paths = (await readUserConfig()).recent.map((r) => r.path);
+  expect(paths).toContain(opened.path);
+  expect(paths).toContain(path.resolve(o.a));
 });

@@ -11,6 +11,8 @@ export const DROP_KIND_MESSAGE = '사진(jpg·jpeg·png·gif)과 영상(mp4·mov
 export const DROP_EMPTY_MESSAGE = '파일 내용이 비어 있습니다';
 export const DROP_TOO_BIG_MESSAGE = '파일이 너무 큽니다. 한 파일은 4 GB까지 넣을 수 있습니다';
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
+/** 이름 부분(확장자 앞)의 최대 글자 수: 긴 이름 때문에 Windows의 경로 길이 제한에 걸리지 않게 한다. */
+export const STEM_MAX = 120;
 const MAX_CLASHES = 10_000;
 
 /**
@@ -26,7 +28,11 @@ export function dropFileName(raw: string): { stem: string; ext: string; file: st
   if (!PHOTO_EXT.has(ext) && !VIDEO_EXT.has(ext)) throw new RefusedError(415, DROP_KIND_MESSAGE);
   let stem = name.slice(0, dot).replace(/[. ]+$/, '').trim();
   if (stem === '') stem = '사진';
-  if (WINDOWS_RESERVED.test(stem)) stem = `${stem}_`;
+  stem = [...stem].slice(0, STEM_MAX).join('').replace(/[. ]+$/, '');
+  if (stem === '') stem = '사진';
+  // 예약 이름(CON, NUL, COM1…)은 첫 점 앞부분으로 본다: con.x.jpg도 예약이다.
+  const head = stem.split('.')[0]!.trimEnd();
+  if (WINDOWS_RESERVED.test(head)) stem = `${head}_${stem.slice(head.length)}`;
   return { stem, ext, file: `${stem}${ext}` };
 }
 
