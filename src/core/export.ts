@@ -6,6 +6,7 @@ import sharp from 'sharp';
 import { renderStoryHtml } from '../render/html';
 import { assetKey, type RenderCtx } from '../render/StoryView';
 import { indexAssets } from './assetIndex';
+import { RefusedError } from './errors';
 import { readClub } from './config';
 import { gifFilePath } from './gif';
 import { listAssets } from './library';
@@ -156,7 +157,7 @@ function storyRefs(story: Story): AssetRef[] {
 }
 
 /** 움짤 폴더 바로 아래의 GIF 파일을 바이트 그대로 읽는다. 없거나, 그 폴더의 파일이 아니거나, GIF가 아니면 null. */
-async function readGifFile(block: GifBlock, roots: Roots): Promise<Buffer | null> {
+export async function readGifFile(block: GifBlock, roots: Roots): Promise<Buffer | null> {
   if (block.src.root !== 'activity') return null;
   const abs = await gifFilePath(roots.activityDir, block.src.path);
   if (!abs) return null;
@@ -348,7 +349,7 @@ export async function saveExport(files: ExportFile[], roots: Roots, store: Story
       written.push(name);
     }
   } catch (e) {
-    if (e instanceof ExportError) throw e;
+    if (e instanceof ExportError || e instanceof RefusedError) throw e;
     throw new ExportError('파일을 저장하지 못했습니다', { cause: e });
   }
   return written;

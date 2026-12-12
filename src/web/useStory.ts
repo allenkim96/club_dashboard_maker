@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Command } from '../core/commands';
 import type { Story } from '../core/types';
-import { api, explain } from './api';
+import { api, explain, type JumpTo } from './api';
 
 const RETRY = '잠시 뒤 다시 해 보세요';
 
@@ -16,6 +16,10 @@ export function useStory(activity: string): {
   run(cmd: Command): Promise<boolean>;
   undo(): void;
   redo(): void;
+  /** 작업 내역에서 고른 단계로 한 번에 간다. */
+  jump(to: JumpTo): void;
+  /** 다른 곳(버전 되돌리기, 작업 파일 불러오기)에서 서버가 돌려준 문서를 받아들인다. */
+  adopt(next: Story): void;
   error: string | null;
   /** 보낸 명령이 답을 기다리는 중 */
   busy: boolean;
@@ -79,6 +83,9 @@ export function useStory(activity: string): {
 
   const undo = useCallback(() => step('undo'), [step]);
   const redo = useCallback(() => step('redo'), [step]);
+  const jump = useCallback((to: JumpTo) => {
+    api.jump(activity, to).then(accept, fail);
+  }, [activity, accept, fail]);
 
-  return { story, run, undo, redo, error, busy: out > 0 };
+  return { story, run, undo, redo, jump, adopt: accept, error, busy: out > 0 };
 }
