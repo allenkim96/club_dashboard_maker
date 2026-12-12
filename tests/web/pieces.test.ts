@@ -2,7 +2,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import { afterEach, describe, expect, test } from 'vitest';
-import { saveLogo } from '../../src/core/config';
 import { shootStory } from '../../src/core/export';
 import { listAssets } from '../../src/core/library';
 import { gifsDir } from '../../src/core/paths';
@@ -78,7 +77,6 @@ describe('piecesOf and the export', () => {
       await fs.writeFile(path.join(dir, n), await sharp({ create: { width: 36, height: 64, channels: 3, background: '#22aa44' } }).gif().toBuffer());
     }
     await fs.writeFile(path.join(dir, 'broken.gif'), 'not a gif');
-    await saveLogo(c.roots.clubRoot, await sharp({ create: { width: 200, height: 100, channels: 3, background: '#ff8800' } }).png().toBuffer());
 
     const arrangements: Block[][] = [
       [text('t1'), text('t2')],
@@ -91,13 +89,12 @@ describe('piecesOf and the export', () => {
     ];
     const assets = new Map((await listAssets(c.roots.activityDir)).map((a) => [assetKey(a.ref), a]));
     // 화면과 같은 판단: 자료 목록과 로고 그림(이 동호회에는 있다)
-    const ctx: RenderCtx = { assets, urlFor: () => '', logoUrl: '/api/club/logo' };
+    const ctx: RenderCtx = { assets, urlFor: () => '', logoUrl: null };
     for (const blocks of arrangements) {
       const story: Story = { version: 1, rev: 1, title: 't', width: 1200, blocks, exports: [] };
       const { parts } = await shootStory(story, c.roots);
       const exported = parts.map((p) => (p.kind === 'gif' ? `gif:${p.blockId}` : `image:${p.shots.map((s) => s.blockId).join(',')}`));
-      // 화면은 로고가 없으면 끝에 로고를 붙여 그린다(내보내기의 'logo'와 이름만 다르다)
-      const shown = blocks.some((b) => b.type === 'logo') ? blocks : [...blocks, logo];
+      const shown = blocks; // 로고는 더 이상 붙지 않는다
       const pieces = piecesOf(shown, unsavedIn(ctx)).map((p) => `${p.kind}:${p.blockIds.join(',')}`);
       expect(pieces, JSON.stringify(blocks.map((b) => b.id))).toEqual(exported);
     }

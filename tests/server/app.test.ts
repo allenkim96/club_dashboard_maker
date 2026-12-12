@@ -70,7 +70,7 @@ describe('config', () => {
     const app = await newApp();
     const put = await app.inject({ method: 'PUT', url: '/api/config', payload: { clubRoot: c.roots.clubRoot } });
     expect(put.statusCode).toBe(200);
-    expect(put.json()).toEqual({ clubRoot: c.roots.clubRoot, club: { members: [], logo: null } });
+    expect(put.json()).toEqual({ clubRoot: c.roots.clubRoot, club: { members: [] } });
     expect((await app.inject({ url: '/api/config' })).json()).toEqual(put.json());
     await writeUserConfig({ clubRoot: path.join(c.roots.clubRoot, '사라진 폴더') });
     expect((await app.inject({ url: '/api/config' })).json().club).toBeNull();
@@ -78,7 +78,7 @@ describe('config', () => {
 
   test('club routes answer 409 while no club folder is set', async () => {
     const app = await newApp();
-    for (const url of ['/api/activities', '/api/activities/x/story', '/api/club/logo']) {
+    for (const url of ['/api/activities', '/api/activities/x/story', '/api/activities/x/assets']) {
       const res = await app.inject({ url });
       expect(res.statusCode, url).toBe(409);
       expect(res.json()).toEqual({ error: expect.any(String) });
@@ -119,36 +119,17 @@ describe('club', () => {
     const { app } = await setup();
     const res = await app.inject({ method: 'PUT', url: '/api/club', payload: { members: [' 김철수 ', '', '이영희', '김철수', '  '] } });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ members: ['김철수', '이영희'], logo: null });
+    expect(res.json()).toEqual({ members: ['김철수', '이영희'] });
     expect((await app.inject({ url: '/api/config' })).json().club.members).toEqual(['김철수', '이영희']);
     expect((await app.inject({ method: 'PUT', url: '/api/club', payload: { members: 'x' } })).statusCode).toBe(400);
   });
 
-  test('logo: 404 first, upload as image body, then served as PNG; garbage is 400', async () => {
+  test('the club logo routes are gone: GET and POST are 404', async () => {
     const { app } = await setup();
     expect((await app.inject({ url: '/api/club/logo' })).statusCode).toBe(404);
     const png = await sharp({ create: { width: 40, height: 20, channels: 3, background: '#ff8800' } }).png().toBuffer();
     const up = await app.inject({ method: 'POST', url: '/api/club/logo', headers: { 'content-type': 'image/png' }, payload: png });
-    expect(up.statusCode).toBe(200);
-    expect(up.json().logo).toBe('logo.png');
-    const got = await app.inject({ url: '/api/club/logo' });
-    expect(got.statusCode).toBe(200);
-    expect(got.headers['content-type']).toBe('image/png');
-    expect((await sharp(got.rawPayload).metadata()).width).toBe(40);
-    const bad = await app.inject({
-      method: 'POST', url: '/api/club/logo', headers: { 'content-type': 'application/octet-stream' }, payload: Buffer.from('not an image'),
-    });
-    expect(bad.statusCode).toBe(400);
-    expect(bad.json()).toEqual({ error: expect.any(String) });
-  });
-
-  test('logo over 10 MB is refused', async () => {
-    const { app } = await setup();
-    const res = await app.inject({
-      method: 'POST', url: '/api/club/logo', headers: { 'content-type': 'image/png' }, payload: Buffer.alloc(10 * 1024 * 1024 + 1),
-    });
-    expect(res.statusCode).toBe(413);
-    expect(res.json()).toEqual({ error: expect.any(String) });
+    expect(up.statusCode).toBe(404);
   });
 });
 

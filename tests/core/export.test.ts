@@ -2,14 +2,13 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { saveLogo, writeClub } from '../../src/core/config';
 import crypto from 'node:crypto';
 import {
   compose, composeParts, EXPORT_TIMEOUT_MS, ExportError, planPages, saveExport, shootBlocks, shootStory, staleExports, type ExportFile, type ExportOptions, type Shot,
 } from '../../src/core/export';
 import { computeLayout } from '../../src/core/layout';
 import { listAssets } from '../../src/core/library';
-import { cutsDir, gifsDir, outputDir, toolDir, userDir } from '../../src/core/paths';
+import { clubToolDir, cutsDir, gifsDir, outputDir, toolDir, userDir } from '../../src/core/paths';
 import { StoryStore } from '../../src/core/store';
 import type { AssetRef, Block, GifBlock, PhotoItem, Story } from '../../src/core/types';
 import { makeClub } from '../helpers/fixtures';
@@ -28,6 +27,14 @@ afterEach(async () => {
 const story = (blocks: Block[], exports: string[] = []): Story => ({ version: 1, rev: 1, title: '베르힐', width: 1200, blocks, exports });
 const item = (id: string, file: string): PhotoItem => ({ id, src: { root: 'activity', path: file }, focus: { x: 0.5, y: 0.5 }, labels: [] });
 const textBlock = (id: string, text = '안녕하세요'): Block => ({ id, type: 'text', paragraphs: [text] });
+
+/** 옛 club.json(logo 필드)과 logo.png를 임시 동호회 폴더에 직접 둔다. 내보내기는 이제 이를 쓰지 않는다. */
+async function putOldLogo(c: Club): Promise<void> {
+  const dir = clubToolDir(c.roots.clubRoot);
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, 'club.json'), JSON.stringify({ members: [], logo: 'logo.png' }));
+  await fs.writeFile(path.join(dir, 'logo.png'), await solid(200, 100, '#ff8800'));
+}
 
 async function solid(width: number, height: number, color: string): Promise<Buffer> {
   return sharp({ create: { width, height, channels: 3, background: color } }).png().toBuffer();
@@ -247,26 +254,22 @@ describe('shootBlocks', () => {
     expect((await sharp(files[0]!.buffer, { limitInputPixels: false }).metadata()).height).toBe(files[0]!.height);
   }, 120_000);
 
-  test('appends club logo when story has none', async () => {
+  test('does not append a logo even when club.json has a logo field and logo.png exists', async () => {
     const c = await club();
-    await writeClub(c.roots.clubRoot, { members: [], logo: null });
-    await saveLogo(c.roots.clubRoot, await solid(200, 100, '#ff8800'));
+    await putOldLogo(c);
     const s = story([textBlock('t1')]);
     const shots = await shootBlocks(s, c.roots);
-    expect(shots.map((x) => x.blockId)).toEqual(['t1', 'logo']);
-    const logo = shots[1]!;
-    expect(logo.height).toBeGreaterThanOrEqual(100);
-    expect(near(await pixel(logo.png, 600, Math.floor(logo.height / 2)), [255, 136, 0])).toBe(true);
+    expect(shots.map((x) => x.blockId)).toEqual(['t1']);
     expect(s.blocks).toHaveLength(1);
   }, 60_000);
 
-  test('does not append a second logo when the story has one, and skips it when the club has none', async () => {
+  test('a document that already has a logo block exports without a logo image and without error', async () => {
     const c = await club();
-    const noLogo = await shootBlocks(story([textBlock('t1'), { id: 'l', type: 'logo' }]), c.roots);
-    expect(noLogo.map((x) => x.blockId)).toEqual(['t1']);
-    await saveLogo(c.roots.clubRoot, await solid(200, 100, '#ff8800'));
-    const withLogo = await shootBlocks(story([{ id: 'l', type: 'logo' }, textBlock('t1')]), c.roots);
-    expect(withLogo.map((x) => x.blockId)).toEqual(['l', 't1']);
+    const before = await shootBlocks(story([textBlock('t1'), { id: 'l', type: 'logo' }]), c.roots);
+    expect(before.map((x) => x.blockId)).toEqual(['t1']);
+    await putOldLogo(c);
+    const after = await shootBlocks(story([{ id: 'l', type: 'logo' }, textBlock('t1')]), c.roots);
+    expect(after.map((x) => x.blockId)).toEqual(['t1']);
   }, 60_000);
 
   test('a story photo that points at a duplicate copy is drawn, not shown as missing', async () => {
@@ -417,7 +420,7 @@ describe('export with gif blocks', () => {
       { name: '빨강 사진.jpg', width: 1600, height: 1200, color: '#ff0000' },
       { name: '파랑.png', width: 800, height: 1200, color: '#0000ff' },
     ] });
-    await saveLogo(c.roots.clubRoot, await solid(200, 100, '#ff8800'));
+    await putOldLogo(c);
     const dir = cutsDir(c.roots.activityDir);
     await fs.mkdir(dir, { recursive: true });
     const cuts = ['#C0392B', '#2471A3', '#229954', '#D4AC0D'].map((col, i) => ({ col, n: `스윙-abc123-f0000${i}.jpg` }));
@@ -430,7 +433,7 @@ describe('export with gif blocks', () => {
     ]);
     const { shots, missing, parts } = await shootStory(s, c.roots);
     expect(missing).toEqual([]);
-    expect(shots.map((x) => x.blockId)).toEqual(['t1', 'p1', 's1', 't2', 'logo']);
+    expect(shots.map((x) => x.blockId)).toEqual(['t1', 'p1', 's1', 't2']);
     // 움짤이 없으면 나눌 곳이 없다: 블록 사진 전부가 한 묶음이다
     expect(parts).toEqual([{ kind: 'image', shots }]);
     // 기대값은 바뀌지 않은 이어 붙이기(compose)로 만든다: 파일 수, 이름, 내용이 같다
@@ -500,21 +503,19 @@ describe('export with gif blocks', () => {
     expect(kinds(twoText.parts)).toEqual(['image:t1', 'gif:g1', 'gif:g2', 'image:t2']);
   }, 60_000);
 
-  test('the auto logo goes into the last image; after a trailing gif it is an image of its own', async () => {
+  test('no logo is added after the last image or after a trailing gif, even with an old logo file', async () => {
     const c = await club();
-    await saveLogo(c.roots.clubRoot, await solid(200, 100, '#ff8800'));
+    await putOldLogo(c);
     await putGif(c, 'a.gif');
     const middle = await shootStory(story([textBlock('t1'), gifBlock('g1', 'a.gif'), textBlock('t2')]), c.roots);
-    expect(kinds(middle.parts)).toEqual(['image:t1', 'gif:g1', 'image:t2,logo']);
+    expect(kinds(middle.parts)).toEqual(['image:t1', 'gif:g1', 'image:t2']);
     const trailing = await shootStory(story([textBlock('t1'), gifBlock('g1', 'a.gif')]), c.roots);
-    expect(kinds(trailing.parts)).toEqual(['image:t1', 'gif:g1', 'image:logo']);
+    expect(kinds(trailing.parts)).toEqual(['image:t1', 'gif:g1']);
     const files = await composeParts(trailing.parts, 1200, '베르힐', PNG);
-    expect(names(files)).toEqual(['베르힐-1.png', '베르힐-2.gif', '베르힐-3.png']);
-    const logo = files[2]!;
-    expect(near(await pixel(logo.buffer, 600, Math.floor(logo.height / 2)), [255, 136, 0])).toBe(true);
-    // 문서에 로고 블록이 있으면 그 자리 그대로(맨 끝)
+    expect(names(files)).toEqual(['베르힐-1.png', '베르힐-2.gif']);
+    // 옛 문서의 로고 블록은 그림 없이 지나간다
     const own = await shootStory(story([gifBlock('g1', 'a.gif'), textBlock('t1'), { id: 'l', type: 'logo' }]), c.roots);
-    expect(kinds(own.parts)).toEqual(['gif:g1', 'image:t1,l']);
+    expect(kinds(own.parts)).toEqual(['gif:g1', 'image:t1']);
   }, 60_000);
 
   test('a height limit splits inside a run and numbering continues across files', async () => {

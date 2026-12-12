@@ -6,13 +6,13 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { z } from 'zod';
 import { CommandError, CommandSchema } from '../core/commands';
 import { RefusedError } from '../core/errors';
-import { readClub, readUserConfig, saveLogo, writeClub, writeUserConfig, type ClubData } from '../core/config';
+import { readClub, readUserConfig, writeClub, writeUserConfig, type ClubData } from '../core/config';
 import { composeParts, ExportError, saveExport, shootStory, staleExports, type ExportPart } from '../core/export';
 import { FFMPEG_MISSING, stopAllFfmpeg, VideoError } from '../core/ffmpeg';
 import { gifFilePath, makeGif } from '../core/gif';
 import { thumbnail } from '../core/images';
 import { listActivities, listAssets, listedVideoPath } from '../core/library';
-import { clubToolDir, outputDir, PathError, resolveAsset, type Roots } from '../core/paths';
+import { outputDir, PathError, resolveAsset, type Roots } from '../core/paths';
 import { HISTORY_LIMIT, StoryStore, StoryVersionError } from '../core/store';
 import type { AssetRef, Story } from '../core/types';
 import { extractCuts, openVideo, previewFrame, videoPoster, videoSheet } from '../core/video';
@@ -20,7 +20,6 @@ import {
   checkWorkFile, listWorkFiles, parseWorkFile, readWorkFileByName, WORK_CONTENT_LIMIT, writeWorkFile,
 } from '../core/workfiles';
 
-const LOGO_LIMIT = 10 * 1024 * 1024;
 const PHOTO_EXT = new Set(['.jpg', '.jpeg', '.png', '.gif']);
 const DEFAULT_POLL_MS = 1000;
 const DEFAULT_HEARTBEAT_MS = 15_000;
@@ -185,10 +184,6 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     return reply.code(500).send({ error: '알 수 없는 오류가 발생했습니다' });
   });
 
-  for (const type of ['application/octet-stream', /^image\/.+$/]) {
-    app.addContentTypeParser(type, { parseAs: 'buffer', bodyLimit: LOGO_LIMIT }, (_req, body, done) => done(null, body));
-  }
-
   // ---------- 도우미 ----------
   async function requireClubRoot(): Promise<string> {
     const { clubRoot } = await readUserConfig();
@@ -274,31 +269,6 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     const next = { ...(await readClub(clubRoot)), members: clean };
     await writeClub(clubRoot, next);
     return next;
-  });
-
-  app.post('/api/club/logo', { bodyLimit: LOGO_LIMIT }, async (req) => {
-    const clubRoot = await requireClubRoot();
-    if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw new HttpError(400, '이미지를 보내 주세요');
-    try {
-      return await saveLogo(clubRoot, req.body);
-    } catch (e) {
-      if (e instanceof PathError) throw e;
-      throw new HttpError(400, '이미지를 읽을 수 없습니다');
-    }
-  });
-
-  app.get('/api/club/logo', async (_req, reply) => {
-    const clubRoot = await requireClubRoot();
-    const { logo } = await readClub(clubRoot);
-    if (logo && logo === path.basename(logo)) {
-      try {
-        const data = await fs.readFile(path.join(clubToolDir(clubRoot), logo));
-        return reply.type('image/png').header('Cache-Control', 'no-cache').send(data);
-      } catch {
-        // 아래에서 404
-      }
-    }
-    throw new HttpError(404, '로고가 없습니다');
   });
 
   // ---------- 활동 ----------
