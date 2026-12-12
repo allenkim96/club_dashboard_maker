@@ -338,8 +338,13 @@ function touchedBundles(before: Story, cmd: Command): string[] {
       const i = before.blocks.findIndex(b => b.id === cmd.blockId);
       return i > 0 ? [before.blocks[i - 1]!.id] : [];
     }
-    default:
-      return [];
+    case 'insertPhotos': case 'insertSequence': case 'setSequenceCuts': case 'insertGif': case 'setGifRange':
+    case 'insertText': case 'updateText': case 'removeBlock': case 'moveBlock': case 'addLogo': case 'setTitleText':
+      return []; // 그 묶음에 쓰지 않는 명령
+    default: {
+      const unreachable: never = cmd; // 새 명령은 여기서 다듬을지 정해야 한다
+      return unreachable;
+    }
   }
 }
 
@@ -520,9 +525,15 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       break;
     }
   }
+  // 묶음을 직접 놓은 묶음으로 바꿀 수 있는 것은 setItemBox뿐이다. 그 밖의 명령은 명령 앞에 직접 놓은 묶음이던 것만 다듬고,
+  // 섞인 묶음은 (사진 하나를 뺐더니 남은 사진이 모두 box를 가지게 된 경우까지) 남은 box를 모두 지운다.
   for (const id of touchedBundles(story, cmd)) {
     const b = blocks.find(x => x.id === id);
-    if (b?.type === 'photos') normalizeBundle(b, s.width);
+    if (b?.type !== 'photos') continue;
+    const before = story.blocks.find(x => x.id === id);
+    const wasFree = before?.type === 'photos' && isFree(before);
+    if (cmd.type === 'setItemBox' || wasFree) normalizeBundle(b, s.width);
+    else for (const it of b.items) delete it.box;
   }
   s.version = docVersion(s);
   return s;

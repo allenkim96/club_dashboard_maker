@@ -138,7 +138,7 @@ export function readingOrder(boxes: Box[]): number[] {
   while (left.length > 0) {
     const head = boxes[left[0]!]!;
     const mid = head.y + head.h / 2;
-    const row = left.filter((i) => boxes[i]!.y < mid).sort((a, b) => boxes[a]!.x - boxes[b]!.x || a - b);
+    const row = left.filter((i, k) => k === 0 || boxes[i]!.y < mid).sort((a, b) => boxes[a]!.x - boxes[b]!.x || a - b);
     order.push(...row);
     for (const i of row) left.splice(left.indexOf(i), 1);
   }

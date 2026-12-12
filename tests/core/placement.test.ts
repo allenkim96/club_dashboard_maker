@@ -261,21 +261,27 @@ describe('a command tidies the bundle it touches (설계 6.10)', () => {
     expect(boxesOf(out, 'p')).toEqual({ a: B(0,0,600,400), b: B(300,400,600,400) });
   });
 
-  test.each([
-    ['setLayout', (): Command => ({ type: 'setLayout', blockId: 'p', layout: 'row' })],
-    ['setTitle (bundle)', (): Command => ({ type: 'setTitle', blockId: 'p', title: { text: 't', color: 'auto', size: 30 } })],
-    ['addLabel', (): Command => ({ type: 'addLabel', blockId: 'p', itemId: 'a', label: { text: 'x', x: 0.5, y: 0.5, rotate: 0, color: '#fff', size: 30 } })],
-    ['removePhoto', (): Command => ({ type: 'removePhoto', blockId: 'p', itemId: 'a' })],
-    ['addPhotosToBlock', (): Command => ({ type: 'addPhotosToBlock', blockId: 'p', photos: [shot('n')] })],
-  ])('%s tidies an overlapping free bundle (or drops the boxes of a mixed one)', (_n, make) => {
-    const out = applyCommand(overlapped(), make(), ids());
-    const p = out.blocks[0] as PhotosBlock;
-    if (p.items.every((i) => i.box)) {
-      const boxes = p.items.map((i) => i.box!);
-      expect(repairBoxes(boxes, 1200)).toEqual(boxes);
-    } else {
-      expect(p.items.some((i) => i.box)).toBe(false);
-    }
+  test('removePhoto tidies the boxes that stay: the leftover overlap is pushed down', () => {
+    const s = storyOf(freeBundle('p', { a: B(0,0,200,200), b: B(300,200,600,400), c: B(500,300,300,300) }));
+    const out = applyCommand(s, { type: 'removePhoto', blockId: 'p', itemId: 'a' }, ids());
+    expect(boxesOf(out, 'p')).toEqual({ b: B(300,200,600,400), c: B(500,600,300,300) });
+  });
+
+  test('removePhoto of the only unboxed photo of a mixed bundle does not make the bundle free', () => {
+    const out = applyCommand(mixed(), { type: 'removePhoto', blockId: 'p', itemId: 'b' }, ids());
+    expect(boxesOf(out, 'p')).toEqual({ a: undefined });
+    expect(out.version).toBe(1);
+  });
+
+  test('addPhotosToBlock tidies the old overlap and places the new photo below it', () => {
+    const out = applyCommand(overlapped(), { type: 'addPhotosToBlock', blockId: 'p', photos: [shot('n')] }, ids());
+    expect(boxesOf(out, 'p').b).toEqual(B(300,400,600,400));
+    expect((out.blocks[0] as PhotosBlock).items[2]!.box!.y).toBe(800);
+  });
+
+  test('setLayout on a mixed bundle drops the boxes', () => {
+    const out = applyCommand(mixed(), { type: 'setLayout', blockId: 'p', layout: 'row' }, ids());
+    expect(boxesOf(out, 'p')).toEqual({ a: undefined, b: undefined });
   });
 
   test('updateLabel and removeLabel tidy; textToTitle and titleToText tidy their bundle', () => {
@@ -295,16 +301,22 @@ describe('a command tidies the bundle it touches (설계 6.10)', () => {
     expect(boxesOf(down, 'p').b).toEqual(B(300,400,600,400));
   });
 
-  test('moveBlock, removeBlock and commands elsewhere leave a hand-edited bundle alone', () => {
-    const m = mixed();
-    const moved = applyCommand(m, { type: 'moveBlock', blockId: 'p', to: 1 }, ids());
-    expect(boxesOf(moved, 'p').a).toEqual(B(0,0,600,400));
-    const edited = applyCommand(m, { type: 'updateText', blockId: 't', paragraphs: ['y'] }, ids());
-    expect(boxesOf(edited, 'p').a).toEqual(B(0,0,600,400));
-    const o = storyOf(freeBundle('p', { a: B(0,0,600,400), b: B(300,200,600,400) }), { id: 't', type: 'text', paragraphs: ['x'] });
-    const o2 = applyCommand(o, { type: 'moveBlock', blockId: 'p', to: 1 }, ids());
-    expect(boxesOf(o2, 'p').b).toEqual(B(300,200,600,400));
-    const o3 = applyCommand(o, { type: 'updateText', blockId: 't', paragraphs: ['y'] }, ids());
-    expect(boxesOf(o3, 'p').b).toEqual(B(300,200,600,400));
+  test('a command on a bundle tidies a hand-edited bundle; a command elsewhere does not', () => {
+    const cleared = applyCommand(mixed(), { type: 'setFocus', blockId: 'p', itemId: 'a', focus: { x: 0.2, y: 0.2 } }, ids());
+    expect(boxesOf(cleared, 'p')).toEqual({ a: undefined, b: undefined });
+    const tidied = applyCommand(overlapped(), { type: 'setTitle', blockId: 'p', itemId: 'a', title: { text: 't', color: 'auto', size: 30 } }, ids());
+    expect(boxesOf(tidied, 'p').b).toEqual(B(300,400,600,400));
+    const withText = (s: Story) => ({ ...s, blocks: [...s.blocks, { id: 't', type: 'text' as const, paragraphs: ['x'] }, { id: 'u', type: 'text' as const, paragraphs: ['y'] }] });
+    const m = withText(mixed());
+    const o = withText(overlapped());
+    const elsewhere: Command[] = [
+      { type: 'moveBlock', blockId: 'p', to: 1 },
+      { type: 'updateText', blockId: 't', paragraphs: ['z'] },
+      { type: 'removeBlock', blockId: 'u' },
+    ];
+    for (const cmd of elsewhere) {
+      expect(boxesOf(applyCommand(m, cmd, ids()), 'p').a).toEqual(B(0,0,600,400));
+      expect(boxesOf(applyCommand(o, cmd, ids()), 'p').b).toEqual(B(300,200,600,400));
+    }
   });
 });

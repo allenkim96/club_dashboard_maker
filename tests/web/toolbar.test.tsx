@@ -112,7 +112,7 @@ describe('Toolbar', () => {
 
   test('on a free bundle the template button it last used still sends setLayout', async () => {
     const user = userEvent.setup();
-    const story = makeStory({ layout: 'row' });
+    const story = { ...makeStory({ layout: 'row' }), version: 2 as const };
     (story.blocks[0] as PhotosBlock).items.forEach((it, i) => { it.box = { x: i * 600, y: 0, w: 600, h: 400 }; });
     const { run } = renderBar(story, { blockId: 'p1' });
     await user.click(within(screen.getByRole('group', { name: '배치' })).getByRole('button', { name: '한 줄' }));

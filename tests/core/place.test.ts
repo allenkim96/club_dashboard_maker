@@ -179,7 +179,7 @@ describe('place: placeBelow, readingOrder, resolvedLayout', () => {
     expect(placeBelow([B(0,0,400,600)], [0.75], 1200)).toEqual([B(0,600,600,800)]);
   });
 
-  test('placeBelow pushes the new boxes below an overlapping, lower existing box', () => {
+  test('placeBelow starts at the lowest bottom edge of the existing boxes', () => {
     // 가장 아래 끝은 700이므로 새 칸의 y는 700이다
     expect(placeBelow([B(0,0,400,300), B(600,200,400,500)], [1.5], 1200)).toEqual([B(0,700,1200,800)]);
   });
@@ -187,6 +187,12 @@ describe('place: placeBelow, readingOrder, resolvedLayout', () => {
   test('readingOrder (예 12, 12-2)', () => {
     expect(readingOrder([B(0,5,400,300), B(600,0,400,300), B(0,400,400,300)])).toEqual([0,1,2]);
     expect(readingOrder(computeLayout([0.75,1.5,0.75], 'bigTop', 1200).rects)).toEqual([1,0,2]);
+  });
+
+  test('readingOrder terminates on a zero-height, negative-height or NaN box', () => {
+    expect(readingOrder([B(0,0,400,0), B(600,0,400,300)]).sort()).toEqual([0,1]);
+    expect(readingOrder([B(0,0,400,-5), B(600,0,400,300)]).sort()).toEqual([0,1]);
+    expect(readingOrder([B(0,NaN,400,300), B(600,0,400,300), B(0,400,400,300)]).sort()).toEqual([0,1,2]);
   });
 
   test('resolvedLayout uses the turned aspects', () => {
