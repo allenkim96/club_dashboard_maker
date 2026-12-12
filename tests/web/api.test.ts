@@ -59,7 +59,7 @@ describe('api', () => {
 
   test('dirs, setClubRoot and setMembers use the server routes', async () => {
     const listing = { path: 'C:\\내 폴더', parent: 'C:\\', dirs: ['가 나'] };
-    const fetchFn = stubFetch(json(200, listing), json(200, { clubRoot: 'C:\\내 폴더', club: null }), json(200, { members: ['Theo'], logo: null }));
+    const fetchFn = stubFetch(json(200, listing), json(200, { clubRoot: 'C:\\내 폴더', club: null }), json(200, { members: ['Theo'] }));
     await expect(api.dirs('C:\\내 폴더')).resolves.toEqual(listing);
     await api.setClubRoot('C:\\내 폴더');
     await api.setMembers(['Theo']);

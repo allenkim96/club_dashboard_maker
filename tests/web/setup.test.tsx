@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 const ROOT = 'C:\\내 드라이브\\300야드 동호회';
-const config = (members: string[], logo: string | null = null): ConfigView => ({ clubRoot: ROOT, club: { members, logo } }) as ConfigView;
+const config = (members: string[]): ConfigView => ({ clubRoot: ROOT, club: { members } });
 
 describe('ActivityPicker', () => {
   test('splitActivityName reads the date in front of the folder name', () => {
@@ -82,7 +82,7 @@ describe('Setup', () => {
 
   test('members are chips: Enter adds, pasting lines adds each, X removes, save sends the list', async () => {
     const user = userEvent.setup();
-    const setMembers = vi.spyOn(api, 'setMembers').mockImplementation(async (m) => ({ members: m, logo: null }));
+    const setMembers = vi.spyOn(api, 'setMembers').mockImplementation(async (m) => ({ members: m }));
     const onChange = vi.fn();
     render(<Setup config={config(['Theo'])} firstRun={false} onChange={onChange} onClose={vi.fn()} />);
     const field = screen.getByRole('textbox', { name: '회원 이름 더하기' });
@@ -101,8 +101,8 @@ describe('Setup', () => {
     expect(onChange).toHaveBeenCalled();
   });
 
-  test('there is no logo step, even for a club that registered a logo before', () => {
-    render(<Setup config={config(['Theo'], 'logo.png')} firstRun={false} onChange={vi.fn()} onClose={vi.fn()} />);
+  test('there is no logo step and no file picker', () => {
+    render(<Setup config={config(['Theo'])} firstRun={false} onChange={vi.fn()} onClose={vi.fn()} />);
     const steps = within(screen.getByRole('navigation', { name: '설정 단계' })).getAllByRole('button');
     expect(steps.map((s) => s.textContent)).toEqual(['1동호회 폴더300야드 동호회', '2회원 이름1명']);
     expect(screen.queryByText(/로고/)).toBeNull();
@@ -112,7 +112,7 @@ describe('Setup', () => {
   test('on first run the names step is the last: saving finishes the setup', async () => {
     const user = userEvent.setup();
     vi.spyOn(api, 'dirs').mockResolvedValue({ path: ROOT, parent: 'C:\\내 드라이브', dirs: [] });
-    const setMembers = vi.spyOn(api, 'setMembers').mockImplementation(async (m) => ({ members: m, logo: null }));
+    const setMembers = vi.spyOn(api, 'setMembers').mockImplementation(async (m) => ({ members: m }));
     const onChange = vi.fn();
     const onClose = vi.fn();
     render(<Setup config={config(['Theo'])} firstRun onChange={onChange} onClose={onClose} />);
@@ -121,7 +121,7 @@ describe('Setup', () => {
     await user.click(screen.getByRole('button', { name: '저장하고 마치기' }));
     expect(setMembers).toHaveBeenCalledWith(['Theo', 'Eaton']);
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    expect(onChange).toHaveBeenCalledWith({ clubRoot: ROOT, club: { members: ['Theo', 'Eaton'], logo: null } });
+    expect(onChange).toHaveBeenCalledWith({ clubRoot: ROOT, club: { members: ['Theo', 'Eaton'] } });
   });
 
   test('on first run skipping the names finishes the setup without saving', async () => {
