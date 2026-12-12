@@ -186,6 +186,8 @@ export function StoryPane(props: {
   openTitleFor?: string | null;
   /** 바뀔 때마다 이 블록이 화면 밖이면 그리로 굴린다(필름 띠에서 넣은 블록) */
   reveal?: string | null;
+  /** 이 칸이 살아 있는 동안 current에 flushPending을 넣고 떠날 때 null로 둔다(되돌리기 전에 기다리는 값을 보낸다). */
+  flush?: { current: (() => Promise<void>) | null };
 }): React.JSX.Element {
   const { story, ctx, run, onSelect } = props;
   const root = useRef<HTMLDivElement>(null);
@@ -199,7 +201,8 @@ export function StoryPane(props: {
   const [dragPreview, setDragPreview] = useState<Command | null>(null);
   const [live, setLive] = useState(false); // 손으로 끄는 중: 종이의 글자와 사진이 늦지 않고 바로 따라온다
   const settle = useRef<{ before: Set<string>; also: string | null; items: Set<string> } | null>(null);
-  const nudge = useRef<{ cmd: LabelMove; timer: ReturnType<typeof setTimeout> } | null>(null);
+  /** 미리 보기로 얹어 두고 아직 보내지 않은 값 하나. holdPreview가 두고 flushPending이 보낸다. */
+  const nudge = useRef<{ cmd: Command; timer: ReturnType<typeof setTimeout> } | null>(null);
 
   const scale = props.scale ?? 1;
 
@@ -484,21 +487,52 @@ export function StoryPane(props: {
   runRef.current = run;
 
   /** 끌기·화살표로 얹어 둔 값을 보내고, 답이 오면(성공이든 실패든) 걷어 낸다. */
-  const commitPreview = useCallback((cmd: Command) => {
+  const commitPreview = useCallback((cmd: Command): Promise<void> => {
     setDragPreview(cmd);
-    void runRef.current(cmd).then(() => setDragPreview((p) => (p === cmd ? null : p)));
+    return Promise.resolve(runRef.current(cmd)).then(() => setDragPreview((p) => (p === cmd ? null : p)));
   }, []);
 
-  const flushNudge = useCallback(() => {
+  /** 기다리는 값이 있으면 바로 보내고 그 답을 기다린다. 없으면 바로 끝난다. */
+  const flushPending = useCallback((): Promise<void> => {
     const n = nudge.current;
-    if (!n) return;
+    if (!n) return Promise.resolve();
     nudge.current = null;
     clearTimeout(n.timer);
-    commitPreview(n.cmd);
+    return commitPreview(n.cmd);
   }, [commitPreview]);
 
-  // 다른 것을 고르거나 칸이 닫히면 기다리던 화살표 이동을 바로 보낸다.
-  useEffect(() => flushNudge, [selected?.labelId, flushNudge]);
+  /** 미리 보기로 얹고 NUDGE_SETTLE_MS 뒤에 보낸다. 다시 부르면 값을 바꾸고 시간을 다시 잰다. */
+  const holdPreview = useCallback((cmd: Command): void => {
+    if (nudge.current) clearTimeout(nudge.current.timer);
+    setDragPreview(cmd);
+    nudge.current = { cmd, timer: setTimeout(() => void flushPending(), NUDGE_SETTLE_MS) };
+  }, [flushPending]);
+
+  /** flushPending 뒤에 run(cmd). 도구 띠와 이 칸의 모든 명령이 이것으로 나간다. */
+  const send = useCallback((cmd: Command): Promise<unknown> => {
+    // 기다리는 값이 없으면 한 틱도 늦추지 않고 바로 보낸다.
+    if (!nudge.current) return Promise.resolve(runRef.current(cmd));
+    return flushPending().then(() => runRef.current(cmd));
+  }, [flushPending]);
+
+  /** 끌기가 끝나 보내는 값: 기다리는 값이 있으면 그것이 먼저 간다. 없으면 바로 보낸다. */
+  const commitAfterPending = useCallback((cmd: Command): void => {
+    if (!nudge.current) void commitPreview(cmd);
+    else void flushPending().then(() => commitPreview(cmd));
+  }, [commitPreview, flushPending]);
+
+  // 다른 것을 고르거나 칸이 닫히면 기다리던 값을 바로 보낸다.
+  useEffect(() => () => void flushPending(), [selected?.labelId, flushPending]);
+
+  // 바깥(되돌리기, 다시 하기, 작업 내역)이 먼저 보내라고 부를 수 있게 건다.
+  const flushSlot = props.flush;
+  useEffect(() => {
+    if (!flushSlot) return;
+    flushSlot.current = flushPending;
+    return () => {
+      if (flushSlot.current === flushPending) flushSlot.current = null;
+    };
+  }, [flushSlot, flushPending]);
 
   const placePhotos = useCallback((target: DropTarget, refs: AssetRef[]) => {
     const photos = toPhotoInputs(refs, ctx.assets);
@@ -510,7 +544,7 @@ export function StoryPane(props: {
     };
     settle.current = record;
     props.onPlaced?.();
-    void run(target.kind === 'slot'
+    void send(target.kind === 'slot'
       ? { type: 'insertPhotos', at: target.index, photos }
       : { type: 'addPhotosToBlock', blockId: target.blockId, photos }).then(() => {
       // 실패하면 새 블록이 오지 않는다: 남겨 두면 다음의 다른 변경(되돌리기 등)이 움직인다.
@@ -518,20 +552,20 @@ export function StoryPane(props: {
         if (settle.current === record) settle.current = null;
       }, SETTLE_FORGET_MS);
     });
-  }, [ctx.assets, run, story.blocks, props.onPlaced]);
+  }, [ctx.assets, send, story.blocks, props.onPlaced]);
 
   const commitEntry = useCallback((e: Entry, text: string) => {
     setEntry(null);
     if (e.kind === 'insert') {
-      if (text.trim() !== '') void run({ type: 'insertText', at: e.at, text });
+      if (text.trim() !== '') void send({ type: 'insertText', at: e.at, text });
       return;
     }
     const block = story.blocks.find((b) => b.id === e.blockId);
     if (!block || block.type !== 'text') return;
     const paragraphs = splitParagraphs(text);
-    if (paragraphs.length === 0) void run({ type: 'removeBlock', blockId: e.blockId });
-    else if (paragraphs.join('\n\n') !== block.paragraphs.join('\n\n')) void run({ type: 'updateText', blockId: e.blockId, paragraphs });
-  }, [run, story.blocks]);
+    if (paragraphs.length === 0) void send({ type: 'removeBlock', blockId: e.blockId });
+    else if (paragraphs.join('\n\n') !== block.paragraphs.join('\n\n')) void send({ type: 'updateText', blockId: e.blockId, paragraphs });
+  }, [send, story.blocks]);
 
   // ---------- 아이콘 띠의 '글': 고른 블록 아래, 없으면 맨 끝에 쓴다 ----------
   const writeAt = useRef({ selectedIndex, count: editable.length });
@@ -558,10 +592,10 @@ export function StoryPane(props: {
   // ---------- 키보드: 지우기, 옮기기, 글자 옮기기, 고른 것 풀기 ----------
   /** 화살표: 자리를 조금, [ ]: 기울기를 1도. 쉬면 모은 것을 한 번의 명령으로 보낸다. */
   function nudgeLabel(sel: NonNullable<Selection>, label: Label, dx: number, dy: number, turn = 0) {
-    const prev = nudge.current && nudge.current.cmd.labelId === sel.labelId ? nudge.current.cmd.patch : null;
+    const held = nudge.current?.cmd;
+    const prev = held?.type === 'updateLabel' && held.labelId === sel.labelId ? held.patch : null;
     const base = { x: prev?.x ?? label.x, y: prev?.y ?? label.y };
     const rotate = Math.min(TILT.max, Math.max(TILT.min, (prev?.rotate ?? label.rotate) + turn));
-    if (nudge.current) clearTimeout(nudge.current.timer);
     // 끌기와 같이: 잰 글자 상자가 사진 안에 머무는 자리에서 멈춘다.
     const box = geo.items[sel.itemId!];
     const size = geo.labels[label.id] ?? { w: 0, h: 0 };
@@ -572,12 +606,11 @@ export function StoryPane(props: {
         ...clampLabelCenter({ x: base.x + dx, y: base.y + dy }, size, rotate, { w: box?.w ?? 0, h: box?.h ?? 0 }),
       },
     };
-    setDragPreview(cmd);
-    nudge.current = { cmd, timer: setTimeout(flushNudge, NUDGE_SETTLE_MS) };
+    holdPreview(cmd);
   }
 
-  const keyState = useRef({ selected, found, selectedIndex, editable, run, onSelect, nudgeLabel });
-  keyState.current = { selected, found, selectedIndex, editable, run, onSelect, nudgeLabel };
+  const keyState = useRef({ selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel });
+  keyState.current = { selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isTextField(e.target)) return;
@@ -835,7 +868,7 @@ export function StoryPane(props: {
           selectedIndex={selectedIndex >= 0 ? selectedIndex : null}
           hoverIndex={hover}
           onSelect={(i) => onSelect({ blockId: editable[i]!.id })}
-          onMove={(from, to) => void run({ type: 'moveBlock', blockId: editable[from]!.id, to })}
+          onMove={(from, to) => void send({ type: 'moveBlock', blockId: editable[from]!.id, to })}
           onDragTarget={setRailTarget}
           tags={split ? tags : undefined}
         />
@@ -901,7 +934,7 @@ export function StoryPane(props: {
               }}
               onCommit={(focus) => {
                 setLive(false);
-                commitPreview({ type: 'setFocus', blockId: docBlock.id, itemId: docItem.id, focus });
+                commitAfterPending({ type: 'setFocus', blockId: docBlock.id, itemId: docItem.id, focus });
               }}
             />
           )}
@@ -920,7 +953,7 @@ export function StoryPane(props: {
               }}
               onCommit={(labelId, patch) => {
                 setLive(false);
-                commitPreview({ type: 'updateLabel', blockId: docBlock.id, itemId: docItem.id, labelId, patch });
+                commitAfterPending({ type: 'updateLabel', blockId: docBlock.id, itemId: docItem.id, labelId, patch });
               }}
             />
           )}
@@ -1012,7 +1045,7 @@ export function StoryPane(props: {
               story={story}
               selected={selected}
               members={props.members ?? NO_MEMBERS}
-              run={run}
+              run={send}
               onSelect={onSelect}
               assets={ctx.assets}
               onEditText={(blockId) => setEntry({ kind: 'edit', blockId })}

@@ -573,7 +573,7 @@ describe('Editor and sequence cuts in the story', () => {
     expect(screen.queryByRole('toolbar')).toBeNull();
 
     fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
-    expect(undo).toHaveBeenCalledWith(ACTIVITY);
+    await waitFor(() => expect(undo).toHaveBeenCalledWith(ACTIVITY)); // undo waits a tick for any pending value (Task 12)
     await waitFor(() => expect(document.querySelector('.paper section[data-block-id="s1"]')).not.toBeNull());
     expect(document.querySelectorAll('.paper section[data-block-id="s1"] figure[data-cut-id]')).toHaveLength(4);
   });

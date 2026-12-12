@@ -158,7 +158,8 @@ export function Editor(props: {
   const members = props.members ?? NO_MEMBERS;
   const [assets, setAssets] = useState<AssetInfo[] | null>(null);
   const [assetError, setAssetError] = useState<string | null>(null);
-  const { story, run, undo, redo, jump, adopt, error, busy } = useStory(activity);
+  const flush = useRef<(() => Promise<void>) | null>(null);
+  const { story, run, undo, redo, jump, adopt, error, busy } = useStory(activity, { before: () => flush.current?.() });
   const history = useHistory(activity, story?.rev ?? null);
   const [assetsOpen, setAssetsOpen] = useState(true);
   const [writeKey, setWriteKey] = useState(0);
@@ -593,6 +594,7 @@ export function Editor(props: {
                   selected={live}
                   onSelect={setSelected}
                   run={run}
+                  flush={flush}
                   pendingAssets={pending}
                   onPlaced={placed}
                   members={members}
