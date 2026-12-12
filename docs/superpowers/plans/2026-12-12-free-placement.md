@@ -10,7 +10,7 @@
 
 **Spec:** docs/superpowers/specs/2026-12-12-free-placement-design.md (+ the approved sample docs/superpowers/specs/2026-12-12-free-placement-ux-sample.html). 아래에서 "설계 N절"은 이 문서다. 구현자는 자기 작업이 가리키는 절을 읽는다.
 
-**줄 번호:** `src/web/StoryPane.tsx`, `Toolbar.tsx`, `FocusDrag.tsx`, `LabelLayer.tsx`, `src/render/*`, `src/core/layout.ts`, `types.ts`, `export.ts`의 줄 번호는 `feat/free-placement`의 de45783 기준이고 Task 0의 합치기로 바뀌지 않는다(`export.ts`만 9행 뒤가 한 줄 밀린다). `commands.ts`, `store.ts`, `labels.ts`, `workfiles.ts`, `App.tsx`, `useStory.ts`, `app.css`는 합친 뒤의 모습이라 이름으로 가리킨다.
+**줄 번호:** `src/web/StoryPane.tsx`, `Toolbar.tsx`, `FocusDrag.tsx`, `LabelLayer.tsx`, `src/render/*`, `src/core/layout.ts`, `types.ts`, `export.ts`의 줄 번호는 `feat/free-placement`의 de45783 기준이고 Task 0의 합치기로 바뀌지 않는다(`export.ts`만 9행 뒤가 한 줄 밀린다). `commands.ts`, `store.ts`, `labels.ts`, `workfiles.ts`, `App.tsx`, `useStory.ts`는 합친 뒤의 모습이라 이름으로 가리킨다. `app.css`는 선택자 이름과 합친 뒤(efbdabc)의 줄 번호로 가리킨다. **앞 작업이 고친 파일은 그 뒤 작업에서 줄 번호가 밀린다**(예: Task 12가 `StoryPane.tsx`를 고친 뒤로 그 파일의 줄 번호는 모두 어긋난다). 구현자는 코드를 함수·선택자 이름으로 찾고, 줄 번호는 찾을 곳의 짐작으로만 쓴다.
 
 ## Global Constraints
 
@@ -28,7 +28,7 @@
 - 문서 버전: `version = docVersion(문서)`. 저장소가 쓰는 문서는 늘 이 값이다. 버전 3 이상은 열지 않는다.
 - 지금의 키는 그대로다: Alt+↑/↓(블록 옮기기), 글자의 화살표와 `[` `]`, Delete, Esc, Ctrl+Z/Y, Ctrl+휠·Ctrl+`+ − 0`(종이 배율).
 - 옛 테스트를 지우거나 약하게 해서 통과시키지 않는다. 약속이 바뀐 테스트는 그 작업이 이름을 대며 다시 쓴다.
-- 작업마다 `npm run typecheck`와 `npx vitest run`이 모두 통과한 뒤 커밋한다. 영상·ffmpeg 테스트는 같은 PC에서 다른 세션이 테스트를 돌리면 시간 초과가 날 수 있다: 그 파일만 다시 돌려 보고 판단한다.
+- 작업마다 `npm run typecheck`와 `npx vitest run`이 모두 통과한 뒤 커밋한다. "모두 통과"의 기준은 Task 0이 적은 efbdabc의 45개 파일·759개 테스트이고, 작업마다 그 기준에 앞 작업들과 그 작업이 더한 테스트를 더한 것이 모두 통과해야 한다(빠지는 것은 작업이 이름을 대며 다시 쓰거나 지운 테스트뿐이다). 영상·ffmpeg 테스트는 같은 PC에서 다른 세션이 테스트를 돌리면 시간 초과가 날 수 있다: 그 파일만 다시 돌려 보고 판단한다.
 - 원격에 올리지 않는다(push 없음). 합치지 않는다(merge는 Task 0의 컨트롤러뿐). 커밋 메시지는 저장소의 꼴(`feat: …`, `fix: …`, `feat(web): …`, 영어 소문자)이고 끝의 꼬리표는 구현자 자신의 세션 설정을 따른다.
 - **UI 작업 규칙**(작업에 `UI`라고 적힌 것): `frontend-design:frontend-design` 스킬을 적용한다. `docs/superpowers/specs/2026-12-12-editor-ui-redesign-design.md`를 따른다(색은 `src/web/tokens.css` 변수만, 문구 규칙, 6절의 움직임, `prefers-reduced-motion`이면 자리 움직임 없음). 새 아이콘 단추에는 `aria-label`과 `title`. 끝에 실제 브라우저로 증명한다: `npx tsx scripts/demo-club.ts`로 임시 동호회를 만들고, 임시 `CLUB_POST_MAKER_HOME`으로 `npm run build:web` 뒤 `npx tsx src/server/main.ts`를 띄우고, `PUT /api/config`로 그 폴더를 고른 뒤 playwright-core(`chromium.launch({ channel: 'chrome' })`, 없으면 `'msedge'`)로 조작해 캡처를 `.superpowers/shots/free-placement/task-N-*.png`(git이 무시한다)에 남기고 보고에 경로와 본 것을 적는다. 끝나면 서버와 임시 폴더를 치운다.
 
@@ -42,7 +42,7 @@
 4. **`storyFault`가 새 값을 본다.** 작업 파일 불러오기는 명령이 만들 수 없는 문서를 거절한다: 일부 사진에만 `box`가 있는 묶음, `repairBoxes(칸들, 폭)`이 바꾸는 칸들(겹침, 폭 밖, 소수, 0 크기), `cleanZoom(zoom) !== zoom`인 확대. 묶음 높이는 보지 않는다(얼린 템플릿은 20,000을 넘을 수 있다, 설계 4.2). 버전 숫자는 보지 않는다(1번이 고쳐 적는다).
 5. **자르기 상태의 키도 0.4초 모아서 명령 하나로 보낸다.** 설계 9.8은 휠과 옮기기 화살표만 모은다. 기록이 10단계뿐이라 자르기의 화살표·`+`·`−`를 키마다 보내면 열 번에 기록이 다 찬다.
 6. **"먼저 보내기"는 되돌리기·다시 하기·작업 내역의 건너뛰기 셋 모두에 건다.** 설계 9.8은 되돌리기·다시 하기만 말한다(건너뛰기는 그 뒤에 생겼다).
-7. **끝에서 끝까지 시험의 "되돌리기를 끝까지"는 10단계 안에서 한다.** 설계 11.5의 7: 그 흐름이 처음 손댄 뒤로 보내는 명령을 10개 이하로 두고 그만큼 되돌린다. 11번째 손짓 뒤에는 템플릿 상태가 되돌리기에서 사라지고 돌아가는 길은 템플릿 단추다 — Task 7의 저장소 시험이 이것을 적는다.
+7. **끝에서 끝까지 시험의 "되돌리기를 끝까지"는 10단계 안에서 한다.** 설계 11.5의 7: 그 흐름이 처음 손댄 뒤로 보내는 명령을 10개 이하로 두고 그만큼 되돌린다. 11번째 손짓 뒤에는 템플릿 상태가 되돌리기에서 사라지고 돌아가는 길은 템플릿 단추다 — Task 7의 저장소 시험이 앞의 것을, Task 8이 템플릿 단추까지를 적는다.
 8. **`setLayout`의 작업 기록 이름을 바꾼다:** `배치를 격자로 바꿈` → `격자로 자리 다시 잡음`. 화면에서 `배치`라는 말이 `자리 다시 잡기`로 바뀐다(설계 9.6). 저장·기록 설계 2.1의 표가 한 줄 달라지므로 화면 세션에 알린다.
 9. **사진을 다른 묶음으로 옮기면 고른 것이 그 사진을 따라간다.** 설계 9.8의 예(Alt+Shift+↓를 두 번)가 이것을 깔고 있으나 적혀 있지 않다. 옮긴 뒤 `{ blockId: 새 묶음, itemId }`를 고른다.
 10. **포인터로 끌 때의 `maxY`는 명령의 높이 한계도 지킨다:** `min(시작할 때 묶음 높이, max(20000, 그 높이) − 사진 높이)`. 설계 9.2의 값만 쓰면 19,200px보다 긴 묶음에서 화면이 놓게 해 준 자리를 명령이 거절한다.
@@ -50,11 +50,47 @@
 12. **`resizeStep`과 `snapResize`의 인자를 채운다.** 설계 7.4의 글은 "아래 끝의 한계는 `max(20000, 시작할 때 묶음 높이)`", "이끄는 쪽은 시작 크기와 견준다", 7.5는 "비율을 지킬 때는 이끄는 쪽만 붙는다"고 하나 함수의 인자에 그 값들이 없다. `resizeStep`의 `opts`에 `maxBottom`과 `start`를, `snapResize`에 `lead`를 더한다.
 13. **돌린 사진은 180도도 감싸는 요소로 그린다.** 설계 8.3은 180도를 `img`의 `transform`에 적고 만드는 쪽에 맡겼다. 세 각도를 한 가지 모양(`span.turn`)으로 정해 시험이 하나의 DOM을 잰다.
 
+## Pre-flight rulings (2026-12-12)
+
+실행 전 점검(`.superpowers/sdd/2026-12-12-free-placement/preflight-scan.md` 3절의 P1–P30)에 따라 고친 곳. 고친 내용은 그 작업의 글 안에 있고, 아래는 어디를 고쳤는지만 적는다.
+
+- P1 — Task 19 Step 1: Task 8의 툴바 테스트를 이름을 대며 새 단추 이름 `한 줄로 자리 다시 잡기`로 다시 쓴다(접지 않는다).
+- P2 — Task 11 Step 3: `turnPhoto`의 새 `focus`를 `round4`로 반올림한다. 네 번 돌리면 처음 값과 똑같다.
+- P3 — Task 13 Interfaces·Step 1·4·5: 휠·키·밀대의 확대 값은 `cleanZoom`을 지나 `holdPreview`에 얹고 보낸다. 기대하는 `focus`도 반올림한 확대 값으로 셈한다.
+- P4 — Task 6 Step 1·2, Task 24 Step 3: 줄무늬 시험은 `zoom: 2`와 폭 1px 줄로 한다. Task 6은 옛 코드에서 실패하는 것을 먼저 본다.
+- P5 — Task 14 Files·Step 5: `BlockHandles.tsx`의 `EDGE`·`SCROLL_STEP`을 내보낸다(하는 일은 그대로).
+- P6 — Task 21 Files·Interfaces·Step 1·5: `flyPhoto`에 `duration`(기본 460)을 더하고, 사진 옮기기는 280을 준다.
+- P7 — Task 17 Step 1·3: 손잡이는 `want`에서 자기가 맡은 가장자리만 가장자리 좌표로 읽는다(설계 7.4). `'s'`의 예는 `B(0,0,400,550)`.
+- P8 — Task 17 Step 1: 글자 당기기 시험은 `.label`을 60×40으로 재게 하고(rotate 0) `x: 0.7`을 기대한다.
+- P9 — Design amendments 7, Review Focus 1, Task 7·8: 11번 옮기기 시험은 Task 7이 앞부분만, Task 8이 템플릿 단추까지 전부 적는다.
+- P10 — Task 12 Step 1·2: `leaving the editor sends the waiting value`는 고치기 전후 모두 통과하는 지킴 시험이다.
+- P11 — Task 12 Step 1·3: `stubApi`에 `api.history`·`api.jump`를 더하고, `useStory`는 `before`를 ref로 읽는다.
+- P12 — Task 13 Files·Interfaces: Consumes에 `resolvedLayout`, Files에 `Toolbar.tsx`의 `effectiveLayout` import 줄과 쓰는 줄(이름으로).
+- P13 — Task 13 Interfaces: `ctxOf`는 `indexAssets`로 자료 표를 만든다.
+- P14 — Task 13 Interfaces(`pull`), Task 14 Step 1·5: `pull`은 `pointerup` 뒤에 `click`도 내고, 고르기는 지금처럼 `onClick`에 둔다.
+- P15 — 머리의 줄 번호, Task 13·14·17·18·19·21의 Files와 Step: 줄 번호는 짐작이고 이름으로 찾는다. `Toolbar.tsx` 347-376행, `app.css`는 efbdabc의 줄 번호와 선택자.
+- P16 — Task 4 Interfaces: 도움 파일의 `storyOf`를 다른 이름으로 들인다.
+- P17 — Task 5 Files·Step 1: `show()`에 사진 주소 인자를 더하고, "칸 전체"는 안쪽 점들로 잰다.
+- P18 — Task 8 Step 1: `labels.test.ts`의 `setLayout` 여섯 줄을 모두 새 이름으로.
+- P19 — Task 19 Files·Step 1: `toolbar.test.tsx` 343·345행의 두 검사를 새 이름으로.
+- P20 — Task 20 Files·글: `Icon.tsx`에 `chevron-left`.
+- P21 — Task 21 Step 1: `document.elementFromPoint`는 `Object.defineProperty`로 정의한다.
+- P22 — Task 25 Interfaces·Step 1·3: 복사본에 `normalizeBundle`(설계 6.10), 섞인 묶음을 복제하는 시험.
+- P23 — Task 25 Interfaces·Step 1: 복제 뒤 고르기는 `renderPane`과 `show()`로 잰다.
+- P24 — Task 18 Step 1·3: 키의 `resizeStep` `opts`(`start`, `min`, `maxBottom`)를 다시 적고, Shift+[의 예에 "새 묶음에서".
+- P25 — Task 23 Interfaces·Step 3: StoryPane의 새 props `replacing`, `onCancelReplace`. Esc의 차례는 StoryPane이 정한다.
+- P26 — Task 24 Step 1: 2배는 밀대로(`setZoom` 하나), 명령 수는 `GET /api/activities/:a/history`로 세고, 0.25 배율의 옮기기는 Alt를 누른 채.
+- P27 — Task 14 Step 7: 프레임 시간은 보고만 하고 통과·실패의 기준이 아니다.
+- P28 — Task 0, Global Constraints: Task 0은 컨트롤러가 끝냈다(c37f844). 기준은 efbdabc의 45개 파일·759개 테스트.
+- P29 — File Structure: 새 명령 9개.
+- P30 — Task 13 Step 1: 키는 `ArrowRight ×2, ArrowUp; …`처럼 적고, 휠의 포인터 자리 `p`를 준다.
+- R1 — Task 1(실행 중 판정): `renderStoryHtml`은 `story.css`를 통째로 품으므로, 그리기 기준 파일은 그 글을 `/* story.css */`로 바꾼 HTML을 잰다(`tests/helpers/sampleStories.ts`의 `withoutStoryCss`). `story.css`에 규칙을 더하는 작업(Task 5 등)도 기준 파일은 그대로 통과한다. HTML을 기준 파일과 견주는 시험은 이 도움 함수를 쓴다.
+
 ## Review Focus
 
 설계가 깔고 있으나 그 시험 목록(11절)에는 없는 것. 사용자를 물 가능성이 큰 순서.
 
-1. **10단계 기록과 손짓의 수.** 사진을 열한 번 옮기면 템플릿 상태가 되돌리기에서 사라진다. 키를 누르고 있거나 0.4초 안에 이어 누른 것이 한 칸이 아니면 화살표 몇 번에 기록이 다 찬다. → Task 7 `after 11 moves the template state is out of undo; the template button brings it back`, Task 13 `crop keys inside 0.4 s are one command`, Task 18 `a held arrow key is one command`.
+1. **10단계 기록과 손짓의 수.** 사진을 열한 번 옮기면 템플릿 상태가 되돌리기에서 사라진다. 키를 누르고 있거나 0.4초 안에 이어 누른 것이 한 칸이 아니면 화살표 몇 번에 기록이 다 찬다. → Task 8 `after 11 moves the template state is out of undo; the template button brings it back`(Task 7이 앞부분을 `after 11 moves the template state is out of undo`로 쓰고 Task 8이 이 이름으로 넓힌다), Task 13 `crop keys inside 0.4 s are one command`, Task 18 `a held arrow key is one command`.
 2. **옮긴 뒤 고른 것.** 사진을 다른 묶음·새 묶음으로 옮긴 뒤 고른 것이 풀리면 도구 띠가 사라지고 Alt+Shift+↓를 이어 누를 수 없다. → Task 21 `released over the middle of another bundle: movePhoto to that block, and the photo is still selected there`, Task 22 `pressing twice moves twice`.
 3. **끊긴 끌기.** Alt를 누른 채 끌다가 Alt+Tab, 창 밖에서 놓기, `pointercancel`·`lostpointercapture`, 끄는 도중 문서가 바뀜(다른 창, 되돌리기). 명령은 가지 않고 미리 보기와 안내선이 걷히고 도구 띠가 돌아와야 한다. → Task 14 `a cancelled or lost pointer ends the drag with no command`, Task 17 `a lost pointer on a handle sends nothing`.
 4. **자르기에서 휠.** 사진 위에서 휠을 굴리면 확대만 되고 작업 면은 굴러가지 않아야 한다(React의 `onWheel`은 `preventDefault`가 듣지 않는다). 사진 밖의 휠은 평소대로 굴리고 Ctrl+휠은 종이 배율이다. → Task 13 `wheel over the cropped photo is prevented; outside it is not; Ctrl+wheel is left alone`, Task 24(작업 면의 `scrollTop`이 그대로).
@@ -65,7 +101,7 @@
 ```
 src/core/place.ts            새 파일. 자리의 모든 계산(작업마다 처음 쓰는 함수를 더한다)
 src/core/types.ts            Box, Turn, PhotoItem의 세 값, docVersion
-src/core/commands.ts         새 명령 10개, normalizeBundle, storyFault의 새 검사
+src/core/commands.ts         새 명령 9개, normalizeBundle, storyFault의 새 검사
 src/core/labels.ts           새 명령의 작업 기록 이름
 src/core/store.ts            KNOWN_VERSION 2, 통째로 바꾸는 길의 version
 src/core/export.ts           사진마다의 그림 한도
@@ -82,16 +118,18 @@ tests/helpers/bundles.ts, sampleStories.ts, weblayout.ts   새 도움 파일
 
 ---
 
-### Task 0: main을 합치고 확인한다 (컨트롤러가 한다)
+### Task 0: main을 합치고 확인한다 (컨트롤러가 한다) — 끝남
+
+**상태: 컨트롤러가 끝냈다. 구현자는 이 작업을 하지 않는다.** 합치기 커밋은 c37f844이고, 그 뒤 d6c16cc와 efbdabc가 흔들리던 테스트를 고쳤다. 기준은 efbdabc에서 `npx vitest run`의 45개 파일·759개 테스트가 모두 통과한 것이다. Step 4의 이름은 모두 있다(실행 전 점검).
 
 **Files:** 없음(합치기 커밋뿐)
 
-- [ ] **Step 1:** 두 기능이 main에 있는지 본다: `git merge-base --is-ancestor ef08d92 main && git merge-base --is-ancestor e29ee25 main && echo ok` → `ok`. 아니면 여기서 멈춘다.
-- [ ] **Step 2:** `git checkout feat/free-placement && git merge main`. 이 브랜치는 `docs/`만 바꿨으므로 충돌이 없어야 한다.
-- [ ] **Step 3:** `npm ci`(잠금 파일이 달라졌을 때), `npm run typecheck`, `npx vitest run` → 그 시점 main과 같은 수의 테스트가 모두 통과. 그 수를 적어 둔다(뒤 작업의 "모두 통과"의 기준).
-- [ ] **Step 4:** 이 계획이 기대는 이름이 있는지 본다. 하나라도 다르면 계획을 먼저 고친다.
+- [x] **Step 1:** 두 기능이 main에 있는지 본다: `git merge-base --is-ancestor ef08d92 main && git merge-base --is-ancestor e29ee25 main && echo ok` → `ok`. 아니면 여기서 멈춘다.
+- [x] **Step 2:** `git checkout feat/free-placement && git merge main`. 이 브랜치는 `docs/`만 바꿨으므로 충돌이 없어야 한다.
+- [x] **Step 3:** `npm ci`(잠금 파일이 달라졌을 때), `npm run typecheck`, `npx vitest run` → 그 시점 main과 같은 수의 테스트가 모두 통과. 그 수를 적어 둔다(뒤 작업의 "모두 통과"의 기준). **적은 기준: efbdabc에서 45개 파일, 759개 테스트**(합친 뒤 d6c16cc·efbdabc가 더한 테스트를 포함한다).
+- [x] **Step 4:** 이 계획이 기대는 이름이 있는지 본다. 하나라도 다르면 계획을 먼저 고친다.
   `grep -n "export function storyFault\|export const MAX_PER_BLOCK" src/core/commands.ts` · `grep -n "setItemBox\|setLayout:" src/core/labels.ts` · `grep -n "HISTORY_LIMIT = 10\|KNOWN_VERSION = 1\|private async move\|private async replace\|private async recover\|export function isNewerDocument" src/core/store.ts` · `grep -n "isNewerDocument(json.story)\|WORK_VERSION = 1" src/core/workfiles.ts` · `grep -n "jump\|adopt" src/web/useStory.ts`
-- [ ] **Step 5:** 올리지 않는다.
+- [x] **Step 5:** 올리지 않는다.
 
 ### Task 1: 기준 남기기
 
@@ -263,7 +301,7 @@ test('isFree needs a photo and a box on every photo', …);
 
 **Files:** Modify `src/render/StoryView.tsx:2,20,46-49,128-148`. Test `tests/render/storyview.test.tsx`, `tests/render/baseline.test.ts`, `tests/render/browser.test.ts`
 
-**Interfaces:** Consumes: `bundleGeometry`, `isFree`, `MISSING_ASPECT`(Task 3), `SAMPLES`, `sampleCtx`(Task 1), `B`, `freeBundle`, `storyOf`(Task 3). Produces:
+**Interfaces:** Consumes: `bundleGeometry`, `isFree`, `MISSING_ASPECT`(Task 3), `SAMPLES`, `sampleCtx`(Task 1), `B`, `freeBundle`, `storyOf`(Task 3. `tests/render/storyview.test.tsx`에는 이미 지역 함수 `storyOf(blocks, width)`가 있으므로 도움 파일의 것은 다른 이름으로 들인다: `import { storyOf as storyOfBlocks } from '../helpers/bundles'`. 지역 함수는 그대로 둔다). Produces:
 ```ts
 // src/render/StoryView.tsx — 지금의 aspectOf(src, ctx)를 대신한다(내보낸다)
 export function assetAspect(src: AssetRef, assets: Map<string, AssetInfo>): number;  // 자료 목록의 가로/세로, 없으면 MISSING_ASPECT
@@ -302,7 +340,7 @@ test('the empty place in a free bundle is white paper', async () => {
 
 ### Task 5: 그리기 — 확대와 돌리기
 
-**Files:** Modify `src/render/StoryView.tsx:92-126`(`FigureView`), `src/render/story.css`(한 줄 더하기). Test `tests/render/storyview.test.tsx`, `tests/render/browser.test.ts`
+**Files:** Modify `src/render/StoryView.tsx:92-126`(`FigureView`), `src/render/story.css`(한 줄 더하기). Test `tests/render/storyview.test.tsx`, `tests/render/browser.test.ts`(도움 함수 `show(blocks)`는 늘 전역 `photoUrl`(#406080)을 쓰므로 사진 주소 인자를 더한다: `show(blocks, url = photoUrl)`. 지금의 호출은 그대로다)
 
 **Interfaces:** Consumes: `zoomOf`, `turnedAspect`, `bundleGeometry`(Task 3). Produces: 그려지는 DOM의 약속(Task 13·24가 기댄다):
 - `zoom`도 `turn`도 없는 사진: 지금과 같은 `<img style="object-position:X% Y%">` 하나.
@@ -324,14 +362,17 @@ test('turn 90 wraps the image in a turned box with swapped sides', () => {
 test('turn 180 keeps the box and mirrors the focus', …);             // span: left 0, top 0, width 300, height 500, rotate(180deg); img objectPosition '80% 50%'
 test('a template bundle lays a turned photo out with its turned aspect', …); // row, 비율 [1.5, 1.5], 둘째 turn 90 → figure 폭이 computeLayout([1.5, 1/1.5], 'row', 1200)의 것
 // tests/render/browser.test.ts — 네 칸의 색이 다른 사진을 sharp로 만든다: 600×400, 왼쪽 위 빨강 #D00000, 오른쪽 위 초록 #00A000, 왼쪽 아래 파랑 #0000D0, 오른쪽 아래 노랑 #D0D000
+// 이 사진은 PNG data URL로 만들어 show(blocks, 그 주소)에 넘긴다
+// "칸 전체가 X"는 모든 픽셀이 아니라 칸의 각 변에서 안쪽으로 4px인 점들(네 귀퉁이와 네 변의 가운데, 각각 안쪽 4px)과 칸의 가운데가 X라는 뜻이다:
+// 색의 경계가 칸의 가장자리에 걸리면(3배로 그려 원본 200행이 화면 y 600에 온다) 가장자리 줄은 섞인다
 test('turn 90 shows the bottom-left of the photo at the top-left', async () => {
   // free box B(0,0,400,600), turn 90 → 칸의 네 귀퉁이 안쪽 20px의 색: 왼쪽 위 파랑, 오른쪽 위 빨강, 오른쪽 아래 초록, 왼쪽 아래 노랑
 });
 test('zoom 2 at the centre shows the middle of the photo (예 13)', async () => {
   // free box B(0,0,600,600), zoom 2, focus 0.5/0.5 → 그림 1800×1200이 (−600, −300)에: 귀퉁이 안쪽 20px이 빨강, 초록, 노랑(오른쪽 아래), 파랑(왼쪽 아래)
-  // focus 0/0 → 칸 전체가 빨강
+  // focus 0/0 → 칸 전체가 빨강(안쪽 4px의 점들과 가운데)
 });
-test('turn 90, zoom 2, focus 0/0 fills the box with what is top-left after turning', …); // 칸 600×600 전체가 파랑
+test('turn 90, zoom 2, focus 0/0 fills the box with what is top-left after turning', …); // 칸 600×600 전체가 파랑(안쪽 4px의 점들과 가운데)
 test.each([90, 180, 270])('a photo turned %i leaves no grey at the inside edges of an odd-sized box', async (turn) => {
   // free box B(0,0,301,500), 단색 사진 → 네 변 가운데의 안쪽 첫 픽셀이 #E6E6E6이 아니다
 });
@@ -363,11 +404,13 @@ describe('imageLimits', () => {
   test('the same photo used twice takes the larger limit, and never less than 2400', …);
 });
 test('a wide photo in a 300×1200 box is exported with its stripes alive', async () => {
-  // 임시 폴더에 3600×2400 사진(가로 4px 흑백 세로 줄무늬), free box B(0,0,300,1200) → shootBlocks
-  // 찍힌 블록의 한 줄(y = 12 + 600)에서 x 0~299의 밝기: 최솟값 < 64, 최댓값 > 192
+  // 임시 폴더에 3600×2400 사진(폭 1px 흑백 세로 줄무늬: 검정과 흰색이 1px씩 번갈아), free box B(0,0,300,1200), zoom 2(focus 0.5/0.5) → shootBlocks
+  // 덮는 그림은 3600×2400(한도 7200). 찍힌 블록의 한 줄(y = 12 + 600)에서 x 0~299의 밝기: 최솟값 < 64, 최댓값 > 192
+  // 확대가 없으면(덮는 그림 1800×1200, deviceScaleFactor 1) 옛 한도 2400으로도 선명해 이 시험은 아무것도 재지 못한다
+  // 옛 코드(한도 2400)에서는 1px 줄이 섞여 최솟값·최댓값이 약 126/129, 고친 뒤 0/255
 });
 ```
-- [ ] **Step 2:** `npx vitest run tests/core/export.test.ts` → 실패
+- [ ] **Step 2:** `npx vitest run tests/core/export.test.ts` → 실패. 줄무늬 시험도 여기서(구현하기 전의 옛 코드에서) 실패해야 한다: 그 실패(밝기 약 126/129)를 보고에 적는다. 이 시험이 옛 코드에서 통과하면 구현하지 말고 멈춰 알린다.
 - [ ] **Step 3:** `imageLimits`를 구현한다: 사진 묶음마다 `bundleGeometry`의 칸으로, `box`·`zoom`·`turn` 가운데 하나라도 있는 사진에 `2 × Math.ceil(max(cover.w, cover.h))`(`cover = coverSize(turnedAspect(비율, turn), 칸, zoomOf(item))`). 한도는 `max(2 × story.width, 그 사진의 값들)`.
 - [ ] **Step 4:** `installRouter`의 `maxSide: number`를 `limitFor: (key: string) => number`로 바꾸고 `shootStory`가 `(key) => limits.get(key) ?? 2 * story.width`를 넘긴다. `withoutEnlargement`는 그대로다.
 - [ ] **Step 5:** `npm run typecheck && npx vitest run` → 통과(`without gif blocks the export is byte-identical to before` 포함)
@@ -450,10 +493,10 @@ test('storyFault accepts what setItemBox writes and refuses what it cannot write
 });
 // tests/core/history.test.ts
 test('undo of the first touch gives back a version-1 story with no box; redo brings the boxes back; the history file keeps them', …);
-test('after 11 moves the template state is out of undo; the template button brings it back', async () => {
+test('after 11 moves the template state is out of undo', async () => {
   // insertPhotos 3장(비율 0.5) → b를 setItemBox로 11번(y = 10, 20, …, 110; 첫 번만 aspects가 쓰인다)
   // (await store.history()).undo 길이 10 ; undo를 10번 → b.box.y === 10, 모든 사진에 box, version 2 ; 한 번 더 undo → null
-  // apply({ type: 'setLayout', blockId, layout: 'row' }) → 어느 사진에도 box가 없다, version 1   ← Task 8 전에는 box가 남는다: 이 두 줄은 test.todo로 두고 Task 8이 연다
+  // 템플릿 단추(setLayout)로 돌아가는 것은 이 작업에서 재지 않는다(Task 8 전에는 box가 남는다). Task 8이 이 테스트를 넓힌다
 });
 // tests/core/workfiles.test.ts
 test('a work file written from a free bundle with a 26px box loads again', …); // writeWorkFile → parseWorkFile → importStory, 칸이 그대로
@@ -512,12 +555,22 @@ test('a command on a bundle tidies a hand-edited bundle; a command elsewhere doe
   // 겹친 직접 놓은 묶음(예 9) + setTitle(그 묶음의 사진) → b가 B(300,400,600,400)
   // 섞인 묶음 + moveBlock(그 묶음), + updateText(다른 블록) → box가 그대로 남는다
 });
-// tests/core/history.test.ts — Task 7의 test.todo 두 줄을 연다. 그리고:
+// tests/core/history.test.ts — Task 7이 쓴 `after 11 moves the template state is out of undo`를 이 이름으로 바꾸고 끝에 템플릿 단추 줄을 더한다.
+// 약속 전체(앞의 두 줄은 Task 7이 쓴 그대로다):
+test('after 11 moves the template state is out of undo; the template button brings it back', async () => {
+  // insertPhotos 3장(비율 0.5) → b를 setItemBox로 11번(y = 10, 20, …, 110; 첫 번만 aspects가 쓰인다)
+  // (await store.history()).undo 길이 10 ; undo를 10번 → b.box.y === 10, 모든 사진에 box, version 2 ; 한 번 더 undo → null
+  // 그 문서에 apply({ type: 'setLayout', blockId, layout: 'row' }) → 어느 사진에도 box가 없다, 문서는 version 1
+});
 test('setLayout on a free bundle, then undo: every box and the order of items are exactly as before', …);
-// tests/core/labels.test.ts — setLayout 줄들을 새 이름으로 바꾼다
+// tests/core/labels.test.ts — setLayout 여섯 줄(39-44행)을 모두 새 이름으로 바꾼다(지우지 않는다. 조사는 지금의 ro()가 붙인다)
 [{ type: 'setLayout', blockId: 'p', layout: 'row' }, '한 줄로 자리 다시 잡음'],
 [{ type: 'setLayout', blockId: 'p', layout: 'column' }, '쌓기로 자리 다시 잡음'],
+[{ type: 'setLayout', blockId: 'p', layout: 'bigTop' }, '큰 사진+아래로 자리 다시 잡음'],
+[{ type: 'setLayout', blockId: 'p', layout: 'grid' }, '격자로 자리 다시 잡음'],
 [{ type: 'setLayout', blockId: 'p', layout: 'half' }, '절반으로 자리 다시 잡음'],
+[{ type: 'setLayout', blockId: 'p', layout: 'auto' }, '자동으로 자리 다시 잡음'],
+// tests/web/history.test.tsx는 고치지 않는다: 그 안의 '배치를 격자로 바꿈'은 api를 흉내 낸 제 견본 글이다
 // tests/web/toolbar.test.tsx
 test('on a free bundle the template button it last used still sends setLayout', async () => {
   // layout 'row'인 직접 놓은 묶음을 고르고 '한 줄' 단추 → run({ type: 'setLayout', blockId: 'p1', layout: 'row' })
@@ -658,7 +711,7 @@ test('storyFault accepts every zoom setZoom writes and refuses the others', () =
 [replacePhoto → '사진 바꿈'], [setZoom → '사진 확대 바꿈'], [turnPhoto → '사진 돌림'],
 ```
 - [ ] **Step 2:** `npx vitest run tests/core` → 새 테스트 실패
-- [ ] **Step 3:** `cleanZoom`, `turnedBox`와 명령 셋을 구현한다. `turnPhoto`의 직접 놓은 묶음: `turnedBox`가 `0 ≤ x`, `x + w ≤ 폭`, `y ≥ 0`이고 다른 칸과 겹치지 않고 아래 끝이 `max(20000, 지금 묶음 높이)` 이하일 때만 그 칸을 적는다. `focus`는 `(x, y) → (1 − y, x)`. 셋 다 끝에 `normalizeBundle`.
+- [ ] **Step 3:** `cleanZoom`, `turnedBox`와 명령 셋을 구현한다. `turnPhoto`의 직접 놓은 묶음: `turnedBox`가 `0 ≤ x`, `x + w ≤ 폭`, `y ≥ 0`이고 다른 칸과 겹치지 않고 아래 끝이 `max(20000, 지금 묶음 높이)` 이하일 때만 그 칸을 적는다. `focus`는 `(x, y) → (1 − y, x)`이고 새 두 값을 소수 넷째 자리로 반올림한다(`round4 = (v: number) => Math.round(v * 10000) / 10000`, `LabelLayer.tsx`의 `round4`와 같은 식). 반올림이 없으면 네 번 돌린 x가 `0.19999999999999996`이 된다. 반올림하면 네 번 돌린 `focus`가 처음 값과 똑같으므로 Step 1의 `toEqual`(focus 0.2/0.5)은 그대로 둔다. 셋 다 끝에 `normalizeBundle`.
 - [ ] **Step 4:** `storyFault`: `it.zoom !== undefined && cleanZoom(it.zoom) !== it.zoom`이면 `'사진 확대'`.
 - [ ] **Step 5:** `labels.ts`에 세 줄.
 - [ ] **Step 6:** `npm run typecheck && npx vitest run` → 통과
@@ -683,7 +736,7 @@ function flushPending(): Promise<void>;
 function send(cmd: Command): Promise<unknown>;
 ```
 
-- [ ] **Step 1:** 실패하는 테스트를 쓴다(`Editor with useStory`의 `api` 흉내와 가짜 시계 방식 그대로).
+- [ ] **Step 1:** 실패하는 테스트를 쓴다(`Editor with useStory`의 `api` 흉내와 가짜 시계 방식 그대로). 그 `stubApi`(storypane.test.tsx:229-241)는 `api.history`와 `api.jump`를 흉내 내지 않으므로 둘을 더한다: `api.history`는 작업 내역 메뉴에 줄이 서도록 `{ undo: [{ label, at }, …], redo: [] }`를, `api.jump`는 문서를 돌려준다.
 ```ts
 test('a label nudged by arrows then Ctrl+Z at once: the move is sent first, then undo, and nothing is sent later', async () => {
   // 글자 L1을 고르고 → 를 세 번, 100ms 뒤 Ctrl+Z
@@ -695,9 +748,10 @@ test('a toolbar command sends the waiting value first', async () => {
   // → 한 번 뒤 바로 도구 띠의 '글자 지우기' → run 호출 차례: updateLabel, removeLabel
 });
 test('leaving the editor sends the waiting value', …);          // → 한 번 뒤 unmount → run이 updateLabel로 한 번
+// ↑ 지킴 시험: 지금도 통과한다(StoryPane.tsx:501의 `useEffect(() => flushNudge, …)`가 unmount에서 보낸다). 고친 뒤에도 통과해야 하며 RED 증거가 아니다
 ```
-- [ ] **Step 2:** `npx vitest run tests/web/storypane.test.tsx tests/web/overlays.test.tsx` → 새 테스트 실패(되돌리기가 먼저 간다)
-- [ ] **Step 3:** `useStory`에 `opts.before`를 더한다: `undo`, `redo`, `jump`가 `await opts?.before?.()` 뒤에 서버를 부른다.
+- [ ] **Step 2:** `npx vitest run tests/web/storypane.test.tsx tests/web/overlays.test.tsx` → 새 테스트 실패(되돌리기가 먼저 간다). `leaving the editor sends the waiting value`만은 이때도 통과한다(지킴 시험).
+- [ ] **Step 3:** `useStory`에 `opts.before`를 더한다: `undo`, `redo`, `jump`가 `await opts?.before?.()` 뒤에 서버를 부른다. `opts`는 그릴 때마다 새 객체이므로 `before`는 ref로 읽는다(`const before = useRef(opts?.before); before.current = opts?.before;`, 부를 때 `await before.current?.()`). `useCallback`의 의존에 `opts`를 넣지 않아 `undo`·`redo`·`jump`의 정체가 그리기마다 바뀌지 않는다.
 - [ ] **Step 4:** `StoryPane`: 지금의 `flushNudge`·`nudgeLabel`의 기다리는 값을 `holdPreview`/`flushPending` 하나로 모은다(글자의 화살표가 첫 손님이다). `send`를 만들어 `Toolbar`의 `run`과 StoryPane이 보내는 명령에 쓴다. 고른 것이 바뀔 때와 떠날 때 `flushPending`. `props.flush`에 건다.
 - [ ] **Step 5:** `App.tsx`: `const flush = useRef<(() => Promise<void>) | null>(null)`을 만들어 `useStory(activity, { before: () => flush.current?.() })`와 `<StoryPane flush={flush}`에 넘긴다.
 - [ ] **Step 6:** `npm run typecheck && npx vitest run` → 통과
@@ -705,9 +759,9 @@ test('leaving the editor sends the waiting value', …);          // → 한 번
 
 ### Task 13: 자르기와 돌리기 화면 (UI)
 
-**Files:** Create `src/web/CropLayer.tsx`, `src/web/bundle.ts`, `tests/helpers/weblayout.ts`, `tests/web/crop.test.tsx`. Delete `src/web/FocusDrag.tsx`. Modify `src/core/place.ts`, `src/web/StoryPane.tsx:581-620,738-742,826,889-907`, `src/web/Toolbar.tsx:220-244`, `src/web/Icon.tsx`(`crop`), `src/web/app.css`(`.focus-drag` 1525행 근처). Test `tests/core/place.test.ts`, `tests/web/overlays.test.tsx:9,199`
+**Files:** Create `src/web/CropLayer.tsx`, `src/web/bundle.ts`, `tests/helpers/weblayout.ts`, `tests/web/crop.test.tsx`. Delete `src/web/FocusDrag.tsx`. Modify `src/core/place.ts`, `src/web/StoryPane.tsx`(키 듣기 `onKey` 581-620, `onPaperDoubleClick` 738-742, `showFocus` 826, `<FocusDrag` 889-907 — Task 12 뒤라 밀려 있다), `src/web/Toolbar.tsx`(사진 띠 220-244, 그리고 이름으로: `FocusDrag`에서 `effectiveLayout`을 들이는 import 줄, 사진 묶음 띠에서 `resolved`를 `effectiveLayout(photos, props.assets)`로 정하는 줄), `src/web/Icon.tsx`(`crop`), `src/web/app.css`(`.focus-drag`, efbdabc의 1536행 근처). Test `tests/core/place.test.ts`, `tests/web/overlays.test.tsx:9,199`
 
-**Interfaces:** Consumes: `holdPreview`, `flushPending`, `send`(Task 12), `coverSize`, `zoomOf`, `turnedAspect`, `cleanZoom`, `assetAspect`. Produces:
+**Interfaces:** Consumes: `holdPreview`, `flushPending`, `send`(Task 12), `coverSize`, `zoomOf`, `turnedAspect`, `cleanZoom`(Task 11), `resolvedLayout`(Task 8), `assetAspect`. Produces:
 ```ts
 // src/core/place.ts — FocusDrag.tsx의 것을 옮긴다. 인자 차례는 지금 그대로이고 끝에 zoom이 붙는다
 export function focusAfterDrag(start: { x: number; y: number }, dx: number, dy: number, w: number, h: number, aspect: number, zoom?: number): { x: number; y: number };
@@ -723,10 +777,12 @@ crop?: { itemId: string; zoom: number } | null; onCrop?(itemId: string | null): 
 // tests/helpers/weblayout.ts
 export function fakeLayout(): () => void;                     // overlays.test.tsx의 fakeLayout과 같은 일. 되돌리는 함수를 돌려준다
 export function photoAsset(name: string, w: number, h: number): AssetInfo;
+/** RenderCtx.assets는 indexAssets(assets)(src/core/assetIndex.ts)로 만든다: 편집 화면(App.tsx)이 StoryView에 주는 표처럼 별칭 경로(aliases)도 그 자료를 찾는다 */
 export function ctxOf(assets: AssetInfo[]): RenderCtx;
 export function renderPane(story: Story, selected: Selection, ctx: RenderCtx, over?: object): { run: Mock; onSelect: Mock; show(story: Story, selected?: Selection): void };
 export const fig = (itemId: string) => document.querySelector(`figure[data-item-id="${itemId}"]`) as HTMLElement;
-/** pointerdown → 점마다 pointermove → (up !== false면) pointerup. 좌표는 화면 px */
+/** pointerdown → 점마다 pointermove → (up !== false면) pointerup, 그리고 브라우저처럼 같은 요소에 click. 좌표는 화면 px.
+ *  사진 고르기는 지금처럼 click(StoryPane의 onPaperClick)이 한다 */
 export function pull(el: Element, from: [number, number], via: [number, number][], opts?: { up?: boolean; altKey?: boolean; shiftKey?: boolean; pointerId?: number }): void;
 ```
 화면의 글: 사진 띠에 `자르기`(아이콘 `crop`: `Icon.tsx`에 같은 굵기의 선으로 그려 더한다)와 `돌리기`(아이콘 `rotate`, 글자 없이 `aria-label`·`title`). 자르기 띠(`role="toolbar"`, 이름 `자르기 도구`): `축소`(−), 밀대(`aria-label="확대"`, min 1, max 4, step 0.01), `확대`(+), 배율 글자 `1.4배`(소수 첫째 자리, `num`), `처음으로`, `완료`. 고른 사진의 `title`: `두 번 누르면 자르기`.
@@ -755,11 +811,16 @@ test('wheel over the cropped photo is prevented; outside it is not; Ctrl+wheel i
   // 종이의 다른 곳에 wheel: defaultPrevented false ; 자르기 층에 ctrlKey wheel: defaultPrevented false, 확대 그대로
 });
 test('wheels inside 0.4 s are one setZoom with the focus', async () => {
-  // wheel −100을 세 번(100ms 간격) → run 없음 ; 400ms 뒤 run 한 번: type 'setZoom', blockId 'p1', itemId 'i1', zoom 1.3, focus는 focusAfterZoom을 세 번 지난 값
+  // 격자, i1(칸 600×633, 비율 4/3), 배율 1. 자르기 층의 getBoundingClientRect → left 0, top 0, 폭 600, 높이 633
+  // wheel −100을 clientX 150, clientY 100에서 세 번(100ms 간격) → run 없음 ; 400ms 뒤 run 한 번:
+  // { type: 'setZoom', blockId: 'p1', itemId: 'i1', zoom: 1.3, focus: f3 }
+  // p = { x: 150, y: 100 }(칸의 왼쪽 위에서 잰 이야기 px), f0 = { x: 0.5, y: 0.5 }
+  // f1 = focusAfterZoom(f0, 1, 1.1, p, 600, 633, 4 / 3), f2 = focusAfterZoom(f1, 1.1, 1.2, p, 600, 633, 4 / 3), f3 = focusAfterZoom(f2, 1.2, 1.3, p, 600, 633, 4 / 3)
+  // 확대 값은 cleanZoom을 지난 1.1, 1.2, 1.3이다(반올림이 없으면 1 + 0.1 + 0.1 + 0.1 = 1.3000000000000003)
 });
 test('crop keys inside 0.4 s are one command', async () => {
-  // 격자(가로로만 넘친다): → → ↑ → 400ms 뒤 setFocus 한 번, focus { x: 0.52, y: 0.5 } (1%씩; 넘치지 않는 쪽은 그대로) ; Shift+→ 는 5%
-  // + + → 400ms 뒤 setZoom 한 번, zoom 1.2 ; 0 → setZoom { zoom: 1, focus: { x: 0.5, y: 0.5 } }
+  // 격자(가로로만 넘친다): ArrowRight ×2, ArrowUp; 400ms 뒤 setFocus 한 번, focus { x: 0.52, y: 0.5 } (1%씩; 넘치지 않는 쪽은 그대로) ; Shift+ArrowRight는 5%
+  // `+` ×2; 400ms 뒤 setZoom 한 번, zoom 1.2(cleanZoom을 지난 값. 반올림이 없으면 1.2000000000000002) ; `0`; 400ms 뒤 setZoom { zoom: 1, focus: { x: 0.5, y: 0.5 } }
 });
 test('the slider sends one setZoom on release; 처음으로 resets; 완료 and a click outside leave crop', …);
 test('돌리기 sends turnPhoto', …);                                           // { type: 'turnPhoto', blockId: 'p1', itemId: 'i1' }
@@ -767,8 +828,8 @@ test('leaving crop sends what was waiting', …);                              /
 ```
 - [ ] **Step 2:** `tests/web/overlays.test.tsx`: 9행의 import를 `../../src/core/place`로 바꾸고, 199행의 `focus drag is available only in grid layout`을 지운다(그 약속은 위의 둘째·셋째 테스트가 새 화면에서 지킨다). `npx vitest run tests/web tests/core/place.test.ts` → 새 테스트 실패
 - [ ] **Step 3:** `place.ts`에 `focusAfterDrag`(옮기기 + `zoom`), `focusAfterZoom`을 둔다. `src/web/bundle.ts`를 만든다. `FocusDrag.tsx`의 `itemAspect`·`effectiveLayout`을 쓰는 곳(`Toolbar.tsx`, `StoryPane.tsx`)은 `assetAspect`·`resolvedLayout(block, aspectList(...))`으로 바꾸고 파일을 지운다.
-- [ ] **Step 4:** `CropLayer.tsx`: 사진 칸을 덮는 층(`data-overlay-block`, 이름 `끌어서 보이는 부분 옮기기`), 삼등분 선, 끌기(문턱 3px, `onPreview`/`onCommit`은 `FocusDrag`와 같은 약속), 휠. 휠은 `addEventListener('wheel', fn, { passive: false })`로 달고 Ctrl이 없을 때만 `preventDefault`한다(한 칸에 0.1배, 1~4 안, `focusAfterZoom`).
-- [ ] **Step 5:** `StoryPane`: `cropping` 상태. 들어가기는 사진 두 번 누르기(738-742행의 갈래에 더한다), 고른 사진에서 Enter(대상이 단추·입력 칸이 아닐 때), 띠의 `자르기`. 휠·키의 값은 `holdPreview`로 모은다(확대가 그대로면 `setFocus`, 바뀌었으면 `setZoom`에 `focus`를 함께). 나가기(완료, Enter, Esc, 밖 누르기, 고른 것 바뀜)는 `flushPending` 뒤다. Esc는 자르기에서 나가는 것이 고른 것 풀기보다 먼저다(588-591행 앞).
+- [ ] **Step 4:** `CropLayer.tsx`: 사진 칸을 덮는 층(`data-overlay-block`, 이름 `끌어서 보이는 부분 옮기기`), 삼등분 선, 끌기(문턱 3px, `onPreview`/`onCommit`은 `FocusDrag`와 같은 약속), 휠. 휠은 `addEventListener('wheel', fn, { passive: false })`로 달고 Ctrl이 없을 때만 `preventDefault`한다(한 칸에 0.1배, 1~4 안, `focusAfterZoom`). 새 확대 값은 `cleanZoom(z ± 0.1) ?? 1`이고, 포인터 자리 `p`는 층의 `getBoundingClientRect()`로 잰 칸 안 이야기 px `((clientX − left) / scale, (clientY − top) / scale)`다. 새 `focus`는 그 반올림한 확대 값으로 `focusAfterZoom`을 불러 얻는다.
+- [ ] **Step 5:** `StoryPane`: `cropping` 상태. 들어가기는 사진 두 번 누르기(`onPaperDoubleClick`, 738-742행의 갈래에 더한다), 고른 사진에서 Enter(대상이 단추·입력 칸이 아닐 때), 띠의 `자르기`. 휠·키의 값은 `holdPreview`로 모은다(확대가 그대로면 `setFocus`, 바뀌었으면 `setZoom`에 `focus`를 함께). **휠·키·밀대가 만드는 확대 값은 모두 `cleanZoom`(Task 11)을 지난 값(`cleanZoom(z) ?? 1`)으로 `holdPreview`에 얹고 그 값을 보낸다**: 0.1씩 더한 합은 `1.2000000000000002`처럼 어긋나고, 테스트는 보낸 명령을 `applyCommand` 전의 모습으로 읽는다. `focusAfterZoom`도 반올림한 확대 값으로 부른다. 나가기(완료, Enter, Esc, 밖 누르기, 고른 것 바뀜)는 `flushPending` 뒤다. Esc는 자르기에서 나가는 것이 고른 것 풀기보다 먼저다(`onKey`의 `Escape` 갈래, 588-591행 앞).
 - [ ] **Step 6:** `Toolbar`: 사진 띠에 `자르기`·`돌리기`, 자르기 띠. 밀대는 `tokens.css` 변수로 입힌다. 움직임은 설계 9.10의 자르기·돌리기 줄.
 - [ ] **Step 7:** `npm run typecheck && npx vitest run` → 통과
 - [ ] **Step 8:** UI 작업 규칙의 화면 증명: 자르기 상태(삼등분 선, 띠), 확대 2배, 돌린 사진. 휠을 굴릴 때 작업 면의 `scrollTop`이 그대로인지 실제 브라우저에서 잰다.
@@ -776,7 +837,7 @@ test('leaving crop sends what was waiting', …);                              /
 
 ### Task 14: 묶음 안에서 옮기기 (UI)
 
-**Files:** Create `src/web/photoDrag.ts`, `tests/web/photodrag.test.tsx`. Modify `src/core/place.ts`, `src/web/StoryPane.tsx`(363-417행의 자리 미끄러짐, 723-736행의 누르기, 편집 장치 층), `src/web/tokens.css`(35-56행 가운데), `src/web/app.css`. Test `tests/core/place.test.ts`
+**Files:** Create `src/web/photoDrag.ts`, `tests/web/photodrag.test.tsx`. Modify `src/core/place.ts`, `src/web/StoryPane.tsx`(363-417행의 자리 미끄러짐, 723-736행의 누르기 `onPaperClick`, 편집 장치 층 — 앞 작업들로 밀려 있다), `src/web/BlockHandles.tsx`(모듈 안의 `const EDGE = 48`, `const SCROLL_STEP = 14`를 `export`한다. 하는 일은 그대로다), `src/web/tokens.css`(35-56행 가운데), `src/web/app.css`. Test `tests/core/place.test.ts`
 
 **Interfaces:** Consumes: `aspectsOf`, `aspectList`(Task 13), `bundleGeometry`, `hits`, `MAX_BUNDLE_HEIGHT`, `flushPending`, `send`, `withPreview`(StoryPane 36-43행), `renderPane`, `fig`, `pull`. Produces:
 ```ts
@@ -820,6 +881,7 @@ test('snapMove: the nearest of left, right and centre wins; never out of the wid
 });
 // tests/web/photodrag.test.tsx — p: row 묶음 a,b,c (모두 '세로반.jpg' 800×1600 → 칸 (0,0,400,800), (400,0,400,800), (800,0,400,800)), 아래에 글 t1
 test('under 4px is a click; over it the photo is dragged and selected, and nothing is sent until release', () => {
+  // pull은 pointerup 뒤에 같은 요소에 click도 낸다(브라우저처럼). 고르기는 그 click에서 지금의 onPaperClick이 한다
   // pull(fig('b'), [500,100], [[502,102]]) → onSelect({ blockId: 'p', itemId: 'b' }), run 없음
   // pull(fig('b'), [500,100], [[500,400]], { up: false }) → run 없음, fig('b').style.top '300px', .photos 높이 '1100px'
 });
@@ -848,9 +910,9 @@ test('a label handle on the selected photo wins over the photo drag; sequence an
 - [ ] **Step 2:** `npx vitest run tests/core/place.test.ts tests/web/photodrag.test.tsx` → 실패
 - [ ] **Step 3:** `place.ts`에 `moveStep`(설계 7.3의 세 걸음), `snapMove`(설계 7.5의 표와 "옮길 때" 줄)를 구현한다.
 - [ ] **Step 4:** `tokens.css`에 `--guide: #d4537e;`(쓰는 곳은 `.guide` 하나). `photoDrag.ts`의 상수와 `dragMaxY`.
-- [ ] **Step 5:** `StoryPane`: 종이의 `pointerdown`에서 사진 묶음의 `figure`(또는 그 위의 `data-overlay-block` 장치 가운데 글자 손잡이가 아닌 것)를 잡으면 `flushPending` 뒤 `PhotoDrag`를 시작한다. 걸음마다: 바라는 자리 = `start + (포인터가 간 거리 / scale)` → `snapMove(others, 칸, 폭, SNAP_PX / scale)`(Alt면 건너뛴다) → `moveStep(others, current, 자리, 폭, { maxY: dragMaxY(startHeight, h) })` → `setItemBox` 미리 보기(`withPreview`). 안내선은 걸음을 마친 칸이 그 선 위에 있을 때만. 놓으면 `current`가 `start`와 다를 때 `send(setItemBox)` 한 번. `pointercancel`·`lostpointercapture`·창의 `blur`·Esc·고른 사진이 문서에서 사라짐은 미리 보기만 걷는다. 끄는 동안 자리 미끄러짐(363-417행)을 걸지 않는다. 작업 면 끝에서 굴리기는 `BlockHandles.tsx`의 `EDGE`·`SCROLL_STEP`을 쓴다. 끄는 동안과 끝난 직후의 Alt `keydown`·`keyup`에 `preventDefault`.
+- [ ] **Step 5:** `StoryPane`: 종이의 `pointerdown`에서 사진 묶음의 `figure`(또는 그 위의 `data-overlay-block` 장치 가운데 글자 손잡이가 아닌 것)를 잡으면 `flushPending` 뒤 `PhotoDrag`를 시작한다. 걸음마다: 바라는 자리 = `start + (포인터가 간 거리 / scale)` → `snapMove(others, 칸, 폭, SNAP_PX / scale)`(Alt면 건너뛴다) → `moveStep(others, current, 자리, 폭, { maxY: dragMaxY(startHeight, h) })` → `setItemBox` 미리 보기(`withPreview`). 안내선은 걸음을 마친 칸이 그 선 위에 있을 때만. 놓으면 `current`가 `start`와 다를 때 `send(setItemBox)` 한 번. `pointercancel`·`lostpointercapture`·창의 `blur`·Esc·고른 사진이 문서에서 사라짐은 미리 보기만 걷는다. 끄는 동안 자리 미끄러짐(363-417행)을 걸지 않는다. 작업 면 끝에서 굴리기는 `BlockHandles.tsx`에서 내보낸 `EDGE`·`SCROLL_STEP`을 들여 쓴다(값을 새로 적지 않는다). 끄는 동안과 끝난 직후의 Alt `keydown`·`keyup`에 `preventDefault`. 고르기는 지금처럼 `onPaperClick`(click)에 둔다: 끌기는 `pointerdown`·`pointermove`·`pointerup`만 맡고 고르지 않는다(4px 안의 누르기도, 끈 뒤도 그 뒤의 click이 고른다).
 - [ ] **Step 6:** `npm run typecheck && npx vitest run` → 통과
-- [ ] **Step 7:** UI 작업 규칙의 화면 증명: 끄는 중의 안내선, 놓은 뒤(다른 두 사진이 제자리). **블록 60개 이야기**(임시 동호회에 API로 사진 묶음 60개를 넣는다)에서 사진을 2초 동안 끌며 `requestAnimationFrame` 간격을 재어 보고한다: 중앙값 20ms 이하, 100ms 넘는 프레임 없음. 넘으면 끄는 동안 다시 그리는 범위를 그 묶음으로 줄인다.
+- [ ] **Step 7:** UI 작업 규칙의 화면 증명: 끄는 중의 안내선, 놓은 뒤(다른 두 사진이 제자리). **블록 60개 이야기**(임시 동호회에 API로 사진 묶음 60개를 넣는다)에서 사진을 2초 동안 끌며 `requestAnimationFrame` 간격을 재어 **보고만 한다**: 목표는 중앙값 20ms 이하, 100ms 넘는 프레임 없음. 이 숫자는 PC와 같은 PC의 다른 세션 테스트에 따라 달라지므로 통과·실패의 기준이 아니다(이 숫자로 작업을 막거나 커밋을 미루지 않는다). 목표를 넘으면 숫자를 보고에 적고, 끄는 동안 다시 그리는 범위를 그 묶음으로 줄일 수 있는지 본다.
 - [ ] **Step 8:** 커밋 `feat(web): drag a photo inside its bundle with stops, snapping and guides`
 
 ### Task 15: `swapPhotos` 명령
@@ -919,7 +981,7 @@ test('in a free bundle the mate is offered and swapPhotos is sent', …);
 
 ### Task 17: 크기 손잡이 (UI)
 
-**Files:** Create `src/web/PhotoHandles.tsx`, `tests/web/handles.test.tsx`. Modify `src/core/place.ts`, `src/web/StoryPane.tsx`(편집 장치 층, 908-926행의 글자 층, 966-980행의 ⊕), `src/web/app.css`(`.label-handle` 1539행 근처의 모양을 쓴다). Test `tests/core/place.test.ts`
+**Files:** Create `src/web/PhotoHandles.tsx`, `tests/web/handles.test.tsx`. Modify `src/core/place.ts`, `src/web/StoryPane.tsx`(편집 장치 층, 908-926행의 글자 층 `<LabelLayer`, 966-980행의 ⊕ `add-below` — 앞 작업들로 밀려 있다), `src/web/app.css`(`.label-handle`, efbdabc의 1550행 근처의 모양을 쓴다). Test `tests/core/place.test.ts`
 
 **Interfaces:** Consumes: `Guides`, Task 14의 끌기 뼈대, `clampLabelCenter`(`src/web/LabelLayer.tsx:51-63`), `aspectsOf`, `send`, `flushPending`. Produces:
 ```ts
@@ -947,7 +1009,7 @@ test('resizeStep: Shift on a corner keeps the ratio with floor (예 7)', () =>
   expect(resizeStep([B(600,0,600,800)], B(0,0,400,300), 'se', B(0,0,800,300), 1200, { ...M, keepRatio: 4 / 3 })).toEqual(B(0,0,600,450)));
 test('resizeStep: the opposite edge never moves; an edge handle ignores the other axis of want', () => {
   expect(resizeStep([], B(400,300,400,300), 'nw', B(350,250,450,350), 1200, M)).toEqual(B(350,250,450,350));
-  expect(resizeStep([], B(0,0,400,300), 's', B(50,50,900,500), 1200, M)).toEqual(B(0,0,400,500));
+  expect(resizeStep([], B(0,0,400,300), 's', B(50,50,900,500), 1200, M)).toEqual(B(0,0,400,550));   // 's'는 want의 아래 가장자리 50 + 500만 읽는다
 });
 test('resizeStep: a side that starts under 80 may stay but not shrink', () =>
   expect(resizeStep([], B(0,0,26,260), 'e', B(0,0,10,260), 1200, { min: { w: 26, h: 80 }, maxBottom: 20000 })).toEqual(B(0,0,26,260)));
@@ -957,13 +1019,15 @@ test('snapResize: only the moving edge snaps, the bundle centre counts (예 8-2)
   expect(snapResize([B(0,400,82,100)], B(0,0,84,300), 'e', 1200, 6, { w: 84, h: 80 }).box.w).toBe(84);     // 82에 붙으면 min보다 짧다
   expect(snapResize([], B(0,0,596,297), 'se', 1200, 6, { w: 80, h: 80 }, 'y').box).toEqual(B(0,0,596,297)); // 이끄는 쪽이 세로면 가로는 붙지 않는다
 });
-// tests/web/handles.test.tsx — free 묶음 a: B(0,0,400,300)(글자 L1이 x 0.9, y 0.5), b: B(600,0,600,800), 고른 것은 a
+// tests/web/handles.test.tsx — free 묶음 a: B(0,0,400,300)(글자 L1이 x 0.9, y 0.5, rotate 0), b: B(600,0,600,800), 고른 것은 a
 test('a selected photo has eight named handles out of the tab order; a selected block has none', …);
 test('an edge handle changes one side and sends one setItemBox', …);     // 'e'를 화면 +100 → box { x: 0, y: 0, w: 500, h: 300 }
 test('Shift on a corner keeps the ratio', …);                             // 'se'를 (+400, 0), shiftKey → box { x: 0, y: 0, w: 600, h: 450 }
 test('the size is written under the box while dragging', …);              // '500 × 300'
 test('shrinking pulls a label inside and sends it in the same command', () => {
-  // 'e'를 −300 → setItemBox 한 번: box.w 100, labels [{ id: 'L1', x: clampLabelCenter가 준 값, y: 0.5 }]
+  // jsdom은 글자를 재지 못한다(잰 크기 0이면 clampLabelCenter는 0..1로만 자른다): 그려진 .label의 offsetWidth·offsetHeight를 60·40으로 둔다
+  // (overlays.test.tsx:149-173의 방식: classList.contains('label')이면 60/40, 아니면 fakeLayout의 값. 끝에 되돌린다)
+  // 'e'를 −300 → setItemBox 한 번: box.w 100, labels [{ id: 'L1', x: 0.7, y: 0.5 }]   (100px 칸에서 폭 60인 글자의 가운데는 0.3~0.7)
 });
 test('a lost pointer on a handle sends nothing', …);                      // pointercancel, lostpointercapture → run 없음, 칸이 제 크기
 test('with a photo selected there is no ⊕; with the block selected there is', …);  // '아래에 글 넣기' 단추
@@ -971,7 +1035,7 @@ test('a side shorter than 40 screen px hides its middle handle', …);      // s
 test('at scale 0.25 the bottom edge handle takes the pointer', …);        // 's'의 pointerdown 뒤 +25 화면 px → h가 100 늘었다
 ```
 - [ ] **Step 2:** `npx vitest run tests/core/place.test.ts tests/web/handles.test.tsx` → 실패
-- [ ] **Step 3:** `resizeStep`(설계 7.4: 따로 해 보기, `keepRatio`는 내림과 "가장 큰 W"), `snapResize`(설계 7.5의 "크기를 바꿀 때" 줄)를 구현한다.
+- [ ] **Step 3:** `resizeStep`(설계 7.4: 따로 해 보기, `keepRatio`는 내림과 "가장 큰 W"), `snapResize`(설계 7.5의 "크기를 바꿀 때" 줄)를 구현한다. **`want`를 읽는 법(설계 7.4):** 손잡이는 `want`에서 자기가 맡은 가장자리만 가장자리 좌표로 읽는다 — 왼쪽 `want.x`, 오른쪽 `want.x + want.w`, 위 `want.y`, 아래 `want.y + want.h`. 맡지 않은 가장자리는 `want`에 무엇이 있든 `current`의 것이다. 그래서 `'s'`에 `B(50,50,900,500)`을 주면 아래 가장자리 550만 쓰여 `B(0,0,400,550)`이다(`want.h`를 위를 고정한 크기로 읽지 않는다). `keepRatio`의 이끄는 쪽을 잴 때의 폭·높이도 이렇게 읽은 가장자리와 맞은편 가장자리로 만든 칸의 것이다. Step 1의 다른 예(예 5·6·7, `'nw'`, 26px)는 이 읽기와 맞는다.
 - [ ] **Step 4:** `PhotoHandles.tsx`와 StoryPane의 손잡이 끌기: Task 14의 끌기와 같은 뼈대(문턱 없음, `flushPending` 먼저, 미리 보기, 놓을 때 한 번, 끊기면 걷기). `want` = 시작 칸에서 그 손잡이의 가장자리만 `간 거리 / scale`만큼 옮긴 칸 → `snapResize`(Alt면 건너뛴다) → `resizeStep`. `min = { w: min(80, 시작 w), h: min(80, 시작 h) }`. 놓을 때 사진 밖으로 나간 글자를 `clampLabelCenter`로 당겨 `labels`에 싣는다.
 - [ ] **Step 5:** ⊕(966-980행)는 `selected.itemId`가 없을 때만 그린다. 자르기 상태에서는 손잡이를 그리지 않는다.
 - [ ] **Step 6:** `npm run typecheck && npx vitest run` → 통과
@@ -980,7 +1044,7 @@ test('at scale 0.25 the bottom edge handle takes the pointer', …);        // '
 
 ### Task 18: 키보드와 알림 (UI)
 
-**Files:** Modify `src/web/StoryPane.tsx:581-620`(키), 편집 장치 층. Create `tests/web/photokeys.test.tsx`
+**Files:** Modify `src/web/StoryPane.tsx`(키 듣기 `onKey`, efbdabc의 581-620행 — 앞 작업들로 밀려 있다), 편집 장치 층. Create `tests/web/photokeys.test.tsx`
 
 **Interfaces:** Consumes: `holdPreview`, `flushPending`(Task 12), `moveStep`, `resizeStep`, `readingOrder`, `bundleGeometry`, `aspectsOf`, `cropping`. Produces: 편집 장치 층의 사진 고르기 단추(`class="photo-pick"`, 이름 `사진 2 / 3 고르기`, 보이는 순서)와 알림 줄(`<p class="sr-only" aria-live="polite" data-announce>`).
 
@@ -995,7 +1059,7 @@ test('a held arrow key is one command', async () => {
   // keydown ArrowRight를 30번(30ms 간격) → 400ms 뒤 run 한 번, box.x 30
 });
 test('Ctrl+arrows change the right and bottom edges; [ and ] keep the ratio from the top-left', async () => {
-  // Ctrl+→ ×2 → w 402 ; Ctrl+Shift+↓ → h 310 ; 새 묶음에서 ] → { w: 401, h: 300 } (floor(401 / (4/3))) ; Shift+[ → { w: 390, h: 292 }
+  // Ctrl+→ ×2 → w 402 ; Ctrl+Shift+↓ → h 310 ; 새 묶음에서 ] → { w: 401, h: 300 } (floor(401 / (4/3))) ; 새 묶음에서 Shift+[ → { w: 390, h: 292 } (floor(390 / (4/3)))
 });
 test('a blocked nudge sends nothing and says why', async () => {
   // a를 B(200,0,400,300)으로 둔 묶음: → 400ms 뒤 run 없음, 알림 '옆 사진에 닿아 멈췄습니다.'
@@ -1011,7 +1075,7 @@ test('Ctrl+Z inside the 0.4 s sends the move first, then undo, and nothing is se
 test('keys do nothing while cropping or while a text field has focus', …);
 ```
 - [ ] **Step 2:** `npx vitest run tests/web/photokeys.test.tsx` → 실패
-- [ ] **Step 3:** 키 듣기에 사진 갈래를 더한다(글자를 고른 때의 갈래가 먼저다). 걸음은 `moveStep`(`maxY` 없이)·`resizeStep`으로 내고 `holdPreview(setItemBox)`에 모은다. 맞춤은 없다. 걸음이 칸을 바꾸지 못하면 모으지 않고 까닭을 알린다(이웃에 닿음 → 첫 글, 0이나 폭에 닿음 → 둘째, `min`에 닿음 → 셋째). 템플릿 묶음이면 `aspects`를 싣는다.
+- [ ] **Step 3:** 키 듣기에 사진 갈래를 더한다(글자를 고른 때의 갈래가 먼저다). 걸음은 `moveStep`(`maxY` 없이)·`resizeStep`으로 내고 `holdPreview(setItemBox)`에 모은다. 키의 `resizeStep` `opts`는 Task 17의 손잡이와 같은 규칙이다: `start` = 그 키 묶음을 시작할 때(기다리는 값이 없을 때 처음 누른 키) 문서에서 그 사진의 칸(`bundleGeometry`의 칸. 템플릿 묶음이면 템플릿이 잡은 칸), `min = { w: min(80, start.w), h: min(80, start.h) }`, `maxBottom = max(20000, 그때의 묶음 높이)`, `[` `]`는 `keepRatio = start.w / start.h`. 맞춤은 없다. 걸음이 칸을 바꾸지 못하면 모으지 않고 까닭을 알린다(이웃에 닿음 → 첫 글, 0이나 폭에 닿음 → 둘째, `min`에 닿음 → 셋째). 템플릿 묶음이면 `aspects`를 싣는다.
 - [ ] **Step 4:** 사진 고르기 단추와 알림 줄을 편집 장치 층에 더한다. 단추는 사진 묶음이나 그 사진을 고른 때만 서고 마우스는 지나간다(`pointer-events: none`, 초점 테두리만 보인다).
 - [ ] **Step 5:** `npm run typecheck && npx vitest run` → 통과
 - [ ] **Step 6:** UI 작업 규칙의 화면 증명: Tab으로 간 사진 고르기 단추의 초점 테두리, 화살표로 옮긴 뒤.
@@ -1019,7 +1083,7 @@ test('keys do nothing while cropping or while a text field has focus', …);
 
 ### Task 19: 묶음 띠 (UI)
 
-**Files:** Modify `src/web/bundle.ts`, `src/web/Toolbar.tsx:238-241,340-376`, `src/web/app.css`(`.bar-status` 1720행 근처, `.layout-btn`의 눌린 표시와 점). Test `tests/web/toolbar.test.tsx:89-121`
+**Files:** Modify `src/web/bundle.ts`, `src/web/Toolbar.tsx`(efbdabc의 238-241행 사진 띠의 `묶음` 단추, 347-376행 사진 묶음 띠: `name = '사진 묶음 도구'`인 갈래의 `layout-picker` — 앞 작업들로 밀려 있다), `src/web/app.css`(`.bar-status`, efbdabc의 1731행 근처, `.layout-btn`의 눌린 표시와 점). Test `tests/web/toolbar.test.tsx`(89-121행의 두 테스트, Task 8이 더한 `on a free bundle the template button it last used still sends setLayout`, `Toolbar for a sequence block`의 343·345행)
 
 **Interfaces:** Consumes: `isFree`, `resolvedLayout`, `tidyBoxes`, `repairBoxes`, `aspectList`, `LAYOUTS`(`src/web/fields.ts`), `tidyBlock`. Produces:
 ```ts
@@ -1030,7 +1094,7 @@ export function canTidy(block: PhotosBlock, width: number): boolean;   // 직접
 ```
 글: 묶음 이름 `자리 다시 잡기`, 단추 이름 `자동으로 자리 다시 잡기`, `한 줄로 자리 다시 잡기`, `쌓기로 자리 다시 잡기`, `큰 사진+아래로 자리 다시 잡기`, `격자로 자리 다시 잡기`, `절반으로 자리 다시 잡기`. 상태 글자의 `title`: `템플릿은 지금 자리만 잡아 줍니다. 사진을 옮기거나 크기를 바꾸면 직접 놓은 자리가 됩니다.` `빈틈 정리`의 `title`: 켜졌을 때 `사진 사이의 빈 곳을 모두 없애고 위와 왼쪽으로 붙입니다. 일부러 띄운 곳도 닫힙니다.`, 꺼졌을 때 `정리할 빈틈이 없습니다`. 띠의 한 줄: `자리를 다시 잡았습니다. 되돌리려면 Ctrl+Z`(4초).
 
-- [ ] **Step 1:** `tests/web/toolbar.test.tsx`의 89-112행과 113-121행의 두 테스트를 아래로 바꿔 쓴다(지우지 않고 다시 쓴다).
+- [ ] **Step 1:** `tests/web/toolbar.test.tsx`의 89-112행과 113-121행의 두 테스트를 아래로 바꿔 쓴다(지우지 않고 다시 쓴다). 새 이름 때문에 깨지거나 늘 통과하게 되는 두 테스트도 아래 끝에 적은 대로 이름을 대며 고친다.
 ```ts
 test('six template buttons in order send setLayout; none looks pressed', async () => {
   // within(getByRole('group', { name: '자리 다시 잡기' }))의 단추 이름 차례가 위의 여섯
@@ -1047,6 +1111,12 @@ test('빈틈 정리 is off in a template bundle and when there is nothing to tid
   // 꺼진 단추: aria-disabled="true", title '정리할 빈틈이 없습니다', 눌러도 run 없음
   // freeBundle a: B(0,0,400,300), b: B(600,100,400,300) → 누르면 { type: 'tidyBlock', blockId: 'p1' }
 });
+// Task 8이 더한 'on a free bundle the template button it last used still sends setLayout'를 이름을 대며 다시 쓴다(지우지도 접지도 않는다):
+//   단추 이름 '한 줄' → '한 줄로 자리 다시 잡기'(묶음 '배치' 안에서 찾았으면 묶음 이름도 '자리 다시 잡기'로). 기대 { type: 'setLayout', blockId: 'p1', layout: 'row' }는 그대로다.
+//   위 첫 테스트의 넷째 줄과 같은 약속이지만 따로 둔다.
+// 'Toolbar for a sequence block'의 'offers 제목, 회원 and 연속 컷 지우기, and nothing meant for photo bundles'(343·345행)의 두 검사를 새 이름으로 바꾼다(둘 다 toBeNull 그대로):
+//   queryByRole('group', { name: '배치' }) → queryByRole('group', { name: '자리 다시 잡기' })
+//   queryByRole('button', { name: '묶음' }) → queryByRole('button', { name: /^(템플릿: |직접 놓음)/ })   (사진 띠의 상태 글자 단추)
 ```
 - [ ] **Step 2:** `npx vitest run tests/web/toolbar.test.tsx` → 실패
 - [ ] **Step 3:** `bundleState`, `canTidy`를 구현하고 띠를 고친다. 상태 글자의 색: `템플릿:`은 글자 `--pick`·바탕 `--pick-wash`, `직접 놓음`은 글자 `--go`·바탕 `--raise`. 글자는 120ms 동안 바뀐다.
@@ -1056,11 +1126,11 @@ test('빈틈 정리 is off in a template bundle and when there is nothing to tid
 
 ### Task 20: 순서 ◀ ▶ 와 Alt+←/→ (UI)
 
-**Files:** Modify `src/web/Toolbar.tsx`(사진 띠), `src/web/StoryPane.tsx`(키). Test `tests/web/toolbar.test.tsx`, `tests/web/photokeys.test.tsx`
+**Files:** Modify `src/web/Toolbar.tsx`(사진 띠), `src/web/StoryPane.tsx`(키), `src/web/Icon.tsx`(`'chevron-left': [p('M15 6l-6 6 6 6')]`를 더한다: 오른쪽만 그리는 `chevron`(`M9 6l6 6-6 6`)을 좌우로 뒤집은 것. `Icon`은 `name`과 `size`만 받으므로 CSS로 뒤집지 않는다). Test `tests/web/toolbar.test.tsx`, `tests/web/photokeys.test.tsx`
 
 **Interfaces:** Consumes: `orderAfter`, `readingOrder`, `bundleGeometry`, `resolvedLayout`, `aspectList`, `aspectsOf`, `reorderPhoto`, `send`.
 
-글: 단추 `순서 앞으로`, `순서 뒤로`(아이콘 `chevron`을 왼쪽·오른쪽으로). 꺼진 단추의 `title`: 풀린 템플릿이 `큰 사진+아래`이고 보이는 순서의 끝이 아닌데 `orderAfter`가 `null`이면 `이 배치에서는 가로 사진이 늘 위에 놓입니다`, 그 밖에는 단추 이름 그대로.
+글: 단추 `순서 앞으로`(아이콘 `chevron-left`, ◀), `순서 뒤로`(아이콘 `chevron`, ▶). 꺼진 단추의 `title`: 풀린 템플릿이 `큰 사진+아래`이고 보이는 순서의 끝이 아닌데 `orderAfter`가 `null`이면 `이 배치에서는 가로 사진이 늘 위에 놓입니다`, 그 밖에는 단추 이름 그대로.
 
 - [ ] **Step 1:** 실패하는 테스트를 쓴다.
 ```ts
@@ -1081,10 +1151,12 @@ test('Alt+ArrowRight and Alt+ArrowLeft do the same and prevent the browser defau
 
 ### Task 21: 밖으로 끌기 (UI)
 
-**Files:** Modify `src/web/photoDrag.ts`, `src/web/StoryPane.tsx`(Task 14의 끌기, 624-643행 `targetAt`, 419-470행 `settle`·`flyPhoto`), `src/web/app.css`(`.mark-line` 1198행, `.mark-drop` 1215행, `.mark-note` 1237행을 쓴다). Test `tests/web/photodrag.test.tsx`
+**Files:** Modify `src/web/photoDrag.ts`, `src/web/StoryPane.tsx`(Task 14의 끌기, 624-643행 `targetAt`, 419-470행 `settle`·`flyPhoto` — 앞 작업들로 밀려 있다), `src/web/motion.ts`(`flyPhoto`에 끝 인자 `duration`을 더한다. 기본 460), `src/web/app.css`(`.mark-line` 1209행, `.mark-drop` 1226행, `.mark-note` 1248행을 쓴다 — efbdabc의 줄 번호). Test `tests/web/photodrag.test.tsx`
 
-**Interfaces:** Consumes: Task 14의 끌기, `movePhoto`, `MAX_PER_BLOCK`, `flyPhoto`(`src/web/motion.ts:14-44`), `assetAspect`, `send`. Produces:
+**Interfaces:** Consumes: Task 14의 끌기, `movePhoto`, `MAX_PER_BLOCK`, `flyPhoto`(`src/web/motion.ts:14-44`. 지금은 `flyPhoto(from, to, src, delay)`이고 길이가 `const duration = 460`으로 박혀 있다), `assetAspect`, `send`. Produces:
 ```ts
+// src/web/motion.ts — duration 없이 부르면 지금과 같다(사진 넣기의 날기는 그대로 460ms)
+export function flyPhoto(from: Rect, to: Rect, src: string, delay: number, duration = 460): number;   // 돌려주는 값은 지금처럼 duration + delay
 // src/web/photoDrag.ts
 export const LEAVE_PX = 40;
 export type Zone = 'in' | 'out';
@@ -1110,7 +1182,13 @@ test('dropFor', () => {
   // [p1(x,y), t, p2(z), p4(4장)], from p1의 x: block p2 → 그대로 ; block p4 → { kind: 'full', blockId: 'p4' } ; block p1 → null ; slot 2 → 그대로
   // [p1(x 한 장), t], from p1의 x: slot 0, slot 1 → null ; slot 2 → 그대로
 });
-// 아래는 StoryPane. .photos와 섹션의 getBoundingClientRect, document.elementFromPoint를 흉내 낸다(storypane.test.tsx:181, 451의 방식)
+test('flyPhoto takes a duration, and without one it still runs 460 ms', () => {
+  // jsdom에는 animate가 없다: HTMLElement.prototype.animate를 vi.fn(() => ({}))로 두고 끝에 지운다(storypane.test.tsx:191의 방식. flyPhoto가 돌려받은 값에 onfinish를 적으므로 객체를 돌려준다)
+  // flyPhoto(크기 있는 rect, 크기 있는 rect, 'x.jpg', 0) → 460을 돌려주고 animate의 둘째 인자 duration 460 ; 끝 인자 280을 주면 280
+});
+// 아래는 StoryPane. .photos와 섹션의 getBoundingClientRect는 storypane.test.tsx:181, 451의 방식으로 흉내 낸다.
+// jsdom에는 document.elementFromPoint가 없으므로(typeof undefined: vi.spyOn을 쓸 수 없다)
+// Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: … })로 정의하고 끝에 지운다
 // 문서: p1(row a,b,c, 높이 800), t1, p2(z 한 장), p4(4장). 화면에서 p1의 .photos는 y 0~800
 test('widening a gap downwards stays "in"; 40 screen px past the stopped photo is "out"', () => {
   // b를 사진의 맨 아래(y 790)에서 잡고 아래로: 사진은 maxY 800에서 멈춘다(묶음 높이 1600). 포인터가 아래 끝 +39 → fig('b')가 is-leaving이 아니다 ; +41 → is-leaving, .drag-ghost가 있다
@@ -1129,7 +1207,7 @@ test('released nowhere, or Esc while out: nothing is sent and the photo is back'
 - [ ] **Step 2:** `npx vitest run tests/web/photodrag.test.tsx` → 실패
 - [ ] **Step 3:** `dragZone`, `dropFor`를 구현한다. `targetAt`을 `targetAtPoint`로 빼고 포인터 좌표(`document.elementFromPoint`)로도 부른다.
 - [ ] **Step 4:** 끌기에 두 상태를 넣는다(설계 9.2의 표와 오가는 규칙). "밖"에서 놓으면 `dropFor`의 결과로 `send(movePhoto)`: `block` → `to: { blockId }`, `slot` → `to: { at: index }`, `aspect`는 `assetAspect`(돌리기 전). 맞바꿀 짝(Task 16)은 "안"에서만 본다.
-- [ ] **Step 5:** 옮긴 뒤: 그 사진의 `itemId`를 기억해 두었다가 새 문서에서 그 사진이 든 묶음을 찾아 `onSelect({ blockId, itemId })`. 움직임은 설계 9.10의 "다른 묶음으로 옮기기" 줄(옛 화면 자리에서 새 자리로 `flyPhoto` 280ms, 닿을 때까지 제자리 비우기, 새 묶음이면 `settle` 기록), 작은 사진은 160ms. `prefers-reduced-motion`이면 없다.
+- [ ] **Step 5:** 옮긴 뒤: 그 사진의 `itemId`를 기억해 두었다가 새 문서에서 그 사진이 든 묶음을 찾아 `onSelect({ blockId, itemId })`. 움직임은 설계 9.10의 "다른 묶음으로 옮기기" 줄(옛 화면 자리에서 새 자리로 `flyPhoto(옛 자리, 새 자리, src, 0, 280)` — 280ms = `--t-slow`, 닿을 때까지 제자리 비우기, 새 묶음이면 `settle` 기록), 작은 사진은 160ms. 사진 넣기의 날기(`settle`의 `flyPhoto(…, flights * 55)`)는 `duration` 없이 그대로 부른다. `prefers-reduced-motion`이면 없다.
 - [ ] **Step 6:** `npm run typecheck && npx vitest run` → 통과
 - [ ] **Step 7:** UI 작업 규칙의 화면 증명: 밖으로 끈 모습(흐린 제자리, 작은 사진, 가로선과 `여기에 새 묶음으로`), 묶음 위(`이 묶음으로 옮기기`), 꽉 찬 묶음 위, 놓은 뒤.
 - [ ] **Step 8:** 커밋 `feat(web): drag a photo out to another bundle or to a new one`
@@ -1179,6 +1257,9 @@ onPickOne?: ((ref: AssetRef) => void) | null;
 const [replacing, setReplacing] = useState<{ blockId: string; itemId: string } | null>(null);
 // src/web/Toolbar.tsx — 새 props
 replacing?: boolean; onReplace?(): void;
+// src/web/StoryPane.tsx — 새 props. App이 replacing 상태를 내려 주고, Esc의 차례는 StoryPane의 키 듣기(onKey)가 정한다
+// (지금의 테스트가 StoryPane을 이 둘 없이 그리므로 둘 다 optional이다. 없으면 고르는 중이 아니다)
+replacing?: boolean; onCancelReplace?(): void;
 ```
 글: 단추 `바꾸기`(아이콘 `image`), 고르는 중의 띠 한 줄 `왼쪽에서 바꿀 사진을 누르세요`.
 
@@ -1191,7 +1272,7 @@ test('Esc or a click elsewhere stops waiting without a command, and Esc again cl
 test('the same photo shows the refusal 같은 사진입니다 in the header', …);
 ```
 - [ ] **Step 2:** `npx vitest run tests/web/replace.test.tsx` → 실패
-- [ ] **Step 3:** 구현한다. Esc의 차례는 설계 9.8 그대로다: 열린 작은 판 → 끌기 → 바꿀 사진 고르는 중 → 자르기 → 고른 것 풀기.
+- [ ] **Step 3:** 구현한다. Esc의 차례는 설계 9.8 그대로이고 StoryPane의 키 듣기(`onKey`의 `Escape` 갈래)가 정한다: 열린 작은 판 → 끌기 → 바꿀 사진 고르는 중(`props.replacing`이면 `props.onCancelReplace()`만 하고 끝) → 자르기 → 고른 것 풀기. App은 `<StoryPane replacing={replacing !== null} onCancelReplace={() => setReplacing(null)}`로 넘긴다.
 - [ ] **Step 4:** `npm run typecheck && npx vitest run` → 통과
 - [ ] **Step 5:** UI 작업 규칙의 화면 증명: 고르는 중의 띠와 자료 칸, 바꾼 뒤(자리·제목·글자는 그대로).
 - [ ] **Step 6:** 커밋 `feat(web): replace a photo in place from the asset panel`
@@ -1206,18 +1287,22 @@ test('the same photo shows the refusal 같은 사진입니다 in the header', �
 ```ts
 // 1. 세 단색 사진을 한 묶음으로 넣는다(자동 → 한 줄). 원본 폴더의 파일 목록과 크기·고친 시각을 적어 둔다.
 // 2. 가운데 사진을 마우스로 아래로 200 화면 px 끌어 놓는다 → 상태 글자 '직접 놓음', 다른 두 사진의 화면 자리가 끌기 전과 1px 안.
-// 3. 오른쪽 아래 손잡이로 그 사진을 (+60, +60) 키운다. '네칸.jpg'를 새 묶음으로 넣어 돌리기 한 번, 자르기에서 휠로 2배.
-//    휠 앞뒤로 작업 면의 scrollTop이 같다. 배율을 0.25로 바꿔 첫 묶음의 왼쪽 사진을 화면 50px 내린다 → 그 box.y가 200 늘었다.
+// 3. 오른쪽 아래 손잡이로 그 사진을 (+60, +60) 키운다. '네칸.jpg'를 새 묶음으로 넣어 돌리기 한 번, 자르기에서 밀대(`확대`)로 2배(놓을 때 setZoom 하나).
+//    휠로 2배를 만들지 않는다: 실제 시간에서는 휠 열 칸이 0.4초 간격을 넘어 명령 여럿으로 나뉠 수 있다.
+//    이어서 그 사진 위에서 휠을 한 칸만 굴린다: 휠 앞뒤로 작업 면의 scrollTop이 같다(이 한 칸도 0.4초 뒤 setZoom 하나다).
+//    배율을 0.25로 바꿔 첫 묶음의 왼쪽 사진을 Alt를 누른 채(맞춤 없이) 화면 50px 내린다 → 그 box.y가 정확히 200 늘었다.
 // 4. 화면에서 사진마다 가운데 자리(이야기 px)와 블록 높이를 잰다.
 // 5. 저장(PNG). 높이 = 블록 높이의 합. 단색 사진마다 가운데 픽셀이 그 색, 비워 둔 자리(가운데 사진이 있던 곳)의 픽셀이 (255,255,255).
 //    돌리고 확대한 '네칸.jpg': 화면에서 칸의 네 귀퉁이 안쪽 20px의 색과 저장한 PNG의 같은 점의 색이 같다.
 // 6. GET /api/story: 첫 묶음의 모든 사진에 box가 있고 서로 hits가 아니다. version 2.
-// 7. 이 흐름이 처음 손댄 뒤 보낸 명령 수(10 이하여야 한다: expect로 잰다)만큼 되돌리기 단추를 누른다 → 어느 사진에도 box·zoom·turn이 없다, version 1.
+// 7. 이 흐름이 처음 손댄 뒤 보낸 명령 수 n을 손짓이 아니라 GET /api/activities/:a/history의 undo로 센다:
+//    2의 끌기 직전의 undo 길이 n0, 지금의 길이 n1, n = n1 − n0. 기록이 다 차면 이 셈이 틀리므로 n1 < 10(HISTORY_LIMIT)이고 n ≤ 10이어야 한다(expect로 잰다).
+//    되돌리기 단추를 n번 누른다 → 어느 사진에도 box·zoom·turn이 없다, version 1.
 // 8. 원본 폴더가 1에서 적은 것과 같다.
 // 9. 사진을 고르고 Alt+ArrowLeft → page.url()이 그대로다. Alt를 누른 채 사진을 끌어 놓고 Alt를 뗀 뒤 ArrowRight → 사진이 1px 옮겨진다(키가 편집 화면으로 간다).
 ```
 - [ ] **Step 2:** `npx vitest run tests/e2e/smoke.test.ts` → 새 흐름이 통과할 때까지 드러난 흠을 고친다. 고친 것마다 그 흠을 잡는 jsdom 또는 core 테스트를 그 기능의 테스트 파일에 더한다.
-- [ ] **Step 3:** 저장이 흐리지 않은지: 3600×2400 줄무늬 사진(가로 4px 흑백 세로 줄)을 넣고 손잡이로 300×1200 칸으로 줄여 저장한 PNG의 그 칸 한 줄에서 밝기 최솟값 < 64, 최댓값 > 192.
+- [ ] **Step 3:** 저장이 흐리지 않은지(Task 6의 시험과 같은 조건): 3600×2400 줄무늬 사진(폭 1px 흑백 세로 줄이 번갈아)을 넣고 손잡이로 300×1200 칸으로 줄인 뒤 자르기의 밀대로 2배(focus 가운데, `setZoom` 하나)로 해 저장한 PNG의 그 칸 한 줄에서 밝기 최솟값 < 64, 최댓값 > 192. 확대가 없으면(덮는 그림 1800×1200) 옛 한도 2400으로도 선명해 이 시험은 아무것도 재지 못한다.
 - [ ] **Step 4:** `npx tsx scripts/demo-club.ts`의 임시 동호회로 띄워 UI 작업 규칙대로 전체를 한 번 돌며 캡처한다(템플릿 묶음 → 끌기 → 손잡이 → 맞바꾸기 → 밖으로 → 자르기 → 돌리기 → 바꾸기 → 빈틈 정리 → 템플릿으로 다시 → 작업 내역 열기: 이름들이 이 계획의 것인지 → 미니맵과 저장 대화 상자의 미리 보기). 본 것과 고친 것을 보고에 적는다.
 - [ ] **Step 5:** `npm run typecheck && npx vitest run` → 통과
 - [ ] **Step 6:** 커밋 `test: end to end, what I placed is what is saved`
@@ -1226,7 +1311,7 @@ test('the same photo shows the refusal 같은 사진입니다 in the header', �
 
 **Files:** Modify `src/core/commands.ts`, `src/core/labels.ts`, `src/web/Toolbar.tsx`(묶음 띠), `src/web/StoryPane.tsx`(복제한 묶음 고르기). Test `tests/core/placement.test.ts`, `tests/core/labels.test.ts`, `tests/web/toolbar.test.tsx`
 
-**Interfaces:** Produces:
+**Interfaces:** Consumes: `normalizeBundle`(Task 7, `commands.ts` 안), `renderPane`과 그것이 돌려주는 `show`(`tests/helpers/weblayout.ts`, Task 13). Produces:
 ```ts
 | { type: 'duplicateBlock'; blockId: string }
 ```
@@ -1238,15 +1323,18 @@ test('duplicateBlock puts a deep copy right below with every id new', () => {
   // 직접 놓은 묶음(사진 둘: box, zoom 2, turn 90, 제목, 글자 하나) → blocks 길이 +1, 원본 바로 아래
   // 복사본: 블록·사진·글자의 id가 원본의 어느 id와도 다르고 서로 다르다. id를 뺀 나머지는 toEqual. 입력 문서는 그대로다
 });
+test('a copy of a hand-edited mixed bundle is tidied; the original is left as it is', …);   // 섞인 묶음(사진 둘 가운데 하나에만 box)을 복제 → 복사본의 어느 사진에도 box가 없다(normalizeBundle, 설계 6.10). 원본 블록은 box까지 그대로
 test('text, sequence and gif blocks are duplicated; a logo block is refused', …);   // '로고 블록은 복제할 수 없습니다' ; 컷의 id도 새것 ; 움짤은 같은 파일
 test('storyFault is null after duplicating a free bundle', …);
 // tests/core/labels.test.ts — before 문서에 그 종류의 블록이 있을 때
 '사진 묶음 복제함', '글 복제함', '연속 컷 복제함', '움짤 복제함', 그리고 없는 blockId → '고침'
-// tests/web/toolbar.test.tsx
+// tests/web/toolbar.test.tsx — 고르기는 StoryPane의 일이라 renderBar(Toolbar만 그린다)로는 잴 수 없다.
+// 이 테스트는 renderPane과 그 show(tests/helpers/weblayout.ts)로 StoryPane째 그린다
 test('복제 on the bundle bar sends duplicateBlock and the copy becomes the selection', …);
+// 묶음 p1을 고르고 띠의 '복제' → run 한 번 { type: 'duplicateBlock', blockId: 'p1' } ; 복사본이 p1 바로 아래에 든 문서를 show → onSelect({ blockId: 복사본의 id })
 ```
 - [ ] **Step 2:** `npx vitest run tests/core tests/web/toolbar.test.tsx` → 실패
-- [ ] **Step 3:** 명령(순수 복사, `newId`로 모든 id), 이름, 단추를 더한다. 복제 뒤에는 답으로 온 문서에서 원본 바로 아래 블록을 고른다.
+- [ ] **Step 3:** 명령(깊은 복사, `newId`로 모든 id. 사진 묶음이면 끝에 복사본을 `normalizeBundle`로 다듬는다: 설계 6.10의 다듬는 명령 목록에 `duplicateBlock`(복사본)이 있다. 원본은 다듬지 않는다), 이름, 단추를 더한다. 복제 뒤에는 답으로 온 문서에서 원본 바로 아래 블록을 고른다.
 - [ ] **Step 4:** `npm run typecheck && npx vitest run` → 통과
 - [ ] **Step 5:** UI 작업 규칙의 화면 증명: 복제한 뒤(복사본이 골라져 있다).
 - [ ] **Step 6:** 커밋 `feat: duplicate a block`
