@@ -71,16 +71,24 @@ const ZOOM = { min: 1, max: 4, step: 0.1 } as const;
 
 /**
  * 자르기 띠(설계 9.5): 축소, 밀대, 확대, 배율 글자, 처음으로, 완료. 밀대는 끄는 동안 미리 보이고 놓을 때 한 번 보낸다.
+ * 밀대에 초점이 있을 때의 키는 브라우저에 맡기지 않는다(한 칸마다 input·change가 와 명령이 하나씩 간다): onKey가 다른 자르기 키처럼 모은다.
  * 밀대의 눈금은 1·2·3·4배 자리다(app.css의 .crop-zoom).
  */
-function CropBar(props: { zoom: number; onZoom(zoom: number, commit: boolean): void; onReset(): void; onDone(): void }): React.JSX.Element {
+function CropBar(props: {
+  zoom: number;
+  onZoom(zoom: number, commit: boolean): void;
+  /** 밀대 위의 키. 맡았으면 true(브라우저의 기본 동작을 막는다) */
+  onKey(key: string): boolean;
+  onReset(): void;
+  onDone(): void;
+}): React.JSX.Element {
   const slider = useRef<HTMLInputElement>(null);
   const sliding = useRef(false);
   const { zoom } = props;
   const latest = useRef(props);
   latest.current = props;
 
-  /** 밀대를 놓았다(포인터를 떼거나, 키로 바꾼 뒤 브라우저가 change를 낸다). 끄는 중이 아니었으면 아무것도 하지 않는다. */
+  /** 밀대를 놓았다(포인터를 떼거나 브라우저가 놓을 때의 change를 낸다). 끄는 중이 아니었으면 아무것도 하지 않는다. */
   const release = () => {
     if (!sliding.current || !slider.current) return;
     sliding.current = false;
@@ -93,7 +101,7 @@ function CropBar(props: { zoom: number; onZoom(zoom: number, commit: boolean): v
     return () => el?.removeEventListener('change', release);
   }, []);
 
-  const step = (sign: 1 | -1) => props.onZoom(Math.round((zoom + sign * ZOOM.step) * 100) / 100, true);
+  const step = (sign: 1 | -1) => props.onZoom(zoom + sign * ZOOM.step, true); // 반올림은 받는 쪽(cleanZoom)이 한다
   const fill = (Math.min(ZOOM.max, Math.max(ZOOM.min, zoom)) - ZOOM.min) / (ZOOM.max - ZOOM.min);
   return (
     <>
@@ -116,14 +124,18 @@ function CropBar(props: { zoom: number; onZoom(zoom: number, commit: boolean): v
             props.onZoom(Number(e.currentTarget.value), false);
           }}
           onPointerUp={release}
-          onKeyUp={release}
           onKeyDown={(e) => {
             // 밀대에 초점이 있어도 Esc·Enter는 자르기에서 나간다
-            if (e.key !== 'Escape' && e.key !== 'Enter') return;
-            e.preventDefault();
-            e.stopPropagation();
-            release();
-            props.onDone();
+            if (e.key === 'Escape' || e.key === 'Enter') {
+              e.preventDefault();
+              e.stopPropagation();
+              release();
+              props.onDone();
+              return;
+            }
+            // Ctrl·⌘과 함께면 종이 배율의 키다. Alt는 브라우저의 것
+            if (e.altKey || e.ctrlKey || e.metaKey) return;
+            if (props.onKey(e.key)) e.preventDefault();
           }}
         />
       </span>
@@ -173,10 +185,12 @@ export function Toolbar(props: {
   openTitleFor?: string | null;
   /** 자르기 상태인 사진과 지금 보이는 확대. 그 사진이 골라져 있으면 띠가 자르기 도구가 된다 */
   crop?: { itemId: string; zoom: number } | null;
-  /** 사진 띠의 `자르기`(그 사진 id), 자르기 띠의 `완료`(null) */
-  onCrop?(itemId: string | null): void;
-  /** 자르기 띠의 밀대(끄는 동안 commit false, 놓을 때 true)와 축소·확대 단추(true) */
+  /** 사진 띠의 `자르기`(그 사진 id. 키로 눌렀으면 fromKeys), 자르기 띠의 `완료`(null) */
+  onCrop?(itemId: string | null, fromKeys?: boolean): void;
+  /** 자르기 띠의 밀대(포인터로 끄는 동안 commit false, 놓을 때 true)와 축소·확대 단추(true) */
   onZoom?(zoom: number, commit: boolean): void;
+  /** 밀대에 초점이 있을 때의 키(화살표, PageUp·PageDown, Home·End, `+` `−` `0`). 맡았으면 true */
+  onCropKey?(key: string): boolean;
   /** 자르기 띠의 `처음으로`: 1배, 가운데 */
   onResetCrop?(): void;
 }): React.JSX.Element | null {
@@ -305,7 +319,15 @@ export function Toolbar(props: {
     );
   } else if (item && props.crop?.itemId === item.id) {
     name = '자르기 도구';
-    body = <CropBar zoom={props.crop.zoom} onZoom={(z, commit) => props.onZoom?.(z, commit)} onReset={() => props.onResetCrop?.()} onDone={() => props.onCrop?.(null)} />;
+    body = (
+      <CropBar
+        zoom={props.crop.zoom}
+        onZoom={(z, commit) => props.onZoom?.(z, commit)}
+        onKey={(key) => props.onCropKey?.(key) ?? false}
+        onReset={() => props.onResetCrop?.()}
+        onDone={() => props.onCrop?.(null)}
+      />
+    );
   } else if (item) {
     const photos = block as PhotosBlock;
     const it: PhotoItem = item;
@@ -325,15 +347,16 @@ export function Toolbar(props: {
           글자 추가
         </button>
         <Sep />
+        {/* detail 0: 마우스가 아니라 키(Enter·Space)로 눌렀다 → 초점이 자르기 띠의 밀대로 간다 */}
         {props.onCrop && (
-          <button type="button" className="bar-btn" onClick={() => props.onCrop!(it.id)}>
+          <button type="button" className="bar-btn" onClick={(e) => props.onCrop!(it.id, e.detail === 0)}>
             <Icon name="crop" size={16} />
             자르기
           </button>
         )}
         <button
           type="button"
-          className="icon-btn turn-btn"
+          className="icon-btn"
           aria-label="돌리기"
           title="돌리기"
           onClick={() => run({ type: 'turnPhoto', blockId: photos.id, itemId: it.id })}

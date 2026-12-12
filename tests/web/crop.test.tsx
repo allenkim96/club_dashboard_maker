@@ -284,6 +284,178 @@ describe('crop mode', () => {
     expect(run).toHaveBeenCalledWith({ type: 'turnPhoto', blockId: 'p1', itemId: 'i1' });
   });
 
+  test('keys on the 확대 slider gather like the other crop keys: one setZoom after 0.4 s', async () => {
+    const { run } = renderPane(storyWith('grid'), I1, ctx);
+    fireEvent.click(screen.getByRole('button', { name: '자르기' }), { detail: 1 });
+    const slider = screen.getByRole('slider', { name: '확대' }) as HTMLInputElement;
+    // 브라우저처럼 누른다: 키를 막지 않으면 브라우저가 한 칸(step 0.01) 옮기고 input, 그리고 change를 낸다
+    const press = (key: string) => {
+      if (fireEvent.keyDown(slider, { key })) {
+        const v = Math.min(4, Math.max(1, Number(slider.value) + (key === 'ArrowLeft' ? -0.01 : 0.01)));
+        fireEvent.input(slider, { target: { value: String(v) } });
+        fireEvent.change(slider);
+      }
+      fireEvent.keyUp(slider, { key });
+    };
+    press('ArrowRight');
+    press('ArrowRight');
+    press('ArrowRight');
+    expect(run).not.toHaveBeenCalled();
+    expect(img('i1').style.transform).toBe('scale(1.3)'); // 0.1배씩, 바로 보인다
+    expect(screen.getByText('1.3배')).toBeTruthy();
+    await wait(400);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith({ type: 'setZoom', blockId: 'p1', itemId: 'i1', zoom: 1.3, focus: { x: 0.5, y: 0.5 } });
+    // End는 끝(4배)까지, 역시 모아서 한 번
+    press('End');
+    await wait(400);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenLastCalledWith({ type: 'setZoom', blockId: 'p1', itemId: 'i1', zoom: 4, focus: { x: 0.5, y: 0.5 } });
+  });
+
+  test('a key right after a slide is not lost while the slide is on its way: slide to 2×, then 0 → back to 1×', async () => {
+    let answer: () => void = () => {};
+    const run = vi.fn((_cmd: unknown) => new Promise<void>((done) => (answer = done)));
+    renderPane(storyWith('grid'), I1, ctx, { run });
+    fireEvent.click(screen.getByRole('button', { name: '자르기' }), { detail: 1 });
+    const slider = screen.getByRole('slider', { name: '확대' }) as HTMLInputElement;
+    fireEvent.input(slider, { target: { value: '2' } });
+    fireEvent.pointerUp(slider);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith({ type: 'setZoom', blockId: 'p1', itemId: 'i1', zoom: 2, focus: { x: 0.5, y: 0.5 } });
+    // 답이 오기 전(문서는 아직 1배)에 `0`: 버리지 않고, 답이 온 뒤의 문서(2배)에서 1배로 돌아가는 setZoom이 된다
+    key('0');
+    await wait(400);
+    expect(run).toHaveBeenCalledTimes(1); // 먼저 간 값의 답을 기다린다
+    await act(async () => answer());
+    await wait(0);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenLastCalledWith({ type: 'setZoom', blockId: 'p1', itemId: 'i1', zoom: 1, focus: { x: 0.5, y: 0.5 } });
+  });
+
+  test('Enter leaves crop; Esc, pointercancel, lost capture and window blur stop a drag without sending', () => {
+    const { run } = renderPane(storyWith('grid'), I1, ctx);
+    fireEvent.dblClick(img('i1'));
+    key('Enter');
+    expect(layer()).toBeNull();
+    expect(screen.getByRole('toolbar', { name: '사진 도구' })).toBeTruthy();
+
+    fireEvent.dblClick(img('i1'));
+    const stops: [string, () => void][] = [
+      ['Esc', () => key('Escape')],
+      ['pointercancel', () => fireEvent.pointerCancel(layer()!, { pointerId: 1 })],
+      ['lostpointercapture', () => fireEvent.lostPointerCapture(layer()!, { pointerId: 1 })],
+      ['window blur', () => fireEvent.blur(window)],
+    ];
+    for (const [name, stop] of stops) {
+      pull(layer()!, [300, 300], [[239, 340]], { up: false });
+      expect(img('i1').style.objectPosition, name).toBe('75% 50%');
+      stop();
+      expect(img('i1').style.objectPosition, name).toBe('50% 50%'); // 미리 보기를 걷는다
+      expect(layer(), name).not.toBeNull(); // Esc는 끌기만 그만둔다(자르기에서 나가기보다 먼저)
+      fireEvent.pointerUp(layer()!, { pointerId: 1, clientX: 239, clientY: 340 });
+      expect(run, name).not.toHaveBeenCalled();
+    }
+  });
+
+  test('처음으로 sends the same command the 0 key sends', async () => {
+    // 확대는 1배 그대로, 보이는 부분만 옮겨 두었다: 둘 다 setFocus(가운데)
+    const { run } = renderPane(storyWith('grid', { focus: { x: 0.7, y: 0.5 } }), I1, ctx);
+    fireEvent.dblClick(img('i1'));
+    key('0');
+    await wait(400);
+    expect(run).toHaveBeenCalledTimes(1);
+    const byKey = run.mock.calls[0]![0];
+    expect(byKey).toEqual({ type: 'setFocus', blockId: 'p1', itemId: 'i1', focus: { x: 0.5, y: 0.5 } });
+    fireEvent.click(screen.getByRole('button', { name: '처음으로' }));
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run.mock.calls[1]![0]).toEqual(byKey);
+  });
+
+  test('the bar is placed again when it turns into the crop bar and back', () => {
+    // jsdom은 띠를 재지 못한다: 사진 띠를 300px, 자르기 띠를 420px로 잰 것처럼 둔다(가운데는 같다 → 60px 왼쪽)
+    const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')!;
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        const name = this.classList.contains('toolbar') ? this.getAttribute('aria-label') : null;
+        return name === '사진 도구' ? 300 : name === '자르기 도구' ? 420 : width.get!.call(this);
+      },
+    });
+    try {
+      renderPane(storyWith('grid'), { blockId: 'p1', itemId: 'i2' }, ctx);
+      const left = () => parseFloat((document.querySelector('.toolbar-anchor') as HTMLElement).style.left);
+      const photoBar = left();
+      expect(photoBar).toBeGreaterThan(100);
+      fireEvent.dblClick(img('i2'));
+      expect(cropBar()).not.toBeNull();
+      expect(left()).toBe(photoBar - 60);
+      key('Escape');
+      expect(left()).toBe(photoBar);
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, 'offsetWidth', width);
+    }
+  });
+
+  test('keyboard focus: entering by key goes to the slider; leaving gives it back to 자르기, or to the photo', () => {
+    const { show } = renderPane(storyWith('grid'), I1, ctx);
+    const slider = () => screen.queryByRole('slider', { name: '확대' });
+    const cropButton = () => screen.getByRole('button', { name: '자르기' });
+    // Enter on the selected photo → slider. Esc on the slider → back to 자르기
+    key('Enter');
+    expect(slider()).not.toBeNull();
+    expect(document.activeElement).toBe(slider());
+    fireEvent.keyDown(slider()!, { key: 'Escape' });
+    expect(layer()).toBeNull();
+    expect(document.activeElement).toBe(cropButton());
+    // 자르기 pressed with a key (click with detail 0) → slider. Enter on the slider → back to 자르기
+    fireEvent.click(cropButton(), { detail: 0 });
+    expect(document.activeElement).toBe(slider());
+    fireEvent.keyDown(slider()!, { key: 'Enter' });
+    expect(layer()).toBeNull();
+    expect(document.activeElement).toBe(cropButton());
+    // With the mouse, focus is not moved
+    cropButton().blur();
+    fireEvent.click(cropButton(), { detail: 1 });
+    expect(layer()).not.toBeNull();
+    expect(document.activeElement).toBe(document.body);
+    key('Escape');
+    expect(document.activeElement).toBe(document.body);
+    // The button is gone (the selection was cleared while the slider had focus) → the photo
+    key('Enter');
+    expect(document.activeElement).toBe(slider());
+    show(storyWith('grid'), null);
+    expect(layer()).toBeNull();
+    expect(document.activeElement).toBe(fig('i1'));
+  });
+
+  test('a turn spins the picture about the box centre, also when it is zoomed', () => {
+    const calls: { el: Element; frames: Keyframe[] }[] = [];
+    (HTMLElement.prototype as { animate?: unknown }).animate = function (this: HTMLElement, frames: Keyframe[]) {
+      calls.push({ el: this, frames });
+      return {} as Animation;
+    };
+    try {
+      const zoomed = { zoom: 2, focus: { x: 0.3, y: 0.6 } };
+      const { show } = renderPane(storyWith('grid', { ...zoomed, turn: 270 }), I1, ctx);
+      // 270 → 0: 돌리지 않은 그림은 transform-origin이 보이는 점이다. 가운데를 돌도록 확대를 가운데 기준으로 다시 적는다
+      show(storyWith('grid', zoomed));
+      const rest = 'translate(-20%, 10%) scale(2) translate(20%, -10%)';
+      expect(calls.find((c) => c.el === img('i1'))?.frames).toEqual([
+        { transformOrigin: '50% 50%', transform: `rotate(-90deg) ${rest}` },
+        { transformOrigin: '50% 50%', transform: `rotate(0deg) ${rest}` },
+      ]);
+      // 0 → 90: 감싼 span.turn이 제 가운데(= 칸의 가운데)를 돈다
+      calls.length = 0;
+      show(storyWith('grid', { ...zoomed, turn: 90 }));
+      const span = fig('i1').querySelector('.turn');
+      expect(span).not.toBeNull();
+      expect(calls.find((c) => c.el === span)?.frames).toEqual([{ rotate: '-90deg' }, { rotate: '0deg' }]);
+    } finally {
+      delete (HTMLElement.prototype as { animate?: unknown }).animate;
+    }
+  });
+
   test('leaving crop sends what was waiting', () => {
     const { run } = renderPane(storyWith('grid'), I1, ctx);
     fireEvent.dblClick(img('i1'));
