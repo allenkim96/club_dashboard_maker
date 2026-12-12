@@ -1,6 +1,7 @@
 import { useRef, type CSSProperties, type PointerEvent } from 'react';
 import { pickLayout } from '../core/layout';
 import type { AssetInfo } from '../core/library';
+import { round4 } from '../core/place';
 import type { LayoutKind, PhotoItem, PhotosBlock } from '../core/types';
 import { assetKey } from '../render/StoryView';
 
@@ -19,7 +20,6 @@ function capture(el: Element, pointerId: number) {
 }
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
-const round4 = (v: number) => Math.round(v * 10000) / 10000;
 
 export function itemAspect(item: PhotoItem, assets: Map<string, AssetInfo>): number {
   const a = assets.get(assetKey(item.src));

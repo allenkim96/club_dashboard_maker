@@ -62,8 +62,12 @@ export function zoomOf(item: PhotoItem): number {
   return Math.min(4, Math.max(1, item.zoom ?? 1));
 }
 
+/** 소수 넷째 자리로 반올림한다. 적히는 focus·글자 자리의 규칙. */
+export const round4 = (v: number): number => Math.round(v * 10000) / 10000;
+
 /**
  * 칸 w×h에 돌린 사진을 그릴 때 돌리기 전 그림을 놓는 틀(칸 기준 px). 그 가운데(= 칸의 가운데)를 기준으로 turn만큼 돌리면 칸을 덮는다.
+ * w, h는 정수 px여야 한다(칸은 늘 정수 px다). 아래의 짝수·홀수 규칙과 "정수 px에 놓는다"는 이것을 깔고 있다.
  * 180도는 칸 그대로, 90·270도는 가로·세로를 바꿔 칸의 가운데에 놓는다: 차가 짝수면 left (w−h)/2, top (h−w)/2, h×w 그대로다.
  * 차가 홀수면 가운데는 그대로 두고 사방으로 반 px씩 넓혀 정수 px에 놓는다(반 px 자리는 브라우저가 가장자리를 회색 바탕과 섞는다).
  */
@@ -75,14 +79,11 @@ export function turnFrame(w: number, h: number, turn: Turn): { left: number; top
     : { left: (w - h) / 2, top: (h - w) / 2, width: h, height: w };
 }
 
-/** focus는 보이는 모습 기준이다. 돌리기 전 그림에서 그 점의 좌표 (u, v)(설계 8.3의 표): object-position·transform-origin에 쓴다. */
+/**
+ * focus는 보이는 모습 기준이다. 돌리기 전 그림에서 그 점의 좌표 (u, v)(설계 8.3의 표): object-position·transform-origin에 쓴다.
+ * round4로 반올림한다: 1 − 0.7이 0.30000000000000004가 되어 HTML에 긴 소수로 적히지 않게.
+ */
 export function turnedFocus(focus: { x: number; y: number }, turn: Turn): { x: number; y: number } {
-  switch (turn) {
-    case 90:
-      return { x: focus.y, y: 1 - focus.x };
-    case 180:
-      return { x: 1 - focus.x, y: 1 - focus.y };
-    case 270:
-      return { x: 1 - focus.y, y: focus.x };
-  }
+  const [x, y] = turn === 90 ? [focus.y, 1 - focus.x] : turn === 180 ? [1 - focus.x, 1 - focus.y] : [1 - focus.y, focus.x];
+  return { x: round4(x), y: round4(y) };
 }

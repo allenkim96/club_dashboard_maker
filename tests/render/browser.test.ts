@@ -195,16 +195,17 @@ test('turn 90, zoom 2, focus 0/0 fills the box with what is top-left after turni
 }, 30_000);
 
 test.each([90, 180, 270] as const)('a photo turned %i leaves no grey at the inside edges of an odd-sized box', async (turn) => {
-  // 새 탭에서 그린다: 같은 탭에서 확대한 사진을 그린 뒤로는 Chrome이 돌린 사진의 가장자리를 다르게 그려, 반 px의 섞임이 가려진다
+  // 새 탭에서 그린다. 내보내기도 내보낼 때마다 새 브라우저의 새 페이지에 문서를 한 번 그린다(export.ts의 shootStory).
+  // 같은 탭에서 확대한 사진을 그린 뒤로는 Chrome이 돌린 사진의 가장자리를 다르게 그려 반 px의 섞임이 가려지므로,
+  // 새 탭이어야 내보내기와 같은 처음 그림을 잰다
   const shared = page;
   page = await browser.newPage({ viewport: { width: 1200, height: 1000 } });
   try {
     const box = B(0, 0, 301, 500);
     await show([one({ box, turn })]);
-    // 네 변 가운데의 안쪽 첫 픽셀: 위, 오른쪽, 아래, 왼쪽
+    // 네 변 가운데의 안쪽 첫 픽셀(위, 오른쪽, 아래, 왼쪽)이 사진 색이다: 회색(#E6E6E6)도, 회색이 반쯤 섞인 색도 아니다
     const got = await coloursIn(box, [[150, 0], [300, 250], [150, 499], [0, 250]]);
-    for (const c of got) expect(c).not.toEqual(COLOURS.grey);
-    expect(got.map(nameOf)).toEqual(Array(4).fill('photo')); // 회색이 반쯤 섞인 것도 아니다
+    expect(got.map(nameOf)).toEqual(Array(4).fill('photo'));
   } finally {
     await page.close();
     page = shared;

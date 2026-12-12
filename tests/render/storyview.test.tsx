@@ -447,6 +447,13 @@ describe('zoom and turn', () => {
     expect(imgOf(d).style.objectPosition).toBe('80% 50%'); // (1 − focus.x, 1 − focus.y)
   });
 
+  test('a turned focus is written without float noise, and with no transform-origin when not zoomed', () => {
+    // focus.x 0.7: 1 − 0.7 = 0.30000000000000004 → '30.000000000000004%'가 되지 않는다
+    const styleOf = (turn: 90 | 270) => imgOf(one({ box: B(0, 0, 300, 500), focus: { x: 0.7, y: 0.7 }, turn })).getAttribute('style');
+    expect(styleOf(90)).toBe('object-position:70% 30%');
+    expect(styleOf(270)).toBe('object-position:30% 70%');
+  });
+
   test('turn and zoom together: the span turns, the image scales about (u, v) inside it', () => {
     const d = one({ box: B(0, 0, 300, 500), focus: { x: 0.2, y: 0.5 }, turn: 90, zoom: 2 });
     const span = turnOf(d);

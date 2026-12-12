@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { computeLayout } from '../../src/core/layout';
 import {
-  MISSING_ASPECT, bundleGeometry, coverSize, hits, isFree, pushDown, repairBoxes, turnFrame, turnedAspect, turnedFocus, zoomOf,
+  MISSING_ASPECT, bundleGeometry, coverSize, hits, isFree, pushDown, repairBoxes, round4, turnFrame, turnedAspect, turnedFocus, zoomOf,
 } from '../../src/core/place';
 import { B, bundle, freeBundle, photoItem, seeded } from '../helpers/bundles';
 
@@ -113,6 +113,11 @@ describe('place: drawing a turned photo', () => {
     expect([f.left + f.width / 2, f.top + f.height / 2]).toEqual([301 / 2, 500 / 2]);
     expect(turnFrame(301, 500, 270)).toEqual(f);
     expect(turnFrame(301, 500, 180)).toEqual({ left: 0, top: 0, width: 301, height: 500 });
+    // 가로가 더 긴 칸: 정확한 값은 left 99.5, top −99.5, 301×500
+    const wide = turnFrame(500, 301, 90);
+    expect(wide).toEqual({ left: 99, top: -100, width: 302, height: 501 });
+    expect([wide.left + wide.width / 2, wide.top + wide.height / 2]).toEqual([500 / 2, 301 / 2]);
+    expect(turnFrame(500, 301, 270)).toEqual(wide);
   });
 
   test('turnedFocus: the image point under the visible focus (design 8.3)', () => {
@@ -122,11 +127,23 @@ describe('place: drawing a turned photo', () => {
     expect(turnedFocus(f, 270)).toEqual({ x: 0.5, y: 0.2 });
   });
 
+  test('turnedFocus rounds to 4 decimals: 1 − 0.7 is exactly 0.3', () => {
+    const f = { x: 0.7, y: 0.7 };
+    expect(turnedFocus(f, 90)).toEqual({ x: 0.7, y: 0.3 }); // 반올림이 없으면 y 0.30000000000000004
+    expect(turnedFocus(f, 270)).toEqual({ x: 0.3, y: 0.7 });
+    expect(turnedFocus(f, 180)).toEqual({ x: 0.3, y: 0.3 });
+    expect(round4(1 - 0.7)).toBe(0.3);
+  });
+
   test('turnedFocus: four quarter turns return the start; 180 and 270 are two and three quarter turns', () => {
-    const start = { x: 0.25, y: 0.625 }; // 2진 소수로 정확한 값: 1 − (1 − x)가 x 그대로다
     const q = (p: { x: number; y: number }) => turnedFocus(p, 90);
-    expect(q(q(q(q(start))))).toEqual(start);
-    expect(q(q(start))).toEqual(turnedFocus(start, 180));
-    expect(q(q(q(start)))).toEqual(turnedFocus(start, 270));
+    const rand = seeded(5);
+    const starts = [{ x: 0.25, y: 0.625 }, { x: 0.2, y: 0.5 }, { x: 0.7, y: 0.43 }, { x: 0, y: 1 },
+      ...Array.from({ length: 300 }, () => ({ x: round4(rand()), y: round4(rand()) }))]; // 소수 넷째 자리까지의 값
+    for (const start of starts) {
+      expect(q(q(q(q(start)))), JSON.stringify(start)).toEqual(start);
+      expect(q(q(start)), JSON.stringify(start)).toEqual(turnedFocus(start, 180));
+      expect(q(q(q(start))), JSON.stringify(start)).toEqual(turnedFocus(start, 270));
+    }
   });
 });
