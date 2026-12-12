@@ -273,6 +273,19 @@ describe('overlays on the paper', () => {
     expect(run).toHaveBeenCalledWith({ type: 'updateLabel', blockId: 'p1', itemId: 'i1', labelId: 'L1', patch: { size: 68 } });
   });
 
+  test('a nudge waiting when a label drag ends is sent first, then the drag', async () => {
+    const { run } = renderPane(makeStory(), { blockId: 'p1', itemId: 'i1', labelId: 'L1' });
+    fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+    (document.querySelector('.label-layer') as HTMLElement).getBoundingClientRect = () => rectOf(400, 800);
+    const grip = screen.getAllByRole('button', { name: '글자 크기 바꾸기' })[3]!;
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 230, clientY: 440 });
+    fireEvent.pointerMove(grip, { pointerId: 1, clientX: 260, clientY: 480 });
+    fireEvent.pointerUp(grip, { pointerId: 1, clientX: 260, clientY: 480 });
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+    expect((run.mock.calls[0]![0] as { patch: object }).patch).toHaveProperty('x');
+    expect(run.mock.calls[1]![0]).toMatchObject({ type: 'updateLabel', labelId: 'L1', patch: { size: expect.any(Number) } });
+  });
+
   test('a corner press without movement sends nothing', () => {
     const { run } = renderPane(makeStory(), { blockId: 'p1', itemId: 'i1', labelId: 'L1' });
     (document.querySelector('.label-layer') as HTMLElement).getBoundingClientRect = () => rectOf(400, 800);

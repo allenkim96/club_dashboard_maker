@@ -78,31 +78,38 @@ export function useStory(activity: string, opts?: { before?(): Promise<void> | v
     }
   }, [activity, accept, fail]);
 
-  const step = useCallback((kind: 'undo' | 'redo') => {
-    // 기다리는 값이 있으면 그것이 먼저 서버에 가야 되돌리기가 그 값을 되돌린다.
-    void (async () => {
+  // 되돌리기·다시 하기·건너뛰기는 누른 차례대로 하나씩 서버에 간다(앞의 것이 끝난 뒤에 다음 것).
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const enqueue = useCallback((send: () => Promise<void>) => {
+    queue.current = queue.current.then(async () => {
       try {
-        await before.current?.();
-        const s = await api[kind](activity);
-        if (s) accept(s); // 되돌릴 것이 없으면(204) 아무것도 바꾸지 않는다
+        // 기다리는 값이 있으면 그것이 먼저 서버에 가야 한다. 그것이 실패했으면(오류 문장은 이미 떠 있다) 보내지 않는다.
+        try {
+          await before.current?.();
+        } catch {
+          return;
+        }
+        await send();
       } catch (e) {
         fail(e);
       }
-    })();
-  }, [activity, accept, fail]);
+    });
+  }, [fail]);
+
+  const step = useCallback((kind: 'undo' | 'redo') => {
+    enqueue(async () => {
+      const s = await api[kind](activity);
+      if (s) accept(s); // 되돌릴 것이 없으면(204) 아무것도 바꾸지 않는다
+    });
+  }, [activity, accept, enqueue]);
 
   const undo = useCallback(() => step('undo'), [step]);
   const redo = useCallback(() => step('redo'), [step]);
   const jump = useCallback((to: JumpTo) => {
-    void (async () => {
-      try {
-        await before.current?.();
-        accept(await api.jump(activity, to));
-      } catch (e) {
-        fail(e);
-      }
-    })();
-  }, [activity, accept, fail]);
+    enqueue(async () => {
+      accept(await api.jump(activity, to));
+    });
+  }, [activity, accept, enqueue]);
 
   return { story, run, undo, redo, jump, adopt: accept, error, busy: out > 0 };
 }

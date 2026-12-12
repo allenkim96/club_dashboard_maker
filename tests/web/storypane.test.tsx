@@ -437,6 +437,86 @@ describe('Editor with useStory', () => {
       expect(command.mock.calls.map((c) => (c[1] as Command).type)).toEqual(['updateLabel', 'removeLabel']);
     });
 
+    /** 답이 늦게 오는 command: release()로 맨 앞의 것에 답한다. */
+    function slowCommand(command: ReturnType<typeof stubApi>['command']) {
+      const waiting: Array<(ok: boolean) => void> = [];
+      command.mockImplementation(() => new Promise<Story>((resolve, reject) => {
+        waiting.push((ok) => (ok ? resolve(withLabel(4)) : reject(new ApiError(400, '저장하지 못했습니다'))));
+      }));
+      return (ok = true) => waiting.shift()!(ok);
+    }
+
+    test('nudge, then Ctrl+Z and Ctrl+Y quickly: the API sees command, undo, redo in that order (slow command)', async () => {
+      const { command, undo, redo } = await ready();
+      const release = slowCommand(command);
+      arrows(3);
+      ctrl('z');
+      ctrl('y');
+      await settle(0);
+      expect(command).toHaveBeenCalledTimes(1);
+      expect(undo).not.toHaveBeenCalled();
+      expect(redo).not.toHaveBeenCalled();
+      release();
+      await settle(0);
+      await settle(0);
+      expect(undo).toHaveBeenCalledTimes(1);
+      expect(redo).toHaveBeenCalledTimes(1);
+      expect(command.mock.invocationCallOrder[0]!).toBeLessThan(undo.mock.invocationCallOrder[0]!);
+      expect(undo.mock.invocationCallOrder[0]!).toBeLessThan(redo.mock.invocationCallOrder[0]!);
+    });
+
+    test('nudge, then a toolbar command during the round trip: updateLabel reaches the API first, then the toolbar command', async () => {
+      const { command } = await ready();
+      const release = slowCommand(command);
+      arrows(1);
+      ctrl('z'); // the nudge is on its way
+      await settle(0);
+      expect(command).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole('button', { name: '글자 지우기' }));
+      await settle(0);
+      expect(command).toHaveBeenCalledTimes(1); // still waiting for the nudge's answer
+      release();
+      await settle(0);
+      await settle(0);
+      expect(command.mock.calls.map((c) => (c[1] as Command).type)).toEqual(['updateLabel', 'removeLabel']);
+    });
+
+    test('when the flushed nudge fails, the waiting undo is not sent (the error banner shows)', async () => {
+      const { command, undo } = await ready();
+      const release = slowCommand(command);
+      arrows(1);
+      ctrl('z');
+      await settle(0);
+      release(false);
+      await settle(0);
+      await settle(0);
+      expect(undo).not.toHaveBeenCalled();
+      expect(screen.getByRole('alert').textContent).toContain('저장하지 못했습니다');
+    });
+
+    test('leaving the pane with a nudge on its way: the flush slot still waits for it, then clears', async () => {
+      vi.useFakeTimers();
+      stubApi(withLabel(3));
+      let answer: () => void = () => {};
+      const run = vi.fn(() => new Promise<void>((resolve) => { answer = resolve; }));
+      const flush: { current: (() => Promise<void>) | null } = { current: null };
+      const { unmount } = render(
+        <StoryPane story={withLabel(3)} ctx={ctx} selected={{ blockId: 'p1', itemId: 'i1', labelId: 'L1' }} onSelect={vi.fn()} run={run} flush={flush} />,
+      );
+      arrows(1);
+      unmount();
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(flush.current).not.toBeNull();
+      let done = false;
+      void flush.current!().then(() => { done = true; });
+      await settle(0);
+      expect(done).toBe(false);
+      answer();
+      await settle(0);
+      expect(done).toBe(true);
+      expect(flush.current).toBeNull();
+    });
+
     // 지킴 시험: 고치기 전에도 통과한다(떠날 때 보내는 길이 이미 있다). RED 증거가 아니다.
     test('leaving the editor sends the waiting value', async () => {
       const { command } = await ready();

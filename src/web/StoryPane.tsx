@@ -492,45 +492,78 @@ export function StoryPane(props: {
     return Promise.resolve(runRef.current(cmd)).then(() => setDragPreview((p) => (p === cmd ? null : p)));
   }, []);
 
-  /** 기다리는 값이 있으면 바로 보내고 그 답을 기다린다. 없으면 바로 끝난다. */
+  /** 보냈지만 답이 아직 오지 않은 값. 실패하면(run이 false) 거절된다. 뒤에 오는 것은 모두 이것을 기다린다. */
+  const inflight = useRef<Promise<void> | null>(null);
+
+  /**
+   * 기다리는 값이 있으면 바로 보내고 그 답을 기다린다. 이미 가는 중이면 그 답까지 기다린다. 없으면 바로 끝난다.
+   * 보낸 값이 실패하면(run이 false) 거절된다: 부르는 쪽은 자기 명령을 보내지 않는다(오류 문장은 이미 떠 있다).
+   */
   const flushPending = useCallback((): Promise<void> => {
     const n = nudge.current;
-    if (!n) return Promise.resolve();
-    nudge.current = null;
-    clearTimeout(n.timer);
-    return commitPreview(n.cmd);
-  }, [commitPreview]);
+    if (n) {
+      nudge.current = null;
+      clearTimeout(n.timer);
+      const start = async (): Promise<void> => {
+        const ok = await Promise.resolve(runRef.current(n.cmd));
+        setDragPreview((d) => (d === n.cmd ? null : d));
+        if (ok === false) throw new Error('flush failed');
+      };
+      // 이미 가는 값이 있으면 그 뒤에(앞의 것이 실패해도 이 값은 따로 보낸다). 없으면 바로. 끄는 중인 미리 보기는 덮어쓰지 않는다.
+      const p: Promise<void> = inflight.current ? inflight.current.then(start, start) : start();
+      p.catch(() => {}); // 기다리는 쪽이 없어도 처리 안 된 거절로 남지 않게
+      const mine = p.finally(() => {
+        if (inflight.current === mine) inflight.current = null;
+      });
+      mine.catch(() => {});
+      inflight.current = mine;
+      return mine;
+    }
+    return inflight.current ?? Promise.resolve();
+  }, []);
 
   /** 미리 보기로 얹고 NUDGE_SETTLE_MS 뒤에 보낸다. 다시 부르면 값을 바꾸고 시간을 다시 잰다. */
   const holdPreview = useCallback((cmd: Command): void => {
     if (nudge.current) clearTimeout(nudge.current.timer);
     setDragPreview(cmd);
-    nudge.current = { cmd, timer: setTimeout(() => void flushPending(), NUDGE_SETTLE_MS) };
+    nudge.current = { cmd, timer: setTimeout(() => void flushPending().catch(() => {}), NUDGE_SETTLE_MS) };
   }, [flushPending]);
 
-  /** flushPending 뒤에 run(cmd). 도구 띠와 이 칸의 모든 명령이 이것으로 나간다. */
+  /** flushPending 뒤에 run(cmd). 도구 띠와 이 칸의 모든 명령이 이것으로 나간다. 먼저 보낸 값이 실패하면 보내지 않고 false. */
   const send = useCallback((cmd: Command): Promise<unknown> => {
-    // 기다리는 값이 없으면 한 틱도 늦추지 않고 바로 보낸다.
-    if (!nudge.current) return Promise.resolve(runRef.current(cmd));
-    return flushPending().then(() => runRef.current(cmd));
+    // 기다리는 값도 가는 중인 값도 없으면 한 틱도 늦추지 않고 바로 보낸다.
+    if (!nudge.current && !inflight.current) return Promise.resolve(runRef.current(cmd));
+    return flushPending().then(() => runRef.current(cmd), () => false);
   }, [flushPending]);
 
   /** 끌기가 끝나 보내는 값: 기다리는 값이 있으면 그것이 먼저 간다. 없으면 바로 보낸다. */
   const commitAfterPending = useCallback((cmd: Command): void => {
-    if (!nudge.current) void commitPreview(cmd);
-    else void flushPending().then(() => commitPreview(cmd));
+    if (!nudge.current && !inflight.current) void commitPreview(cmd);
+    else void flushPending().then(() => commitPreview(cmd), () => setDragPreview((p) => (p === cmd ? null : p)));
   }, [commitPreview, flushPending]);
 
   // 다른 것을 고르거나 칸이 닫히면 기다리던 값을 바로 보낸다.
-  useEffect(() => () => void flushPending(), [selected?.labelId, flushPending]);
+  useEffect(() => () => void flushPending().catch(() => {}), [selected?.labelId, flushPending]);
 
   // 바깥(되돌리기, 다시 하기, 작업 내역)이 먼저 보내라고 부를 수 있게 건다.
+  // 떠날 때 가는 중인 값이 있으면 슬롯은 그 답이 올 때까지 그것을 기다리게 둔다.
   const flushSlot = props.flush;
   useEffect(() => {
     if (!flushSlot) return;
     flushSlot.current = flushPending;
     return () => {
-      if (flushSlot.current === flushPending) flushSlot.current = null;
+      if (flushSlot.current !== flushPending) return;
+      const rest = inflight.current;
+      if (!rest) {
+        flushSlot.current = null;
+        return;
+      }
+      const wait = () => rest;
+      flushSlot.current = wait;
+      const clear = () => {
+        if (flushSlot.current === wait) flushSlot.current = null;
+      };
+      rest.then(clear, clear);
     };
   }, [flushSlot, flushPending]);
 
