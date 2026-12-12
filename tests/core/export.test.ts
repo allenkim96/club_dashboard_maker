@@ -619,17 +619,15 @@ describe('imageLimits', () => {
   });
 
   test('the same photo used twice takes the larger limit, and never less than 2400', () => {
-    const s = storyOf(
-      bundle('b1', [photoItem('w1', { zoom: 2 })], 'row'),
-      bundle('b2', [photoItem('w2', { zoom: 3 })], 'row'),
-      bundle('b3', [photoItem('w3', { zoom: 1.01 })], 'row'),
+    const src = { root: 'activity' as const, path: 'w.jpg' };
+    const key = assetKey(src);
+    const twice = storyOf(
+      bundle('b1', [photoItem('w1', { src, zoom: 2 })], 'row'),
+      bundle('b2', [photoItem('w2', { src, zoom: 3 })], 'row'),
     );
-    const key = assetKey({ root: 'activity', path: 'w.jpg' });
-    const items = s.blocks.flatMap((b) => (b.type === 'photos' ? b.items : []));
-    for (const it of items) it.src = { root: 'activity', path: 'w.jpg' };
-    expect(imageLimits(s, wide).get(key)).toBe(7200);
-    const small = storyOf(bundle('b', [photoItem('w', { turn: 180 })], 'row'));
-    small.blocks.forEach((b) => b.type === 'photos' && (b.items[0]!.src = { root: 'activity', path: 'w.jpg' }));
+    expect(imageLimits(twice, wide).get(key)).toBe(7200);
+    // 작은 칸: 덮는 그림은 300×200 → 2 × 300 = 600이 나오지만 한도는 2400 아래로 내려가지 않는다
+    const small = storyOf(bundle('b', [photoItem('w', { src, box: B(0, 0, 300, 200), turn: 180 })]));
     expect(imageLimits(small, wide).get(key)).toBe(2400);
   });
 });
