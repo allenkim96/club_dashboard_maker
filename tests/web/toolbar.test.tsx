@@ -9,6 +9,7 @@ import { assetKey, type RenderCtx } from '../../src/render/StoryView';
 import { barPosition, withMember } from '../../src/web/fields';
 import { Toolbar } from '../../src/web/Toolbar';
 import { StoryPane, type Selection } from '../../src/web/StoryPane';
+import { ctxOf, fakeLayout, photoAsset, renderPane } from '../helpers/weblayout';
 
 const ref = (p: string): AssetRef => ({ root: 'activity', path: p });
 const photo = (name: string, w: number, h: number): AssetInfo => ({
@@ -695,5 +696,27 @@ describe('photo bar: order buttons', () => {
     renderBar(row(), { blockId: 'p1', itemId: 'b' });
     expect(btn('순서 앞으로').querySelector('path')!.getAttribute('d')).toBe('M15 6l-6 6 6 6');
     expect(btn('순서 뒤로').querySelector('path')!.getAttribute('d')).toBe('M9 6l6 6-6 6');
+  });
+});
+
+describe('복제 on the bundle bar', () => {
+  let restore: () => void;
+  beforeEach(() => { restore = fakeLayout(); });
+  afterEach(() => restore());
+
+  // 고르기는 StoryPane의 일이라 Toolbar만 그리는 renderBar로는 잴 수 없다: StoryPane째 그린다(설계 9.6)
+  test('복제 on the bundle bar sends duplicateBlock and the copy becomes the selection', async () => {
+    const pane = ctxOf([photoAsset('가로.jpg', 1600, 1200), photoAsset('세로.jpg', 900, 1600)]);
+    const story = makeStory();
+    const { run, onSelect, show } = renderPane(story, { blockId: 'p1' }, pane);
+    fireEvent.click(await screen.findByRole('button', { name: /복제/, hidden: true }));
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+    expect(run).toHaveBeenCalledWith({ type: 'duplicateBlock', blockId: 'p1' });
+    expect(onSelect).not.toHaveBeenCalled(); // 답이 오기 전에는 고르지 않는다
+    const copy = { ...structuredClone(story.blocks[0]!), id: 'p9' } as PhotosBlock;
+    copy.items = copy.items.map((it) => ({ ...it, id: `${it.id}x`, labels: [] }));
+    show({ ...story, rev: 4, blocks: [story.blocks[0]!, copy, ...story.blocks.slice(1)] });
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith({ blockId: 'p9' });
   });
 });

@@ -88,6 +88,10 @@ const LABELS: Record<string, Namer> = {
   replacePhoto: '사진 바꿈',
   setZoom: '사진 확대 바꿈',
   turnPhoto: '사진 돌림',
+  duplicateBlock: (cmd, before) => {
+    const type = blockOf(before, cmd.blockId)?.type;
+    return type && type !== 'logo' ? `${BLOCK_NAMES[type]} 복제함` : FALLBACK_LABEL;
+  },
   movePhoto: (cmd) => {
     const to = cmd.to as { blockId?: unknown } | undefined;
     return to && to.blockId !== undefined ? '사진을 다른 묶음으로 옮김' : '사진을 새 묶음으로 옮김';

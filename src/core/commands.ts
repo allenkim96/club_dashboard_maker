@@ -57,7 +57,9 @@ export type Command =
   /** 칸 안 확대(1~4). focus가 있으면 함께 바꾼다(포인터 자리를 붙잡고 확대할 때). */
   | { type: 'setZoom'; blockId: string; itemId: string; zoom: number; focus?: { x: number; y: number } }
   /** 시계 방향으로 90도. 보이는 부분도 함께 돈다. 직접 놓은 묶음은 들어갈 때만 칸이 폭과 높이를 맞바꾼다. */
-  | { type: 'turnPhoto'; blockId: string; itemId: string };
+  | { type: 'turnPhoto'; blockId: string; itemId: string }
+  /** 블록을 깊게 복사해 바로 아래에 넣는다. 블록·사진·글자·컷의 id는 모두 새것이다. 로고 블록은 거절. */
+  | { type: 'duplicateBlock'; blockId: string };
 
 const AssetRefSchema = z.object({ root: z.enum(['activity', 'club']), path: z.string() });
 const PhotoInputSchema = z.object({
@@ -133,6 +135,7 @@ export const CommandSchema: z.ZodType<Command> = z.discriminatedUnion('type', [
     focus: z.object({ x: z.number(), y: z.number() }).optional(),
   }),
   z.object({ type: z.literal('turnPhoto'), blockId: id, itemId: id }),
+  z.object({ type: z.literal('duplicateBlock'), blockId: id }),
 ]);
 
 /** 사용자에게 그대로 보여 주는 짧은 한국어 메시지를 담는다. */
@@ -401,6 +404,10 @@ function touchedBundles(before: Story, cmd: Command): string[] {
     case 'insertPhotos': case 'insertSequence': case 'setSequenceCuts': case 'insertGif': case 'setGifRange':
     case 'insertText': case 'updateText': case 'removeBlock': case 'moveBlock': case 'addLogo': case 'setTitleText':
       return []; // 그 묶음에 쓰지 않는 명령
+    case 'duplicateBlock':
+      // 다듬을 것은 복사본이고(설계 6.10), 복사본은 명령 앞의 문서에 없어서 아래 끝의 되풀이가 직접 놓은 묶음이던 것으로 보지 않고
+      // box를 지운다. 그래서 명령 안에서 복사본만 다듬고 여기서는 아무것도 돌려주지 않는다. 원본은 다듬지 않는다.
+      return [];
     default: {
       const unreachable: never = cmd; // 새 명령은 여기서 다듬을지 정해야 한다
       return unreachable;
@@ -677,6 +684,24 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       if (zoom === undefined) delete item.zoom;
       else item.zoom = zoom;
       if (cmd.focus) item.focus = { x: clamp(cmd.focus.x, 0, 1), y: clamp(cmd.focus.y, 0, 1) };
+      break;
+    }
+    case 'duplicateBlock': {
+      const i = blockIndex(s, cmd.blockId);
+      const original = blocks[i]!;
+      if (original.type === 'logo') throw new CommandError('로고 블록은 복제할 수 없습니다');
+      const copy = structuredClone(original);
+      copy.id = newId();
+      if (copy.type === 'photos') {
+        for (const it of copy.items) {
+          it.id = newId();
+          for (const l of it.labels) l.id = newId();
+        }
+        normalizeBundle(copy, s.width);
+      } else if (copy.type === 'sequence') {
+        for (const c of copy.cuts) c.id = newId();
+      }
+      blocks.splice(i + 1, 0, copy);
       break;
     }
     case 'turnPhoto': {

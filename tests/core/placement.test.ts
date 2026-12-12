@@ -667,3 +667,76 @@ describe('replacePhoto, setZoom and turnPhoto', () => {
     }
   });
 });
+
+describe('duplicateBlock', () => {
+  const dup = (s: Story, blockId: string) => applyCommand(s, { type: 'duplicateBlock', blockId }, ids());
+  const label = (id: string): Label => ({ id, text: '예스', x: 0.5, y: 0.5, rotate: -12, color: '#F2792B', size: 34 });
+  const idsOf = (b: PhotosBlock) => [b.id, ...b.items.flatMap((i) => [i.id, ...i.labels.map((l) => l.id)])];
+  const stripIds = (b: PhotosBlock) => ({
+    ...b, id: '', items: b.items.map((i) => ({ ...i, id: '', labels: i.labels.map((l) => ({ ...l, id: '' })) })),
+  });
+
+  test('duplicateBlock puts a deep copy right below with every id new', () => {
+    const original: PhotosBlock = {
+      ...freeBundle('p', { a: B(0, 0, 500, 400), b: B(500, 0, 500, 400) }),
+      title: { text: '제목', color: 'auto', size: 34 },
+    };
+    original.items[0] = { ...original.items[0]!, zoom: 2, turn: 90, labels: [label('L1')] };
+    const story = storyOf(original, { id: 't', type: 'text', paragraphs: ['글'] });
+    const frozen = structuredClone(story);
+    const out = dup(story, 'p');
+    expect(story).toEqual(frozen); // 입력은 그대로
+    expect(out.blocks.map((b) => b.id)).toEqual(['p', expect.any(String), 't']);
+    expect(out.blocks).toHaveLength(3);
+    const copy = out.blocks[1] as PhotosBlock;
+    expect(out.blocks[0]).toEqual(original); // 원본은 그대로
+    const all = idsOf(original).concat(idsOf(copy));
+    expect(new Set(all).size).toBe(all.length); // 어느 것과도 겹치지 않고 서로 다르다
+    expect(stripIds(copy)).toEqual(stripIds(original));
+    expect(copy.items[0]).toMatchObject({ zoom: 2, turn: 90, box: B(0, 0, 500, 400) });
+    expect(out.version).toBe(2);
+  });
+
+  test('a copy of a hand-edited mixed bundle is tidied; the original is left as it is', () => {
+    // 설계 6.10의 목록에 duplicateBlock(복사본)이 있다. 원본은 다듬지 않는다(6.10의 "다듬지 않는 명령"에도 없다).
+    const mixed = bundle('p', [photoItem('a'), photoItem('b', { box: B(0, 0, 100, 100) })]);
+    const out = dup(storyOf(mixed), 'p');
+    const [orig, copy] = out.blocks as PhotosBlock[];
+    expect(orig).toEqual(mixed);
+    expect(orig!.items[1]).toHaveProperty('box');
+    expect(copy!.items.some((i) => 'box' in i)).toBe(false);
+    // 바른 직접 놓은 묶음의 칸은 그대로 남는다(복사본의 box가 지워지지 않는다)
+    const free = dup(storyOf(freeBundle('q', { a: B(0, 0, 500, 400) })), 'q').blocks[1] as PhotosBlock;
+    expect(free.items[0]!.box).toEqual(B(0, 0, 500, 400));
+  });
+
+  test('text, sequence and gif blocks are duplicated; a logo block is refused', () => {
+    const video = ref('v.mp4');
+    const seq = { id: 's', type: 'sequence' as const, video, cuts: ['c1', 'c2', 'c3', 'c4'].map((id, k) => ({ id, src: ref(`${id}.jpg`), t: k })) };
+    const gif = { id: 'g', type: 'gif' as const, video, from: 0, to: 29, speed: 1 as const, src: ref('등록/_도구/움짤/a.gif'), width: 10, height: 10, bytes: 5 };
+    const story = storyOf({ id: 't', type: 'text', paragraphs: ['가', '나'] }, seq, gif, { id: 'l', type: 'logo' });
+    const t = dup(story, 't').blocks[1] as TextBlock;
+    expect(t).toEqual({ id: expect.any(String), type: 'text', paragraphs: ['가', '나'] });
+    expect(t.id).not.toBe('t');
+    const s = dup(story, 's').blocks[2] as typeof seq;
+    expect(s.cuts.map((c) => c.src)).toEqual(seq.cuts.map((c) => c.src));
+    const used = new Set(['s', 'c1', 'c2', 'c3', 'c4']);
+    for (const id of [s.id, ...s.cuts.map((c) => c.id)]) expect(used.has(id)).toBe(false);
+    expect(new Set(s.cuts.map((c) => c.id)).size).toBe(4);
+    const g = dup(story, 'g').blocks[3] as typeof gif;
+    expect(g).toEqual({ ...gif, id: g.id });
+    expect(g.id).not.toBe('g');
+    expect(() => dup(story, 'l')).toThrow(new CommandError('로고 블록은 복제할 수 없습니다'));
+    expect(() => dup(story, 'nope')).toThrow(CommandError);
+    expect(CommandSchema.safeParse({ type: 'duplicateBlock', blockId: 'p' }).success).toBe(true);
+  });
+
+  test('storyFault is null after duplicating a free bundle', () => {
+    const out = dup(storyOf(freeBundle('p', { a: B(0, 0, 500, 400), b: B(500, 0, 500, 400) })), 'p');
+    expect(storyFault(out)).toBeNull();
+    expect(StorySchema.safeParse(out).success).toBe(true);
+    // 섞인 묶음의 복사본은 다듬어져 있어서 그 자리만 보면 문제가 없다(원본은 손으로 어긋난 채로 남는다)
+    const copy = dup(storyOf(bundle('m', [photoItem('x'), photoItem('y', { box: B(0, 0, 10, 10) })])), 'm').blocks[1]!;
+    expect(storyFault({ ...out, blocks: [copy] })).toBeNull();
+  });
+});

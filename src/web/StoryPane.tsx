@@ -813,6 +813,32 @@ export function StoryPane(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [story, geo]);
 
+  // ---------- 복제한 블록(설계 9.6): 답으로 온 문서에서 원본 바로 아래의 새 블록을 고른다 ----------
+  // 보낼 때 고른 것이 그대로일 때만 고른다(그 사이 다른 것을 골랐으면 그대로 둔다). 묶음 띠의 `복제`만 이것을 지난다.
+  const duplicated = useRef<{ blockId: string; before: Set<string>; picked: Selection } | null>(null);
+  useLayoutEffect(() => {
+    const d = duplicated.current;
+    if (!d) return;
+    const i = story.blocks.findIndex((b) => b.id === d.blockId);
+    const copy = i >= 0 ? story.blocks[i + 1] : undefined;
+    if (!copy || d.before.has(copy.id)) return; // 답이 아직 오지 않았다
+    duplicated.current = null;
+    if (sameSelection(props.selected, d.picked)) onSelect({ blockId: copy.id });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [story]);
+  function sendFromBar(cmd: Command): Promise<unknown> {
+    if (cmd.type !== 'duplicateBlock') return send(cmd);
+    const mine = { blockId: cmd.blockId, before: new Set(story.blocks.map((b) => b.id)), picked: props.selected };
+    duplicated.current = mine;
+    return send(cmd).then((ok) => {
+      if (ok === false && duplicated.current === mine) duplicated.current = null;
+      return ok;
+    }, (e: unknown) => {
+      if (duplicated.current === mine) duplicated.current = null;
+      throw e;
+    });
+  }
+
   /**
    * 사진 하나를 다른 사진 묶음(to.kind 'block') 또는 경계의 새 묶음('slot')으로 보낸다: movePhoto 하나(설계 6.6). aspect는 돌리기 전 비율
    * (assetAspect). from(옛 화면 자리)은 답이 온 뒤 날아오는 사본의 출발점이다(돌린 사진은 날리지 않는다: 사본은 돌리지 않은 그림이다).
@@ -2430,7 +2456,7 @@ export function StoryPane(props: {
               story={story}
               selected={selected}
               members={props.members ?? NO_MEMBERS}
-              run={send}
+              run={sendFromBar}
               onSelect={onSelect}
               assets={ctx.assets}
               onEditText={(blockId) => setEntry({ kind: 'edit', blockId })}

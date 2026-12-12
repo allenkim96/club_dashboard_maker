@@ -572,6 +572,16 @@ export function Toolbar(props: {
           빈틈 정리
         </button>
         <Sep />
+        <button
+          type="button"
+          className="bar-btn"
+          title="이 묶음을 바로 아래에 똑같이 하나 더 만듭니다"
+          onClick={() => run({ type: 'duplicateBlock', blockId: photos.id })}
+        >
+          <Icon name="copy" />
+          복제
+        </button>
+        <Sep />
         {titleButtons}
         <Sep />
         <Trash name="묶음 지우기" onClick={() => run({ type: 'removeBlock', blockId: photos.id })} />
