@@ -77,6 +77,16 @@ export function bundleBottom(boxes: Box[]): number {
   return Math.max(0, ...boxes.map((b) => b.y + b.h));
 }
 
+/** 두 칸이 같은 자리·크기인가 */
+export function sameBox(a: Box, b: Box): boolean {
+  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+}
+
+/** 묶음의 아래 끝이 갈 수 있는 가장 아래(설계 7.4): max(20000, 지금 묶음 높이). 이미 더 긴 묶음은 더 길어지지 않을 뿐 그 높이까지는 허용한다. */
+export function heightLimit(bundleHeight: number): number {
+  return Math.max(MAX_BUNDLE_HEIGHT, bundleHeight);
+}
+
 /** aspects: items 순서의, 돌리기 전 비율. */
 export function bundleGeometry(block: PhotosBlock, aspects: number[], width: number): Layout {
   if (!isFree(block)) {
@@ -505,7 +515,7 @@ function slideEdge(others: Box[], e: Edges, side: Side, to: number): Edges {
  * 아래 끝은 max(20000, 시작할 때 묶음 높이). start: 바꿀 사진의 칸, boxes: 그 묶음의 칸 모두(start 포함). 손잡이와 키가 함께 쓴다.
  */
 export function resizeLimits(start: Box, boxes: Box[]): { min: { w: number; h: number }; maxBottom: number } {
-  return { min: { w: Math.min(MIN_SIDE, start.w), h: Math.min(MIN_SIDE, start.h) }, maxBottom: Math.max(MAX_BUNDLE_HEIGHT, bundleBottom(boxes)) };
+  return { min: { w: Math.min(MIN_SIDE, start.w), h: Math.min(MIN_SIDE, start.h) }, maxBottom: heightLimit(bundleBottom(boxes)) };
 }
 
 type ResizeOpts = { min: { w: number; h: number }; maxBottom: number; keepRatio?: number; start?: Box };

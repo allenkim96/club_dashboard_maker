@@ -9,6 +9,7 @@ import { cropDrag, cropNudge, cropZoom, focusAfterDrag, focusAfterZoom } from '.
 import { bundleBottom, bundleBoxes, guidesOn, moveStep, snapMove } from '../../src/core/place';
 import { pullEdges, resizeLead, resizeLimits, resizeStep, snapResize, type Handle } from '../../src/core/place';
 import { stuckReason } from '../../src/core/place';
+import { heightLimit, sameBox } from '../../src/core/place';
 import { applyCommand } from '../../src/core/commands';
 import { B, boxesOf, bundle, freeBundle, ids, photoItem, seeded, storyOf } from '../helpers/bundles';
 
@@ -594,5 +595,17 @@ describe('place: why a key step did not change the box (설계 9.8 알림)', () 
   test('a wanted side shorter than the minimum cannot shrink, and that wins over the edge', () => {
     expect(stuckReason(B(0, 0, 79, 80), 1200, lim)).toBe('min');
     expect(stuckReason(B(0, 0, 49, 300), 1200, { min: { w: 50, h: 80 }, maxBottom: 20000 })).toBe('min');
+  });
+});
+
+describe('sameBox and heightLimit', () => {
+  test('sameBox compares all four sides', () => {
+    expect(sameBox(B(1, 2, 3, 4), B(1, 2, 3, 4))).toBe(true);
+    for (const other of [B(0, 2, 3, 4), B(1, 0, 3, 4), B(1, 2, 0, 4), B(1, 2, 3, 0)]) expect(sameBox(B(1, 2, 3, 4), other)).toBe(false);
+  });
+  test('heightLimit is the larger of the fixed limit and the bundle height already there', () => {
+    expect(heightLimit(0)).toBe(MAX_BUNDLE_HEIGHT);
+    expect(heightLimit(MAX_BUNDLE_HEIGHT)).toBe(MAX_BUNDLE_HEIGHT);
+    expect(heightLimit(MAX_BUNDLE_HEIGHT + 500)).toBe(MAX_BUNDLE_HEIGHT + 500);
   });
 });

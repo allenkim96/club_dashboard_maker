@@ -1,5 +1,5 @@
 import { moveRefusal } from '../core/commands';
-import { MAX_BUNDLE_HEIGHT } from '../core/place';
+import { heightLimit } from '../core/place';
 import type { Box, Story } from '../core/types';
 
 /** 화면 px: 사진을 누른 채 이보다 많이 움직이면 끌기다. 그 안은 누르기(설계 9.1). */
@@ -53,7 +53,7 @@ export function sameDrop(a: MoveDrop | null, b: MoveDrop | null): boolean {
  * 끌기를 시작할 때의 묶음 높이까지이고, 명령의 높이 한계(아래 끝 ≤ max(20000, 그 높이))도 지킨다(설계 17절 10).
  */
 export function dragMaxY(startHeight: number, h: number): number {
-  return Math.min(startHeight, Math.max(MAX_BUNDLE_HEIGHT, startHeight) - h);
+  return Math.min(startHeight, heightLimit(startHeight) - h);
 }
 
 const inside = (b: Box, p: { x: number; y: number }) => p.x >= b.x && p.x < b.x + b.w && p.y >= b.y && p.y < b.y + b.h;

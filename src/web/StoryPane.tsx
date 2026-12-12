@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { PhotoInput } from '../core/arrange';
 import { applyCommand, type Aspects, type Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
-import { bundleBottom, bundleBoxes, bundleGeometry, cleanZoom, cropNudge, cropZoom, guidesOn, isFree, moveStep, readingOrder, snapMove, stuckReason, swapChangesOrder, zoomOf, type Guides } from '../core/place';
+import { bundleBottom, bundleBoxes, bundleGeometry, cleanZoom, cropNudge, cropZoom, guidesOn, isFree, moveStep, readingOrder, sameBox, snapMove, stuckReason, swapChangesOrder, zoomOf, type Guides } from '../core/place';
 import { pullEdges, resizeLead, resizeLimits, resizeStep, snapResize, type Handle } from '../core/place';
 import type { AssetRef, Block, GifBlock, Label, PhotoItem, PhotosBlock, SequenceBlock, Story, Turn } from '../core/types';
 import { assetAspect, assetKey, StoryView, type RenderCtx } from '../render/StoryView';
@@ -162,7 +162,6 @@ type PhotoDrag = {
 type Line = { key: string; left: number; top: number; width: number; height: number };
 const NO_GUIDES: Guides = { x: null, y: null };
 const NO_LINES: { x: Line | null; y: Line | null } = { x: null, y: null };
-const sameBox = (a: Box, b: Box) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
 
 /**
  * 안내선의 화면 자리(설계 9.4): 화면 1px. 세로 선은 묶음의 위에서 아래까지, 가로 선은 왼쪽에서 오른쪽까지.

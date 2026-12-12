@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { groupPhotos, type PhotoInput } from './arrange';
-import { bundleBottom, bundleBoxes, cleanZoom, fitBox, hits, isFree, MAX_BUNDLE_HEIGHT, orderAfter, placeBelow, readingOrder, repairBoxes, round4, safeAspect, swapChangesOrder, tidyBoxes, turnedAspect, turnedBox } from './place';
+import { bundleBottom, bundleBoxes, cleanZoom, fitBox, heightLimit, hits, isFree, orderAfter, placeBelow, readingOrder, repairBoxes, round4, safeAspect, sameBox, swapChangesOrder, tidyBoxes, turnedAspect, turnedBox } from './place';
 import {
   docVersion, type AssetRef, type Block, type Box, type GifBlock, type Label, type LayoutKind, type Overlay, type PhotoItem, type PhotosBlock,
   type SequenceBlock, type SequenceCut, type Story, type TextBlock,
@@ -294,7 +294,6 @@ function toGif(gif: GifInput): GifInput {
 
 const BUNDLE_CHANGED = '묶음의 사진이 바뀌었습니다. 다시 해 보세요';
 
-const sameBox = (a: Box, b: Box) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
 const sameBoxes = (a: Box[], b: Box[]) => a.length === b.length && a.every((box, i) => sameBox(box, b[i]!));
 
 /** aspects가 묶음의 사진과 짝이 맞는가: 모든 사진 id에 값이 있고, 묶음에 없는 사진의 값이 없다(그사이 사진을 더했거나 뺐으면 맞지 않는다). */
@@ -581,7 +580,7 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       if (sameBox(next, now)) throw new CommandError('사진의 자리가 그대로입니다');
       if (boxes.some((b, i) => i !== index && hits(b, next))) throw new CommandError('다른 사진과 겹쳐서 그 자리에 놓을 수 없습니다');
       const height = bundleBottom(boxes);
-      if (next.y + next.h > Math.max(MAX_BUNDLE_HEIGHT, height)) throw new CommandError('묶음이 너무 길어집니다. 사진을 다른 묶음으로 나누세요');
+      if (next.y + next.h > heightLimit(height)) throw new CommandError('묶음이 너무 길어집니다. 사진을 다른 묶음으로 나누세요');
       block.items.forEach((it, i) => { it.box = i === index ? next : boxes[i]!; });
       for (const want of cmd.labels ?? []) {
         const label = item.labels.find((l) => l.id === want.id);
@@ -719,7 +718,7 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
         const height = bundleBottom(boxes);
         const fits = next.x >= 0 && next.x + next.w <= s.width && next.y >= 0
           && !boxes.some((b, i) => i !== index && hits(b, next))
-          && next.y + next.h <= Math.max(MAX_BUNDLE_HEIGHT, height);
+          && next.y + next.h <= heightLimit(height);
         if (fits) item.box = next;
       }
       break;
