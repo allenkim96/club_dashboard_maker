@@ -3,22 +3,27 @@ import { indexAssets } from '../core/assetIndex';
 import type { AssetInfo } from '../core/library';
 import type { Command } from '../core/commands';
 import type { GifFile } from '../core/gifRules';
-import type { AssetRef, Block, GifBlock, SequenceBlock } from '../core/types';
+import type { AssetRef, Block, GifBlock, SequenceBlock, Story } from '../core/types';
 import type { CutFile } from '../core/video';
 import { assetKey, type RenderCtx } from '../render/StoryView';
 import { ActivityPicker, splitActivityName } from './ActivityPicker';
-import { api, ApiError, explain, type ConfigView } from './api';
+import { api, ApiError, explain, type ConfigView, type VersionInfo } from './api';
 import { AssetPane, DRAG_TYPE } from './AssetPane';
 import { ExportDialog } from './ExportDialog';
 import { FilmStrip } from './FilmStrip';
+import { HistoryMenu } from './HistoryMenu';
 import { frameOfCut } from './filmstripRules';
 import { Icon } from './Icon';
 import { StageMinimap } from './Minimap';
 import { piecesOf, saveLabel, unsavedIn } from './pieces';
 import { Setup } from './Setup';
 import { findSelection, isTextField, SPLIT_GAP, StoryPane, withEndLogo, type PieceBox, type Selection } from './StoryPane';
+import { shortAt } from './timeText';
+import { useHistory } from './useHistory';
 import { useStory } from './useStory';
 import { useZoom } from './useZoom';
+import { VersionPanel, VersionPreview, type Viewing } from './VersionPanel';
+import { WorkExportDialog, WorkFileMenu, WorkImportDialog } from './WorkFiles';
 import { ZoomBar } from './ZoomBar';
 
 /** 지금 활동은 주소의 # 뒤에 둔다: 새로 고쳐도 그 자리에 머문다. */
@@ -127,6 +132,9 @@ export function App(): React.JSX.Element {
 }
 
 const NO_MEMBERS: string[] = [];
+/** 되돌리기·다시 하기 단추의 설명: 할 일을 알면 그 이름을 붙인다. */
+const stepTitle = (verb: string, steps: { label: string }[] | undefined, key: string) =>
+  steps?.[0] ? `${verb}: ${steps[0].label} (${key})` : `${verb} (${key})`;
 /**
  * 필름 띠로 연 영상. before: 넣을 자리 바로 뒤 블록의 id(null이면 맨 끝, 로고 앞). 띠가 열린 동안 이야기가 바뀌어도
  * 그 블록을 따라가고, 그 블록이 없어졌으면 맨 끝에 넣는다. replace: 컷이나 구간을 바꿀 블록(넣지 않고 바꾼다).
@@ -150,7 +158,8 @@ export function Editor(props: {
   const members = props.members ?? NO_MEMBERS;
   const [assets, setAssets] = useState<AssetInfo[] | null>(null);
   const [assetError, setAssetError] = useState<string | null>(null);
-  const { story, run, undo, redo, error, busy } = useStory(activity);
+  const { story, run, undo, redo, jump, adopt, error, busy } = useStory(activity);
+  const history = useHistory(activity, story?.rev ?? null);
   const [assetsOpen, setAssetsOpen] = useState(true);
   const [writeKey, setWriteKey] = useState(0);
   const { date, place } = splitActivityName(activity);
@@ -195,6 +204,69 @@ export function Editor(props: {
   const [titleFor, setTitleFor] = useState<string | null>(null);
   // 필름 띠로 넣은 블록: 화면 밖에 생겼으면 그리로 굴린다.
   const [reveal, setReveal] = useState<string | null>(null);
+  // 버전 기록 칸, 그 칸에서 고른 판(보는 동안은 고칠 수 없다), 작업 면 아래의 한 줄 알림.
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [viewing, setViewing] = useState<Viewing | null>(null);
+  const frozen = viewing !== null;
+  const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (notice === null) return;
+    const t = window.setTimeout(() => setNotice(null), 6000);
+    return () => window.clearTimeout(t);
+  }, [notice]);
+
+  const pickVersion = useCallback((v: VersionInfo | null) => {
+    if (v === null) {
+      setViewing(null);
+      return;
+    }
+    setSelected(null);
+    setViewing({ info: v, story: null, error: null, restoring: false });
+    const same = (cur: Viewing | null) => cur?.info.id === v.id;
+    api.version(activity, v.id).then(
+      (s: Story) => setViewing((cur) => (same(cur) ? { ...cur!, story: s } : cur)),
+      (e: unknown) => setViewing((cur) => (same(cur) ? { ...cur!, error: explain(e, '다른 버전을 골라 보세요') } : cur)),
+    );
+  }, [activity]);
+
+  const restoreVersion = useCallback(() => {
+    if (viewing === null) return;
+    const { info } = viewing;
+    setViewing({ ...viewing, restoring: true, error: null });
+    api.restoreVersion(activity, info.id).then(
+      (s) => {
+        adopt(s);
+        setViewing(null);
+        setNotice(`${shortAt(info.at, new Date())} 버전으로 되돌렸습니다. Ctrl+Z로 취소할 수 있습니다.`);
+      },
+      (e: unknown) => setViewing((cur) => (cur?.info.id === info.id ? { ...cur, restoring: false, error: explain(e, '다시 해 보세요') } : cur)),
+    );
+  }, [activity, viewing, adopt]);
+
+  // 작업 파일 대화 상자. 닫히면 초점을 메뉴 단추로 돌린다.
+  const [workDialog, setWorkDialog] = useState<'export' | 'import' | null>(null);
+  const workButton = useRef<HTMLButtonElement>(null);
+  const loadedWork = useCallback((s: Story) => {
+    adopt(s);
+    setSelected(null);
+    setViewing(null);
+    setNotice('작업 파일을 불러왔습니다. Ctrl+Z로 취소할 수 있습니다.');
+  }, [adopt]);
+  const closeWork = useCallback(() => {
+    setWorkDialog(null);
+    workButton.current?.focus();
+  }, []);
+
+  // 다른 판을 고르면 그 판의 처음부터 보여 준다.
+  const viewingId = viewing?.info.id ?? null;
+  useEffect(() => {
+    if (viewingId !== null && stage.current) stage.current.scrollTop = 0;
+  }, [viewingId]);
+
+  const closeVersions = useCallback(() => {
+    setVersionsOpen(false);
+    setViewing(null);
+  }, []);
 
   // 고른 것이 문서에서 사라지면(되돌리기, 지우기, 바깥 변경) 고른 것을 푼다.
   const live = story !== null && findSelection(story, selected) !== null ? selected : null;
@@ -309,10 +381,10 @@ export function Editor(props: {
     };
   }, [activity]);
 
-  // Ctrl+Z 되돌리기, Ctrl+Y / Ctrl+Shift+Z 다시 하기. 글 입력 중에는 브라우저에 맡긴다.
+  // Ctrl+Z 되돌리기, Ctrl+Y / Ctrl+Shift+Z 다시 하기. 글 입력 중에는 브라우저에 맡긴다. 옛 판을 보는 동안은 쉰다.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || isTextField(e.target)) return;
+      if (frozen || !(e.ctrlKey || e.metaKey) || e.altKey || isTextField(e.target)) return;
       if (e.target instanceof Element && e.target.closest('dialog')) return; // 저장 대화 상자가 떠 있는 동안은 이야기를 바꾸지 않는다
       const key = e.key.toLowerCase();
       if (key === 'z' && !e.shiftKey) {
@@ -325,7 +397,7 @@ export function Editor(props: {
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [undo, redo]);
+  }, [undo, redo, frozen]);
 
   // 내용이 같은 복사본의 경로로도 사진을 찾는다(내보내기와 같은 표).
   const assetIndex = useMemo(() => indexAssets(assets ?? []), [assets]);
@@ -387,18 +459,39 @@ export function Editor(props: {
             {error ?? (busy ? '저장하는 중' : '모두 저장됨')}
           </p>
         )}
+        {!fatal && (
+          <button
+            type="button"
+            className="btn btn-ghost bar-versions"
+            aria-pressed={versionsOpen}
+            disabled={story === null}
+            title="자동 저장과 따로 남긴 판을 보고 되돌립니다"
+            onClick={() => (versionsOpen ? closeVersions() : setVersionsOpen(true))}
+          >
+            <Icon name="history" size={16} />
+            버전 기록
+          </button>
+        )}
         <div className="bar-actions">
-          <button type="button" className="icon-btn" aria-label="되돌리기" title="되돌리기 (Ctrl+Z)" disabled={story === null} onClick={undo}>
+          <WorkFileMenu
+            buttonRef={workButton}
+            disabled={story === null || frozen}
+            onExport={() => setWorkDialog('export')}
+            onImport={() => setWorkDialog('import')}
+          />
+          <span className="bar-sep" aria-hidden="true" />
+          <button type="button" className="icon-btn" aria-label="되돌리기" title={stepTitle('되돌리기', history.view?.undo, 'Ctrl+Z')} disabled={story === null || frozen || history.view?.undo.length === 0} onClick={undo}>
             <Icon name="undo" />
           </button>
-          <button type="button" className="icon-btn" aria-label="다시 하기" title="다시 하기 (Ctrl+Y)" disabled={story === null} onClick={redo}>
+          <button type="button" className="icon-btn" aria-label="다시 하기" title={stepTitle('다시 하기', history.view?.redo, 'Ctrl+Y')} disabled={story === null || frozen || history.view?.redo.length === 0} onClick={redo}>
             <Icon name="redo" />
           </button>
+          <HistoryMenu history={history} disabled={story === null || frozen} onJump={jump} />
           <button
             ref={saveButton}
             type="button"
             className="btn btn-go"
-            disabled={story === null || story.blocks.length === 0}
+            disabled={story === null || story.blocks.length === 0 || frozen}
             onClick={() => setExporting(true)}
           >
             {label}
@@ -438,6 +531,8 @@ export function Editor(props: {
           />
         );
       })()}
+      {workDialog === 'export' && <WorkExportDialog activity={activity} onClose={closeWork} />}
+      {workDialog === 'import' && <WorkImportDialog activity={activity} onLoaded={loadedWork} onClose={closeWork} />}
       {exporting && story && (
         <ExportDialog
           activity={activity}
@@ -457,7 +552,7 @@ export function Editor(props: {
         </div>
       ) : (
         <div className="editor-body">
-          <nav className="tool-rail" aria-label="도구">
+          <nav className="tool-rail" aria-label="도구" inert={frozen}>
             <button type="button" className="rail-btn" aria-pressed={assetsOpen} onClick={() => setAssetsOpen((v) => !v)}>
               <Icon name="image" size={20} />
               <span>자료</span>
@@ -473,7 +568,7 @@ export function Editor(props: {
             </button>
           </nav>
           {assetsOpen && (
-            <aside className="assets col">
+            <aside className="assets col" inert={frozen}>
               {paneAssets === null ? (
                 <p className="pane-empty">사진을 읽는 중입니다.</p>
               ) : (
@@ -483,7 +578,9 @@ export function Editor(props: {
           )}
           <div className="stage-wrap">
             <main className="stage" ref={stage} data-slot="story" aria-label="이야기">
-              {story === null || assets === null ? (
+              {viewing !== null ? (
+                <VersionPreview viewing={viewing} ctx={ctx} zoom={zoom.zoom} onRestore={restoreVersion} onBack={() => setViewing(null)} />
+              ) : story === null || assets === null ? (
                 <p className="pane-empty" aria-busy="true">이야기를 읽는 중입니다.</p>
               ) : (
                 <StoryPane
@@ -511,12 +608,16 @@ export function Editor(props: {
               )}
             </main>
             {ready && <ZoomBar zoom={zoom.zoom} onIn={zoom.zoomIn} onOut={zoom.zoomOut} onFit={zoom.fit} />}
-            {ready && miniStory !== null && total > 0 && (
+            {ready && miniStory !== null && total > 0 && !versionsOpen && (
               <StageMinimap
                 story={miniStory} ctx={miniCtx} total={total} stage={stage} zoom={zoom.zoom} pad={STAGE_PAD} onJump={jumpTo}
                 pieces={pieceBoxes} gap={SPLIT_GAP / zoom.zoom}
               />
             )}
+            {versionsOpen && story !== null && (
+              <VersionPanel activity={activity} rev={story.rev} selected={viewing?.info.id ?? null} onSelect={pickVersion} onClose={closeVersions} />
+            )}
+            {notice && <p className="stage-notice float" role="status">{notice}</p>}
           </div>
         </div>
       )}

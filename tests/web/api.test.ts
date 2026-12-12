@@ -162,3 +162,47 @@ describe('api', () => {
     expect(made[0]!.closed).toBe(true);
   });
 });
+
+describe('history, versions and work files (contract: docs/superpowers/specs/2026-12-12-save-and-history-design.md 2절)', () => {
+  test('each call uses its route, method and body', async () => {
+    const view = { undo: [{ label: '글 넣음', at: '2026-12-12T05:00:00.000Z' }], redo: [] };
+    const versions = [{ id: 'v1', at: '2026-12-12T05:00:00.000Z', reason: 'auto', blocks: 1, photos: 0 }];
+    const list = { dir: 'D:\\동호회\\활동\\등록\\작업 파일', files: [] };
+    const check = { activity: ACTIVITY, savedAt: '2026-12-12T05:00:00.000Z', blocks: 1, photos: 0, sameActivity: true, missing: 0 };
+    const fetchFn = stubFetch(
+      json(200, view), json(200, story), json(200, story), json(200, versions), json(200, story), json(200, story),
+      json(200, list), json(200, { path: 'x' }), json(200, check), json(200, check), json(200, story),
+    );
+    await expect(api.history(ACTIVITY)).resolves.toEqual(view);
+    await expect(api.jump(ACTIVITY, { undo: 3 })).resolves.toEqual(story);
+    await expect(api.jump(ACTIVITY, { redo: 1 })).resolves.toEqual(story);
+    await expect(api.versions(ACTIVITY)).resolves.toEqual(versions);
+    await expect(api.version(ACTIVITY, 'v 1')).resolves.toEqual(story);
+    await expect(api.restoreVersion(ACTIVITY, 'v1')).resolves.toEqual(story);
+    await expect(api.workFiles(ACTIVITY)).resolves.toEqual(list);
+    await expect(api.exportWork(ACTIVITY, '1차 정리', false)).resolves.toEqual({ path: 'x' });
+    await expect(api.checkWork(ACTIVITY, { name: '1차 정리' })).resolves.toEqual(check);
+    await expect(api.checkWork(ACTIVITY, { content: '{}' })).resolves.toEqual(check);
+    await expect(api.loadWork(ACTIVITY, { name: '1차 정리' })).resolves.toEqual(story);
+
+    const base = `/api/activities/${ENCODED}`;
+    expect(fetchFn.mock.calls.map(([u, i]) => [u, i?.method ?? 'GET', i?.body === undefined ? undefined : JSON.parse(String(i.body))])).toEqual([
+      [`${base}/history`, 'GET', undefined],
+      [`${base}/history/jump`, 'POST', { undo: 3 }],
+      [`${base}/history/jump`, 'POST', { redo: 1 }],
+      [`${base}/versions`, 'GET', undefined],
+      [`${base}/versions/${encodeURIComponent('v 1')}`, 'GET', undefined],
+      [`${base}/versions/v1/restore`, 'POST', {}],
+      [`${base}/workfiles`, 'GET', undefined],
+      [`${base}/workfiles`, 'POST', { name: '1차 정리', overwrite: false }],
+      [`${base}/workfiles/check`, 'POST', { name: '1차 정리' }],
+      [`${base}/workfiles/check`, 'POST', { content: '{}' }],
+      [`${base}/workfiles/load`, 'POST', { name: '1차 정리' }],
+    ]);
+  });
+
+  test('a 409 on export keeps its status so the screen can offer to overwrite', async () => {
+    stubFetch(json(409, { error: '같은 이름의 작업 파일이 있습니다' }));
+    await expect(api.exportWork(ACTIVITY, '1차 정리', false)).rejects.toMatchObject({ status: 409, message: '같은 이름의 작업 파일이 있습니다' });
+  });
+});
