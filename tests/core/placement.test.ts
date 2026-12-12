@@ -320,3 +320,61 @@ describe('a command tidies the bundle it touches (설계 6.10)', () => {
     }
   });
 });
+
+describe('reorderPhoto and tidyBlock', () => {
+  const order = (s: Story) => (s.blocks[0] as PhotosBlock).items.map((i) => i.id);
+  const reorder = (s: Story, itemId: string, to: number, aspects?: Aspects) =>
+    applyCommand(s, { type: 'reorderPhoto', blockId: 'p', itemId, to, aspects }, ids());
+  const refuse = (fn: () => unknown, message: string) => {
+    try { fn(); } catch (e) { expect(e).toBeInstanceOf(CommandError); expect((e as Error).message).toBe(message); return; }
+    throw new Error(`expected refusal: ${message}`);
+  };
+
+  test('reorderPhoto in a template bundle rewrites items; without aspects it is refused', () => {
+    const out = reorder(tpl, 'c', 0, A);
+    expect(order(out)).toEqual(['c', 'a', 'b']);
+    expect(boxesOf(out, 'p')).toEqual({ c: undefined, a: undefined, b: undefined });
+    refuse(() => reorder(tpl, 'c', 0), '묶음의 사진이 바뀌었습니다. 다시 해 보세요');
+    refuse(() => reorder(tpl, 'c', 0, { a: 1, b: 1 }), '묶음의 사진이 바뀌었습니다. 다시 해 보세요');
+  });
+
+  test('reorderPhoto in a free bundle keeps the boxes and reseats the photos', () => {
+    const s = storyOf(freeBundle('p', { a: B(0,0,400,300), b: B(400,0,400,300), c: B(0,300,400,300) }));
+    const out = applyCommand(s, { type: 'reorderPhoto', blockId: 'p', itemId: 'c', to: 0 }, ids());
+    expect((out.blocks[0] as PhotosBlock).items.map((i) => i.id)).toEqual(['c', 'a', 'b']);
+    expect(boxesOf(out, 'p')).toEqual({ c: B(0,0,400,300), a: B(400,0,400,300), b: B(0,300,400,300) });
+  });
+
+  test('reorderPhoto refusals', () => {
+    refuse(() => reorder(storyOf(bundle('p', [photoItem('a')], 'row')), 'a', 0, { a: 1 }), '순서를 바꿀 사진이 하나뿐입니다');
+    refuse(() => reorder(tpl, 'a', 0, A), '사진의 순서가 그대로입니다');
+    const big = storyOf(bundle('p', [photoItem('P1'), photoItem('L2'), photoItem('P3')], 'bigTop'));
+    const BA = { P1: 0.75, L2: 1.5, P3: 0.75 };
+    refuse(() => reorder(big, 'P1', 0, BA), '사진의 순서가 그대로입니다');
+    refuse(() => reorder(big, 'L2', 1, BA), '사진의 순서가 그대로입니다');
+    expect(order(reorder(big, 'P3', 1, BA))).toEqual(['L2', 'P3', 'P1']);
+    expect(order(reorder(tpl, 'a', 99, A))).toEqual(['b', 'c', 'a']);
+    refuse(() => reorder(tpl, 'zzz', 0, A), '사진을 찾을 수 없습니다');
+  });
+
+  test('reorderPhoto never mutates its input and the result passes StorySchema and storyFault', () => {
+    const s = storyOf(freeBundle('p', { a: B(0,0,400,300), b: B(400,0,400,300) }));
+    const copy = structuredClone(s);
+    const out = reorder(s, 'b', 0);
+    expect(s).toEqual(copy);
+    expect(StorySchema.safeParse(out).success).toBe(true);
+    expect(storyFault(out)).toBeNull();
+    expect(CommandSchema.safeParse({ type: 'reorderPhoto', blockId: 'p', itemId: 'a', to: 1, aspects: { a: 1 } }).success).toBe(true);
+    expect(CommandSchema.safeParse({ type: 'tidyBlock', blockId: 'p' }).success).toBe(true);
+  });
+
+  test('tidyBlock writes tidyBoxes; a template bundle or nothing to tidy is refused', () => {
+    const s = storyOf(freeBundle('p', { a: B(0,0,400,300), b: B(600,100,400,300), c: B(0,500,400,300) }));
+    const out = applyCommand(s, { type: 'tidyBlock', blockId: 'p' }, ids());
+    expect(boxesOf(out, 'p')).toEqual({ a: B(0,0,400,300), b: B(400,0,400,300), c: B(0,300,400,300) });
+    expect(out.version).toBe(2);
+    const tidy = (st: Story) => () => applyCommand(st, { type: 'tidyBlock', blockId: 'p' }, ids());
+    refuse(tidy(out), '정리할 빈틈이 없습니다');
+    refuse(tidy(tpl), '정리할 빈틈이 없습니다');
+  });
+});

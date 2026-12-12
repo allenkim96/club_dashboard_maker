@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { groupPhotos, type PhotoInput } from './arrange';
 import { computeLayout } from './layout';
-import { fitBox, freezeRects, hits, isFree, MAX_BUNDLE_HEIGHT, placeBelow, readingOrder, repairBoxes, safeAspect, turnedAspect } from './place';
+import { fitBox, freezeRects, hits, isFree, MAX_BUNDLE_HEIGHT, orderAfter, placeBelow, readingOrder, repairBoxes, safeAspect, tidyBoxes, turnedAspect } from './place';
 import {
   docVersion, type AssetRef, type Block, type Box, type GifBlock, type Label, type LayoutKind, type Overlay, type PhotoItem, type PhotosBlock,
   type SequenceBlock, type SequenceCut, type Story, type TextBlock,
@@ -41,7 +41,11 @@ export type Command =
    * 사진 하나의 자리와 크기(묶음 기준 px). 템플릿 묶음은 처음 손댈 때 aspects로 모든 사진의 자리를 얼린다.
    * labels: 그 사진 위 글자들의 새 자리(0~1). 사진을 줄일 때 글자가 밖으로 나가지 않게 화면이 함께 싣는다.
    */
-  | { type: 'setItemBox'; blockId: string; itemId: string; box: Box; aspects?: Aspects; labels?: { id: string; x: number; y: number }[] };
+  | { type: 'setItemBox'; blockId: string; itemId: string; box: Box; aspects?: Aspects; labels?: { id: string; x: number; y: number }[] }
+  /** 직접 놓은 묶음의 칸을 위로, 왼쪽으로 당겨 빈틈을 없앤다. */
+  | { type: 'tidyBlock'; blockId: string }
+  /** to: 보이는 순서에서의 새 자리. 템플릿 묶음은 aspects가 필요하다. */
+  | { type: 'reorderPhoto'; blockId: string; itemId: string; to: number; aspects?: Aspects };
 
 const AssetRefSchema = z.object({ root: z.enum(['activity', 'club']), path: z.string() });
 const PhotoInputSchema = z.object({
@@ -97,6 +101,11 @@ export const CommandSchema: z.ZodType<Command> = z.discriminatedUnion('type', [
     type: z.literal('setItemBox'), blockId: id, itemId: id, box: BoxSchema,
     aspects: z.record(z.string(), z.number()).optional(),
     labels: z.array(z.object({ id, x: z.number(), y: z.number() })).optional(),
+  }),
+  z.object({ type: z.literal('tidyBlock'), blockId: id }),
+  z.object({
+    type: z.literal('reorderPhoto'), blockId: id, itemId: id, to: z.number(),
+    aspects: z.record(z.string(), z.number()).optional(),
   }),
 ]);
 
@@ -332,7 +341,7 @@ function splitParagraphs(text: string): string[] {
 function touchedBundles(before: Story, cmd: Command): string[] {
   switch (cmd.type) {
     case 'setItemBox': case 'setLayout': case 'addPhotosToBlock': case 'removePhoto': case 'setFocus': case 'setTitle':
-    case 'addLabel': case 'updateLabel': case 'removeLabel': case 'titleToText':
+    case 'addLabel': case 'updateLabel': case 'removeLabel': case 'titleToText': case 'tidyBlock': case 'reorderPhoto':
       return [cmd.blockId];
     case 'textToTitle': {
       const i = before.blocks.findIndex(b => b.id === cmd.blockId);
@@ -522,6 +531,32 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
         label.x = clamp(want.x, 0, 1);
         label.y = clamp(want.y, 0, 1);
       }
+      break;
+    }
+    case 'tidyBlock': {
+      const block = photosBlock(s, cmd.blockId);
+      if (!isFree(block)) throw new CommandError('정리할 빈틈이 없습니다');
+      const boxes = repairBoxes(block.items.map((it) => it.box!), s.width);
+      const tidy = tidyBoxes(boxes, s.width);
+      if (sameBoxes(tidy, boxes)) throw new CommandError('정리할 빈틈이 없습니다');
+      block.items.forEach((it, i) => { it.box = tidy[i]!; });
+      break;
+    }
+    case 'reorderPhoto': {
+      const block = photosBlock(s, cmd.blockId);
+      photoItem(s, cmd.blockId, cmd.itemId);
+      if (block.items.length < 2) throw new CommandError('순서를 바꿀 사진이 하나뿐입니다');
+      const boxes = frozenBoxes(block, cmd.aspects, s.width);
+      const aspects = block.items.map((it) => safeAspect(cmd.aspects?.[it.id]));
+      const order = orderAfter(block, aspects, s.width, cmd.itemId, cmd.to);
+      if (!order) throw new CommandError('사진의 순서가 그대로입니다');
+      const byId = new Map(block.items.map((it) => [it.id, it]));
+      if (isFree(block)) {
+        // 칸은 그대로 두고 사진이 칸을 옮겨 앉는다: 보이는 순서의 k번째 칸을 새 순서의 k번째 사진에게
+        const slots = readingOrder(boxes).map((i) => boxes[i]!);
+        order.forEach((id, k) => { byId.get(id)!.box = slots[k]!; });
+      }
+      block.items = order.map((id) => byId.get(id)!);
       break;
     }
   }

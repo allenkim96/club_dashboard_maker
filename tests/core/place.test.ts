@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { computeLayout } from '../../src/core/layout';
 import {
   MAX_ASPECT, MAX_BUNDLE_HEIGHT, MIN_ASPECT, MIN_SIDE, MISSING_ASPECT, bundleGeometry, coverSize, fitBox, freezeRects, hits, isFree, pushDown,
-  placeBelow, readingOrder, repairBoxes, resolvedLayout, round4, safeAspect, turnFrame, turnedAspect, turnedFocus, zoomOf,
+  orderAfter, placeBelow, readingOrder, repairBoxes, resolvedLayout, round4, safeAspect, tidyBoxes, turnFrame, turnedAspect, turnedFocus, zoomOf,
 } from '../../src/core/place';
 import { B, bundle, freeBundle, photoItem, seeded } from '../helpers/bundles';
 
@@ -201,5 +201,47 @@ describe('place: placeBelow, readingOrder, resolvedLayout', () => {
     const turned = bundle('p', [photoItem('a', { turn: 90 })], 'auto');
     expect(resolvedLayout(turned, [1.5])).toBe('half');
     expect(resolvedLayout(bundle('p', [photoItem('a')], 'grid'), [1.5])).toBe('grid');
+  });
+});
+
+describe('place: tidy and reorder', () => {
+  test('tidyBoxes pulls up, then left (예 11)', () =>
+    expect(tidyBoxes([B(0,0,400,300), B(600,100,400,300), B(0,500,400,300)], 1200)).toEqual([B(0,0,400,300), B(400,0,400,300), B(0,300,400,300)]));
+
+  test('tidyBoxes on 200 random repaired sets: no overlap, same sizes, nothing moves down or right, a second pass changes nothing', () => {
+    const rnd = seeded(2);
+    for (let n = 0; n < 200; n++) {
+      const count = 1 + Math.floor(rnd() * 4);
+      const raw = Array.from({ length: count }, () => B(Math.floor(rnd() * 1100), Math.floor(rnd() * 1500), 80 + Math.floor(rnd() * 500), 80 + Math.floor(rnd() * 500)));
+      const boxes = repairBoxes(raw, 1200);
+      const out = tidyBoxes(boxes, 1200);
+      expect(out).toHaveLength(boxes.length);
+      out.forEach((o, i) => {
+        expect([o.w, o.h]).toEqual([boxes[i]!.w, boxes[i]!.h]);
+        expect(o.x).toBeLessThanOrEqual(boxes[i]!.x);
+        expect(o.y).toBeLessThanOrEqual(boxes[i]!.y);
+        expect(o.x).toBeGreaterThanOrEqual(0);
+        expect(o.y).toBeGreaterThanOrEqual(0);
+        out.forEach((p, j) => { if (j > i) expect(hits(o, p)).toBe(false); });
+      });
+      expect(tidyBoxes(out, 1200)).toEqual(out);
+    }
+  });
+
+  test('orderAfter in 큰 사진+아래 (설계 6.5의 세 예)', () => {
+    const b = bundle('p', [photoItem('P1'), photoItem('L2'), photoItem('P3')], 'bigTop');
+    const asp = [0.75, 1.5, 0.75];
+    expect(orderAfter(b, asp, 1200, 'P1', 0)).toBeNull();
+    expect(orderAfter(b, asp, 1200, 'L2', 1)).toBeNull();
+    expect(orderAfter(b, asp, 1200, 'P3', 1)).toEqual(['L2', 'P3', 'P1']);
+  });
+
+  test('orderAfter in a free bundle: reading order, clamped to, null when nothing changes', () => {
+    const b = freeBundle('p', { a: B(400,0,400,300), b: B(0,0,400,300), c: B(0,300,400,300) });
+    expect(orderAfter(b, [1, 1, 1], 1200, 'c', 0)).toEqual(['c', 'b', 'a']);
+    expect(orderAfter(b, [1, 1, 1], 1200, 'b', 99)).toEqual(['a', 'c', 'b']);
+    expect(orderAfter(b, [1, 1, 1], 1200, 'a', 1)).toBeNull();
+    expect(orderAfter(b, [1, 1, 1], 1200, 'c', 2)).toBeNull();
+    expect(orderAfter(b, [1, 1, 1], 1200, 'a', -5)).toEqual(['a', 'b', 'c']);
   });
 });

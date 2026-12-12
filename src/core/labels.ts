@@ -82,6 +82,8 @@ const LABELS: Record<string, Namer> = {
   addLogo: '로고 넣음',
   setTitleText: '활동 제목 고침',
   setItemBox: '사진 자리·크기 바꿈', // 자유 배치(뒤에 들어올 명령)
+  tidyBlock: '빈틈 정리함',
+  reorderPhoto: '사진 순서 바꿈',
 };
 
 export function commandLabel(before: Story, cmd: { type: string; [key: string]: unknown }): string {

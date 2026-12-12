@@ -150,3 +150,58 @@ export function resolvedLayout(block: PhotosBlock, aspects: number[]): Exclude<L
   if (block.layout !== 'auto') return block.layout;
   return pickLayout(block.items.map((it, i) => turnedAspect(aspects[i]!, it.turn)));
 }
+
+const overlapsOn = (a0: number, a1: number, b0: number, b1: number) => a0 < b1 && a1 > b0;
+
+/**
+ * 빈틈 정리(설계 7.7): 크기와 배열 순서는 그대로, 위로 그다음 왼쪽으로 당겨 붙이기를 아무것도 움직이지 않을 때까지 되풀이한다.
+ * 칸은 위와 왼쪽으로만 가므로 끝난다. 바른 칸(겹치지 않는 칸)을 받는다.
+ */
+export function tidyBoxes(boxes: Box[], width: number): Box[] {
+  void width;
+  let cur = boxes.map((b) => ({ ...b }));
+  for (;;) {
+    let moved = false;
+    const placed: Box[] = [];
+    for (const i of cur.map((_, k) => k).sort((a, b) => cur[a]!.y - cur[b]!.y || cur[a]!.x - cur[b]!.x || a - b)) {
+      const b = cur[i]!;
+      const top = Math.max(0, ...placed.filter((p) => overlapsOn(p.x, p.x + p.w, b.x, b.x + b.w)).map((p) => p.y + p.h));
+      const y = Math.min(b.y, top);
+      if (y !== b.y) moved = true;
+      b.y = y;
+      placed.push(b);
+    }
+    const done: Box[] = [];
+    for (const i of cur.map((_, k) => k).sort((a, b) => cur[a]!.x - cur[b]!.x || cur[a]!.y - cur[b]!.y || a - b)) {
+      const b = cur[i]!;
+      const left = Math.max(0, ...done.filter((p) => overlapsOn(p.y, p.y + p.h, b.y, b.y + b.h)).map((p) => p.x + p.w));
+      const x = Math.min(b.x, left);
+      if (x !== b.x) moved = true;
+      b.x = x;
+      done.push(b);
+    }
+    if (!moved) return cur;
+  }
+}
+
+/**
+ * reorderPhoto가 적을 items의 id 순서. 보이는 순서(readingOrder)가 달라지지 않으면 null. to는 [0, 사진 수 − 1]로 자른다.
+ * 템플릿 묶음은 items를 그 순서로 둔 묶음의 보이는 순서가 지금과 같을 때, 직접 놓은 묶음은 순서가 지금과 같을 때 null이다.
+ * aspects: items 순서의 돌리기 전 비율.
+ */
+export function orderAfter(block: PhotosBlock, aspects: number[], width: number, itemId: string, to: number): string[] | null {
+  const visible = (b: PhotosBlock, a: number[]) => {
+    const rects = bundleGeometry(b, a, width).rects;
+    return readingOrder(rects).map((i) => b.items[i]!.id);
+  };
+  const seen = visible(block, aspects);
+  if (!seen.includes(itemId)) return null;
+  const next = seen.filter((id) => id !== itemId);
+  next.splice(Math.min(seen.length - 1, Math.max(0, Math.trunc(to))), 0, itemId);
+  if (next.every((id, i) => id === seen[i])) return null;
+  if (isFree(block)) return next;
+  const byId = new Map(block.items.map((it, i) => [it.id, { it, aspect: aspects[i]! }]));
+  const moved = { ...block, items: next.map((id) => byId.get(id)!.it) };
+  const after = visible(moved, next.map((id) => byId.get(id)!.aspect));
+  return after.every((id, i) => id === seen[i]) ? null : next;
+}
