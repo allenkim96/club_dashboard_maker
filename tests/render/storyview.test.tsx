@@ -397,3 +397,79 @@ describe('free bundles', () => {
     expect(titled(B(0, 100, 600, 400))).toBe('rgb(17, 17, 17)');
   });
 });
+
+describe('zoom and turn', () => {
+  const infos = [info('a.jpg', 600, 400), info('b.jpg', 600, 400)];
+  const one = (extra: Partial<PhotoItem>) =>
+    view(storyOf([{ id: 'p', type: 'photos', layout: 'row', items: [item('a', 'a.jpg', extra)] }]), ctxOf(infos));
+  const figOf = (d: Document) => d.querySelector('figure[data-item-id="a"]') as HTMLElement;
+  const turnOf = (d: Document) => figOf(d).querySelector(':scope > span.turn') as HTMLElement;
+  const imgOf = (d: Document) => figOf(d).querySelector('img') as HTMLElement;
+  const place = (el: HTMLElement) => [el.style.left, el.style.top, el.style.width, el.style.height];
+
+  test('zoom scales the image about the focus point', () => {
+    const d = one({ focus: { x: 0.2, y: 0.5 }, zoom: 2 });
+    const img = imgOf(d);
+    expect(img.parentElement).toBe(figOf(d)); // 감싸는 요소 없이 같은 img
+    expect(turnOf(d)).toBeNull();
+    expect(img.style.objectPosition).toBe('20% 50%');
+    expect(img.style.transform).toBe('scale(2)');
+    expect(img.style.transformOrigin).toBe('20% 50%');
+  });
+
+  test('a hand-edited zoom is drawn inside 1..4', () => {
+    expect(imgOf(one({ zoom: 9 })).style.transform).toBe('scale(4)');
+    const small = imgOf(one({ zoom: 0.5 }));
+    expect(small.style.transform).toBe('');
+    expect(small.style.transformOrigin).toBe('');
+    expect(small.getAttribute('style')).toBe('object-position:50% 50%'); // 확대 없는 사진과 같다
+  });
+
+  test('turn 90 wraps the image in a turned box with swapped sides', () => {
+    const d = one({ box: B(0, 0, 300, 500), focus: { x: 0.2, y: 0.5 }, turn: 90 });
+    expect(place(figOf(d))).toEqual(['0px', '0px', '300px', '500px']);
+    const span = turnOf(d);
+    expect(span).not.toBeNull();
+    expect(place(span)).toEqual(['-100px', '100px', '500px', '300px']);
+    expect(span.style.transform).toBe('rotate(90deg)');
+    const img = imgOf(d);
+    expect(img.parentElement).toBe(span);
+    expect(figOf(d).querySelectorAll('img')).toHaveLength(1);
+    expect(img.style.objectPosition).toBe('50% 80%'); // (u, v) = (focus.y, 1 − focus.x)
+  });
+
+  test('turn 180 keeps the box and mirrors the focus', () => {
+    const d = one({ box: B(0, 0, 300, 500), focus: { x: 0.2, y: 0.5 }, turn: 180 });
+    const span = turnOf(d);
+    expect(place(span)).toEqual(['0px', '0px', '300px', '500px']);
+    expect(span.style.transform).toBe('rotate(180deg)');
+    expect(imgOf(d).parentElement).toBe(span);
+    expect(imgOf(d).style.objectPosition).toBe('80% 50%'); // (1 − focus.x, 1 − focus.y)
+  });
+
+  test('turn and zoom together: the span turns, the image scales about (u, v) inside it', () => {
+    const d = one({ box: B(0, 0, 300, 500), focus: { x: 0.2, y: 0.5 }, turn: 90, zoom: 2 });
+    const span = turnOf(d);
+    expect(span.style.transform).toBe('rotate(90deg)');
+    const img = imgOf(d);
+    expect(img.parentElement).toBe(span);
+    expect([img.style.objectPosition, img.style.transform, img.style.transformOrigin]).toEqual(['50% 80%', 'scale(2)', '50% 80%']);
+  });
+
+  test('a box whose sides differ by an odd number gets a turned span half a px larger on every side', () => {
+    // 칸 301×500: 정확한 자리는 left −99.5, top 99.5, 500×301. 가운데(150.5, 250)를 그대로 두고 정수 px로 넉넉히 잡는다
+    const at = (turn: 90 | 180 | 270) => place(turnOf(one({ box: B(0, 0, 301, 500), turn })));
+    expect(at(90)).toEqual(['-100px', '99px', '501px', '302px']);
+    expect(at(270)).toEqual(['-100px', '99px', '501px', '302px']);
+    expect(at(180)).toEqual(['0px', '0px', '301px', '500px']); // 180도는 칸 그대로라 반 px가 없다
+  });
+
+  test('a template bundle lays a turned photo out with its turned aspect', () => {
+    const items = [item('a', 'a.jpg'), item('b', 'b.jpg', { turn: 90 })];
+    const d = view(storyOf([{ id: 'p', type: 'photos', layout: 'row', items }]), ctxOf(infos));
+    const layout = computeLayout([1.5, 1 / 1.5], 'row', 1200);
+    const figs = [...d.querySelectorAll('figure')] as HTMLElement[];
+    expect(figs.map(place)).toEqual(layout.rects.map((r) => [`${r.x}px`, `${r.y}px`, `${r.w}px`, `${r.h}px`]));
+    expect((d.querySelector('.photos') as HTMLElement).style.height).toBe(`${layout.height}px`);
+  });
+});

@@ -4,6 +4,7 @@
 .story .photos { position: relative; overflow: hidden; }
 .story figure { position: absolute; margin: 0; padding: 0; overflow: hidden; background: #E6E6E6; }
 .story figure img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.story figure .turn { position: absolute; display: block; }
 .story figure.missing { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; background: #EEEEEE; color: #666666; font-size: 28px; text-align: center; }
 .story .sequence figure { margin: 0; border: 0; border-radius: 0; }
 .story figure.missing .missing-name { max-width: 100%; font-size: 24px; overflow-wrap: anywhere; }

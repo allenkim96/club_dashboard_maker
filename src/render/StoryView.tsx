@@ -1,8 +1,8 @@
 import type { CSSProperties } from 'react';
 import { computeLayout, type Rect } from '../core/layout';
-import { MISSING_ASPECT, bundleGeometry, isFree } from '../core/place';
+import { MISSING_ASPECT, bundleGeometry, isFree, zoomOf } from '../core/place';
 import type { AssetInfo } from '../core/library';
-import type { AssetRef, Block, GifBlock, Label, Overlay, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
+import type { AssetRef, Block, GifBlock, Label, Overlay, PhotoItem, PhotosBlock, SequenceBlock, Story, Turn } from '../core/types';
 
 export type RenderCtx = {
   assets: Map<string, AssetInfo>; // key = `${root}:${path}`
@@ -90,6 +90,41 @@ function MissingText({ src, what = '사진' }: { src: AssetRef; what?: '사진' 
 
 const boxStyle = (rect: Rect): CSSProperties => ({ left: px(rect.x), top: px(rect.y), width: px(rect.w), height: px(rect.h) });
 
+type Point = { x: number; y: number };
+
+/** img의 보이는 부분(object-position)과, 확대하면 같은 점을 기준으로 한 scale. p는 img 좌표의 0~1. */
+function imgStyle(p: Point, zoom: number): CSSProperties {
+  const at = `${p.x * 100}% ${p.y * 100}%`;
+  return zoom === 1 ? { objectPosition: at } : { objectPosition: at, transform: `scale(${zoom})`, transformOrigin: at };
+}
+
+/** focus는 보이는 모습 기준이다. 돌리기 전 img에 적는 좌표 (u, v)(설계 8.3의 표). */
+function unturned(f: Point, turn: Turn): Point {
+  switch (turn) {
+    case 90:
+      return { x: f.y, y: 1 - f.x };
+    case 180:
+      return { x: 1 - f.x, y: 1 - f.y };
+    case 270:
+      return { x: 1 - f.y, y: f.x };
+  }
+}
+
+/**
+ * 돌린 사진을 감싸는 span: 돌리기 전의 크기(90·270도면 칸의 가로·세로를 바꾼 크기)로 칸의 가운데에 놓고 그 가운데를 기준으로 돈다.
+ * 칸의 가로·세로 차가 홀수면 자리가 반 px에 걸려 브라우저가 가장자리를 칸의 회색 바탕과 섞을 수 있다:
+ * 그때는 가운데를 그대로 두고 사방으로 반 px씩(폭·높이 1px) 넉넉히 잡아 정수 px에 놓는다. 넘친 부분은 figure가 자른다.
+ */
+function turnStyle(w: number, h: number, turn: Turn): CSSProperties {
+  const rotate = `rotate(${turn}deg)`;
+  if (turn === 180) return { left: px(0), top: px(0), width: px(w), height: px(h), transform: rotate };
+  const odd = (w - h) % 2 !== 0;
+  const [left, top] = [(w - h) / 2, (h - w) / 2];
+  return odd
+    ? { left: px(Math.floor(left)), top: px(Math.floor(top)), width: px(h + 1), height: px(w + 1), transform: rotate }
+    : { left: px(left), top: px(top), width: px(h), height: px(w), transform: rotate };
+}
+
 function FigureView({ item, rect, ctx }: { item: PhotoItem; rect: Rect; ctx: RenderCtx }) {
   const asset = ctx.assets.get(assetKey(item.src));
   const box = boxStyle(rect);
@@ -113,14 +148,17 @@ function FigureView({ item, rect, ctx }: { item: PhotoItem; rect: Rect; ctx: Ren
       </figure>
     );
   }
+  const zoom = zoomOf(item);
+  const img = (p: Point) => <img src={ctx.urlFor(item.src)} alt="" draggable={false} style={imgStyle(p, zoom)} />;
   return (
     <figure data-item-id={item.id} style={box}>
-      <img
-        src={ctx.urlFor(item.src)}
-        alt=""
-        draggable={false}
-        style={{ objectPosition: `${item.focus.x * 100}% ${item.focus.y * 100}%` }}
-      />
+      {item.turn === undefined ? (
+        img(item.focus)
+      ) : (
+        <span className="turn" style={turnStyle(rect.w, rect.h, item.turn)}>
+          {img(unturned(item.focus, item.turn))}
+        </span>
+      )}
       {overlays}
     </figure>
   );
