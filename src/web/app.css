@@ -1309,28 +1309,12 @@ ol {
   background: transparent;
   box-shadow: none;
 }
-.minimap-picture.pieces .story > section {
-  box-shadow: 0 1px 2px rgba(20, 30, 26, 0.18);
-}
 /* 미니맵의 움짤은 파일을 받지 않고 초록 띠로 */
 .minimap-picture.pieces .story > section.gif-block {
   background: var(--go);
 }
 .minimap-picture.pieces .gif-still {
   background: transparent;
-}
-.minimap-piece {
-  position: absolute;
-  right: calc(100% + 2px);
-  min-width: 8px;
-  font-size: 9.5px;
-  font-weight: 700;
-  line-height: 12px;
-  color: var(--on-canvas);
-  text-align: right;
-}
-.minimap-piece.is-gif {
-  color: var(--go-deep);
 }
 .minimap-tick {
   position: absolute;
@@ -1362,8 +1346,15 @@ ol {
 }
 .minimap-total {
   margin-top: 8px;
+  padding: 0 6px;
   font-size: var(--fs-11);
   font-weight: 600;
+  line-height: 1.35;
+  text-align: center;
+}
+/* 칸이 좁으면 '이미지 2장,' / '움짤 1개' 두 줄로 */
+.minimap-count {
+  white-space: nowrap;
 }
 
 /* 배율 띠: 작업 면 아래 가운데 */
@@ -1888,9 +1879,6 @@ ol {
 .export-preview-paper.pieces {
   background: transparent;
   box-shadow: none;
-}
-.export-preview-paper.pieces .story > section {
-  box-shadow: 0 2px 6px rgba(20, 30, 26, 0.16);
 }
 .export-side {
   display: flex;
@@ -2828,6 +2816,15 @@ button:active:not(:disabled) {
   }
   button:active:not(:disabled) {
     transform: none;
+  }
+  /* 종이가 갈라지고 붙는 것은 첫 프레임에 끝난다(위의 80ms 바꿈도 걸지 않는다) */
+  .paper-box.is-split,
+  .paper-sheet,
+  .paper-gap,
+  .piece-tag,
+  .pieces .story,
+  .pieces .story > section {
+    transition: none !important;
   }
   @keyframes rise-in {
     from {

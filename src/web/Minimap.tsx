@@ -123,11 +123,6 @@ export function Minimap(props: {
           >
             <MiniPicture story={story} ctx={ctx} />
           </div>
-          {pieces.map((p) => (
-            <span key={p.number} className={`minimap-piece num${p.kind === 'gif' ? ' is-gif' : ''}`} style={{ top: `${p.top * k}px` }} aria-hidden="true">
-              {p.number}
-            </span>
-          ))}
           {ticks.map((t) => (
             <span key={t.y} className="minimap-tick num" style={{ top: `${t.y * k}px` }} aria-hidden="true">{t.label}</span>
           ))}
@@ -135,7 +130,7 @@ export function Minimap(props: {
         </div>
       </div>
       {split ? (
-        <p className="minimap-total num" title="저장될 파일">{`이미지 ${images}장, 움짤 ${gifs}개`}</p>
+        <p className="minimap-total num" title="저장될 파일"><span className="minimap-count">{`이미지 ${images}장,`}</span> <span className="minimap-count">{`움짤 ${gifs}개`}</span></p>
       ) : (
         <p className="minimap-total num" title="저장될 이미지의 세로 길이">{thousands.format(Math.round(total))}px</p>
       )}

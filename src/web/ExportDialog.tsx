@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { Story } from '../core/types';
-import { StoryView, type RenderCtx } from '../render/StoryView';
+import { assetKey, StoryView, type RenderCtx } from '../render/StoryView';
 import { api, ApiError, type ExportPlan } from './api';
 import { Icon } from './Icon';
 import { formatBytes, piecesOf, saveLabel, unsavedIn } from './pieces';
@@ -59,7 +59,17 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
   const shown = useMemo(() => withEndLogo(props.story, props.ctx), [props.story, props.ctx]);
   const hasGif = shown.blocks.some((b) => b.type === 'gif');
   const onScreen = useMemo(() => piecesOf(shown.blocks, unsavedIn(props.ctx)), [shown, props.ctx]);
-  const title = saveLabel(shown.blocks, onScreen);
+  // 준비가 끝나면 이름과 미리 보기는 서버가 실제로 쓸 파일을 따른다(읽지 못한 움짤은 빠진다).
+  const title = plan === null || !hasGif ? saveLabel(shown.blocks, onScreen) : `파일 ${plan.parts.length}개로 저장`;
+  const previewCtx = useMemo<RenderCtx>(() => {
+    const gone = new Set(plan?.missingGifs ?? []);
+    if (gone.size === 0) return props.ctx;
+    const assets = new Map(props.ctx.assets);
+    for (const b of shown.blocks) {
+      if (b.type === 'gif' && gone.has(b.src.path.split('/').pop() ?? b.src.path)) assets.delete(assetKey(b.src));
+    }
+    return { ...props.ctx, assets };
+  }, [plan, props.ctx, shown]);
   const previewZoom = PREVIEW_WIDTH / props.story.width;
 
   const prepare = useCallback(async (): Promise<ExportPlan> => {
@@ -156,7 +166,7 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
           style={{ zoom: previewZoom, ...(hasGif ? { '--split-gap': `${PREVIEW_GAP / previewZoom}px` } as CSSProperties : {}) }}
           inert
         >
-          <StoryView story={shown} ctx={props.ctx} />
+          <StoryView story={shown} ctx={previewCtx} />
         </div>
       </div>
       <div className="export-side">

@@ -360,6 +360,31 @@ describe('ExportDialog with gifs', () => {
     expect(rows('저장할 파일')).toEqual([['1', '이미지', '1200 × 1,000'], ['2', '이미지', '1200 × 700']]);
   });
 
+  test('once the plan is known, the title and the preview follow the files the export will write', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan({
+      missingGifs: ['스윙-abc123-f00020-00049-x1.gif'],
+      parts: [{ kind: 'image', height: 1000, blockIds: ['t1'] }, { kind: 'image', height: 700, blockIds: ['t2'] }],
+    }));
+    const files = [`${OUT}\\${ACTIVITY}-1.png`, `${OUT}\\${ACTIVITY}-2.png`];
+    vi.spyOn(api, 'exportCommit').mockResolvedValue({ files });
+    openGif();
+    // 준비 전에는 화면의 수
+    expect(screen.getByRole('dialog', { name: '파일 3개로 저장' })).toBeTruthy();
+    await screen.findByRole('list', { name: '저장할 파일' });
+    expect(screen.getByRole('dialog', { name: '파일 2개로 저장' })).toBeTruthy();
+    expect(screen.queryByText(/파일 3개/)).toBeNull();
+    // 미리 보기: 읽지 못한 움짤은 저장될 파일처럼 보이지 않는다(찾을 수 없는 자리로 그린다)
+    const previewGif = document.querySelector('.export-preview-paper section[data-block-id="g1"]')!;
+    expect(previewGif.querySelector('img')).toBeNull();
+    expect(previewGif.querySelector('figure.missing')).not.toBeNull();
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    await screen.findByText('저장했습니다');
+    expect(screen.getByRole('dialog', { name: '파일 2개로 저장' })).toBeTruthy();
+    expect(screen.queryByText(/파일 3개/)).toBeNull();
+    expect(rows('저장한 파일').map((r) => r.slice(0, 2))).toEqual([['1', '이미지'], ['2', '이미지']]);
+  });
+
   test('a height limit that makes more files than pieces is explained after saving', async () => {
     const user = userEvent.setup();
     vi.spyOn(api, 'exportPrepare').mockResolvedValue(threeParts);

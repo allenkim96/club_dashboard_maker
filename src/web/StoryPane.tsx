@@ -301,15 +301,62 @@ export function StoryPane(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [geo.total, topsKey, piecesKey]);
 
+  /**
+   * 갈라진 종이가 한 장으로 돌아갈 때: 잠깐 갈라진 모양(투명한 종이 틀, 투명한 이야기)으로 두고, 옛 이미지 조각마다 임시 종이를
+   * 옛 자리에서 새 자리로 옮겨 틈을 닫는다. 끝나면 임시 종이를 치우고 한 장의 종이로 돌아간다.
+   */
+  function rejoin(images: { blockIds: string[]; box: Box }[]) {
+    const box = root.current?.querySelector<HTMLElement>('.paper-box');
+    const paperEl = paper.current;
+    if (!box || !paperEl || typeof box.animate !== 'function') return;
+    const temps: HTMLElement[] = [];
+    for (const sh of images) {
+      const now = unionOf(geo, sh.blockIds);
+      if (!now) continue;
+      const el = document.createElement('div');
+      el.className = 'paper-sheet is-image is-joining';
+      el.setAttribute('aria-hidden', 'true');
+      el.dataset.kind = 'image';
+      el.dataset.blocks = sh.blockIds.join(' ');
+      Object.assign(el.style, { left: '0px', width: `${story.width * scale}px`, top: `${now.y * scale}px`, height: `${now.h * scale}px` });
+      box.prepend(el);
+      el.animate(
+        [{ top: `${sh.box.y * scale}px`, height: `${sh.box.h * scale}px` }, { top: `${now.y * scale}px`, height: `${now.h * scale}px` }],
+        { duration: SPLIT_MS, easing: EASE_OUT },
+      );
+      temps.push(el);
+    }
+    if (temps.length < 2) {
+      temps.forEach((el) => el.remove());
+      return;
+    }
+    box.classList.add('is-split');
+    paperEl.classList.add('pieces');
+    window.setTimeout(() => {
+      temps.forEach((el) => el.remove());
+      // 그 사이 다시 갈라졌으면(움짤을 되돌렸으면) React가 정한 모양을 그대로 둔다
+      if (!lastSheets.current.split) {
+        box.classList.remove('is-split');
+        paperEl.classList.remove('pieces');
+      }
+    }, SPLIT_MS);
+  }
+
   // ---------- 자리가 바뀐 블록과 사진은 옛 자리에서 새 자리로 미끄러진다(배치 바꾸기, 옮기기, 지우기) ----------
   const lastGeo = useRef<Geometry>(EMPTY_GEO);
   const lastScale = useRef(scale);
+  // 지난번 자리의 이미지 조각들(마지막 움짤을 지우면 이것들이 다시 붙는 모습을 그린다)
+  const lastSheets = useRef<{ split: boolean; images: { blockIds: string[]; box: Box }[] }>({ split: false, images: [] });
   useLayoutEffect(() => {
     const before = lastGeo.current;
     lastGeo.current = geo;
     const zoomed = lastScale.current !== scale;
     lastScale.current = scale;
+    const was = lastSheets.current;
+    lastSheets.current = { split, images: sheets.filter((sh) => sh.kind === 'image').map((sh) => ({ blockIds: sh.blockIds, box: sh.box })) };
     if (before === EMPTY_GEO || !paper.current || reducedMotion()) return;
+    // 마지막 움짤을 지웠다: 종이는 한 장이 되지만, 그 전에 옛 조각들이 틈을 닫으며 다시 붙는다.
+    if (!zoomed && was.split && !split) rejoin(was.images);
     // 종이 조각: 옛 블록 자리를 덮던 모양에서 지금 모양으로(움짤을 넣으면 갈라져 벌어지고, 지우면 다시 붙는다).
     // 배율을 바꾼 것은 움직이지 않는다(틈의 크기만 바뀌었다).
     if (!zoomed) {
