@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { RefusedError } from '../../src/core/errors';
 import { toolDir, versionsDir, type Roots } from '../../src/core/paths';
 import { HISTORY_LIMIT, StoryStore, VERSION_INTERVAL_MS, VERSION_LIMIT } from '../../src/core/store';
@@ -151,9 +151,11 @@ test('auto: the first command keeps the document as it was, then every 10 minute
   expect(VERSION_INTERVAL_MS).toBe(10 * 60 * 1000);
   expect(await store.versions()).toEqual([]);
   await add(store, 'a');
+  expect(await store.versions()).toEqual([]); // 빈 문서는 버전으로 남기지 않는다
+  await store.apply({ type: 'addLogo' });
   let list = await store.versions();
   expect(list).toHaveLength(1);
-  expect(list[0]).toMatchObject({ reason: 'auto', at: now().toISOString(), blocks: 0, photos: 0 });
+  expect(list[0]).toMatchObject({ reason: 'auto', at: now().toISOString(), blocks: 1, photos: 0 });
 
   tick(5 * 60 * 1000);
   await add(store, 'b');
@@ -164,7 +166,7 @@ test('auto: the first command keeps the document as it was, then every 10 minute
   list = await store.versions();
   expect(list).toHaveLength(2);
   expect(list[0]).toMatchObject({ reason: 'auto', at: now().toISOString(), blocks: 2 }); // 새것부터, c를 넣기 전
-  expect(texts(await store.version(list[0]!.id))).toEqual(['b', 'a']);
+  expect(texts(await store.version(list[0]!.id))).toEqual(['b', 'a', 'logo']);
   expect(list[0]!.id > list[1]!.id).toBe(true);
   for (const v of list) expect(v.id).toMatch(/^[0-9A-Za-z-]+$/);
 });
@@ -176,9 +178,10 @@ test('a failed command keeps no version', async () => {
 
 test('the same content (rev and exports aside) is not kept twice', async () => {
   await add(store, 'a');
+  await add(store, 'b'); // 'a'만 있는 문서를 남긴다
   await store.undo();
   tick(11 * 60 * 1000);
-  await add(store, 'b'); // 지금 문서(빈 문서, rev만 다름)는 마지막 버전과 같다
+  await add(store, 'c'); // 지금 문서('a', rev만 다름)는 마지막 버전과 같다
   expect(await store.versions()).toHaveLength(1);
   await store.recordExport('x.png');
   await store.saveVersion('export');
@@ -187,6 +190,112 @@ test('the same content (rev and exports aside) is not kept twice', async () => {
   await store.recordExport('y.png');
   await store.saveVersion('export'); // exports만 다르다
   expect(await store.versions()).toHaveLength(2);
+});
+
+test('exporting content equal to the last version marks that version as export instead of copying it', async () => {
+  await add(store, 'a');
+  await add(store, 'b');
+  await store.undo();
+  tick(11 * 60 * 1000);
+  await add(store, 'c');
+  await store.undo();
+  const [before] = await store.versions();
+  expect(before).toMatchObject({ reason: 'auto', blocks: 1 });
+  tick();
+  await store.saveVersion('export');
+  const after = await store.versions();
+  expect(after).toEqual([{ ...before!, reason: 'export' }]);
+  expect(texts(await store.version(before!.id))).toEqual(['a']);
+});
+
+test('a document with no blocks (the closing logo aside) is never kept, for any reason', async () => {
+  await store.apply({ type: 'addLogo' });
+  await store.saveVersion('export');
+  tick(11 * 60 * 1000);
+  await add(store, 'a'); // 그 전 문서는 로고뿐이다
+  expect(await store.versions()).toEqual([]);
+  await store.undo();
+  const loaded = await store.importStory({ ...emptyStory('x'), blocks: [{ id: 't', type: 'text', paragraphs: ['불러옴'] }] });
+  expect(texts(loaded)).toEqual(['불러옴']);
+  expect(await store.versions()).toEqual([]); // 불러오기 전 문서는 로고뿐이었다
+  tick(11 * 60 * 1000);
+  await add(store, 'b');
+  const [v] = await store.versions();
+  await store.undo();
+  await store.undo(); // 로고뿐인 문서
+  await store.restoreVersion(v!.id);
+  expect((await store.versions()).map((x) => x.reason)).toEqual(['auto']);
+});
+
+test('a clock that went back still writes the newest version, never prunes it, and counts as time to save', async () => {
+  for (let i = 0; i < 100; i++) {
+    tick(11 * 60 * 1000);
+    await add(store, `t${i}`);
+  }
+  expect(await versionFiles()).toHaveLength(99); // 첫 명령 전은 빈 문서였다
+  await store.saveVersion('export');
+  const newest = (await versionFiles()).at(-1)!;
+  await add(store, 'more'); // 10분 안: 남기지 않는다
+  clock -= 24 * 60 * 60 * 1000; // 시계가 하루 뒤로 갔다
+  await add(store, 'behind'); // 마지막 버전과의 차이가 음수: 남긴다
+  let files = await versionFiles();
+  expect(files).toHaveLength(100);
+  expect(files.at(-1)! > newest).toBe(true);
+  const [v] = await store.versions();
+  expect(v).toMatchObject({ reason: 'auto', blocks: 101 });
+
+  const target = (await store.versions()).at(-1)!;
+  await store.restoreVersion(target.id);
+  files = await versionFiles();
+  expect(files).toHaveLength(100);
+  const list = await store.versions();
+  expect(list[0]).toMatchObject({ reason: 'restore', blocks: 102 });
+  expect(list.map((x) => x.id)).toEqual([...list.map((x) => x.id)].sort().reverse());
+}, 60_000);
+
+test('a version that cannot be deleted while pruning is skipped and logged; the command still works', async () => {
+  const logged: unknown[] = [];
+  const s = new StoryStore(roots, { now, log: (e) => logged.push(e) });
+  for (let i = 0; i < 101; i++) {
+    tick(11 * 60 * 1000);
+    await add(s, `t${i}`);
+  }
+  expect(await versionFiles()).toHaveLength(100);
+  const rm = vi.spyOn(fs, 'rm').mockImplementation(async (p) => {
+    if (String(p).includes('버전')) throw Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' });
+  });
+  try {
+    tick(11 * 60 * 1000);
+    const next = await add(s, 'busy');
+    expect(next.blocks).toHaveLength(102);
+    const [v] = await s.versions();
+    await expect(s.restoreVersion(v!.id)).resolves.toMatchObject({ blocks: expect.any(Array) });
+  } finally {
+    rm.mockRestore();
+  }
+  expect(logged.length).toBeGreaterThan(0);
+  expect(await versionFiles()).toHaveLength(102);
+}, 60_000);
+
+test('a history file that cannot be read right now is not replaced: the command is refused and the story kept', async () => {
+  for (let i = 0; i < 3; i++) await add(store, `t${i}`);
+  const story = await fs.readFile(storyFile(), 'utf8');
+  const history = await fs.readFile(historyFile(), 'utf8');
+  const real = fs.readFile.bind(fs);
+  const spy = vi.spyOn(fs, 'readFile').mockImplementation((async (p: unknown, ...rest: unknown[]) => {
+    if (String(p).endsWith('story.history.json')) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    return (real as (...a: unknown[]) => Promise<unknown>)(p, ...rest);
+  }) as typeof fs.readFile);
+  try {
+    for (const run of [() => add(store, 'x'), () => store.undo(), () => store.history(), () => store.jump('undo', 1)]) {
+      await expect(run()).rejects.toMatchObject({ status: 503, message: '작업 기록을 읽지 못했습니다. 잠시 뒤 다시 시도하세요.' });
+    }
+  } finally {
+    spy.mockRestore();
+  }
+  expect(await fs.readFile(storyFile(), 'utf8')).toBe(story);
+  expect(await fs.readFile(historyFile(), 'utf8')).toBe(history);
+  expect((await store.history()).undo).toHaveLength(3);
 });
 
 test('export keeps the given document with reason export', async () => {
@@ -229,6 +338,7 @@ test('restore keeps the current document, is one step, and one Ctrl+Z undoes it'
 
 test('unknown or broken version ids are refused with 404', async () => {
   await add(store, 'a');
+  await add(store, 'b');
   const [v] = await store.versions();
   for (const id of ['nope', '..', '../story', '99991231T235959999Z']) {
     await expect(store.version(id)).rejects.toMatchObject({ status: 404, message: '버전을 찾을 수 없습니다' });

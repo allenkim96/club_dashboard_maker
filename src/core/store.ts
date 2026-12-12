@@ -51,6 +51,7 @@ const KNOWN_VERSION = 1;
 const KNOWN_BLOCK_TYPES = new Set(['text', 'photos', 'sequence', 'gif', 'logo']);
 const CORRUPT_PREFIX = 'story.corrupt-';
 const VERSION_NOT_FOUND = '버전을 찾을 수 없습니다';
+const HISTORY_UNREADABLE = '작업 기록을 읽지 못했습니다. 잠시 뒤 다시 시도하세요.';
 
 /** JSON으로는 읽히는데 version이 더 크거나, 이 도구가 모르는 블록 종류가 있는가. */
 export function isNewerDocument(json: unknown): boolean {
@@ -214,29 +215,48 @@ export class StoryStore {
   private async autoVersion(current: Story, at: Date): Promise<void> {
     try {
       const last = (await versionIds(this.versionDir)).at(-1);
-      if (last !== undefined && at.getTime() - versionTime(last) <= VERSION_INTERVAL_MS) return;
+      // 시계가 뒤로 갔으면(차이가 음수) 남길 때로 본다.
+      const since = last === undefined ? Infinity : at.getTime() - versionTime(last);
+      if (since >= 0 && since <= VERSION_INTERVAL_MS) return;
       await this.writeVersion('auto', current);
     } catch (e) {
       this.log(e);
     }
   }
 
+  /**
+   * 문서를 버전으로 남긴다. 블록이 없는 문서(끝 로고 빼고)는 남기지 않는다(잃을 것이 없다).
+   * 마지막 버전과 내용이 같으면 새로 남기지 않되, 내보내기라면 그 버전의 이유를 'export'로 바꾼다(올린 판 딱지).
+   * 새 id는 늘 가장 새 id보다 뒤다(시계가 뒤로 가도): 그래서 방금 쓴 버전은 지우는 쪽에 들지 않는다.
+   */
   private async writeVersion(reason: VersionReason, story: Story): Promise<void> {
+    if (storyCounts(story).blocks === 0) return;
     const ids = await versionIds(this.versionDir);
     const last = ids.at(-1);
     if (last !== undefined) {
       const file = await readVersionFile(this.versionDir, last);
-      if (file && sameContent(file.story, story)) return;
+      if (file && sameContent(file.story, story)) {
+        if (reason === 'export' && file.reason !== 'export') {
+          await this.atomicWrite(path.join(this.versionDir, `${last}.json`), versionContent(file.at, 'export', file.story), { compact: true });
+        }
+        return;
+      }
     }
     const at = this.now();
-    const id = freeVersionId(at.getTime(), new Set(ids));
+    const floor = last === undefined ? at.getTime() : Math.max(at.getTime(), versionTime(last) + 1);
+    const id = freeVersionId(floor, new Set(ids));
     await this.atomicWrite(path.join(this.versionDir, `${id}.json`), versionContent(at.toISOString(), reason, story), { compact: true });
     // 가장 오래된 것부터 지운다. 이 폴더에서 버전 이름 모양인 파일(도구가 쓴 것)만 센다.
+    // 지우지 못한 것(드라이브 동기화가 잡고 있음 등)은 적어 두고 다음에 다시 지운다: 이 일을 막지 않는다.
     const all = [...ids, id].sort();
     for (const old of all.slice(0, Math.max(0, all.length - VERSION_LIMIT))) {
-      const file = path.join(this.versionDir, `${old}.json`);
-      assertWritable(file, this.roots);
-      await fs.rm(file, { force: true });
+      try {
+        const file = path.join(this.versionDir, `${old}.json`);
+        assertWritable(file, this.roots);
+        await fs.rm(file, { force: true });
+      } catch (e) {
+        this.log(e);
+      }
     }
   }
 
@@ -332,12 +352,21 @@ export class StoryStore {
    * 기록 파일의 고친 시각으로 읽는다. 한쪽 목록에 읽지 못하는 칸이 있으면 그 목록은 비운다(중간을 건너뛰지 않는다).
    */
   private async readHistory(): Promise<History> {
-    let raw: unknown;
+    let text: string;
     let fileTime: string;
     try {
-      const [text, st] = await Promise.all([fs.readFile(this.historyPath, 'utf8'), fs.stat(this.historyPath)]);
-      raw = JSON.parse(text);
+      const [t, st] = await Promise.all([fs.readFile(this.historyPath, 'utf8'), fs.stat(this.historyPath)]);
+      text = t;
       fileTime = st.mtime.toISOString();
+    } catch (e) {
+      if (isMissing(e)) return { rev: 0, exports: [], undo: [], redo: [] };
+      // 잠깐 잡혀 있거나(EBUSY) 읽을 수 없다: 빈 기록으로 보고 다음 명령이 기록을 한 칸으로 덮어쓰지 않게 멈춘다.
+      this.log(e);
+      throw new RefusedError(503, HISTORY_UNREADABLE);
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
     } catch {
       return { rev: 0, exports: [], undo: [], redo: [] };
     }
