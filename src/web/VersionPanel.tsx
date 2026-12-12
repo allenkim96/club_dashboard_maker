@@ -18,17 +18,21 @@ export const versionSize = (v: { blocks: number; photos: number }) => `블록 ${
 
 type Group = { key: string; heading: string; items: VersionInfo[]; today: boolean };
 
+/**
+ * 서버가 준 순서(새 id가 위)를 그대로 두고, 날짜가 바뀌는 곳마다 머리글을 단다.
+ * PC 시계가 뒤로 간 적이 있으면 at이 순서와 어긋날 수 있다: 다시 정렬하거나 같은 날을 한데 모으지 않는다.
+ */
 function groupByDay(list: VersionInfo[], now: Date): Group[] {
   const todayKey = dayKey(now.toISOString());
-  const groups: Group[] = [{ key: todayKey, heading: '오늘', items: [], today: true }];
+  let last: Group = { key: todayKey, heading: '오늘', items: [], today: true };
+  const groups: Group[] = [last];
   for (const v of list) {
     const key = dayKey(v.at);
-    let g = groups.find((x) => x.key === key);
-    if (!g) {
-      g = { key, heading: dayHeading(v.at, now), items: [], today: false };
-      groups.push(g);
+    if (key !== last.key) {
+      last = { key, heading: dayHeading(v.at, now), items: [], today: false };
+      groups.push(last);
     }
-    g.items.push(v);
+    last.items.push(v);
   }
   return groups;
 }
@@ -92,8 +96,8 @@ export function VersionPanel(props: {
         </div>
       ) : (
         <div className="version-scroll">
-          {groups.map((g) => (g.items.length === 0 && !g.today ? null : (
-            <section key={g.key} className="version-day">
+          {groups.map((g, i) => (g.items.length === 0 && !g.today ? null : (
+            <section key={`${g.key}#${i}`} className="version-day">
               <h3 className="version-day-title">{g.heading}</h3>
               <ol className="version-list">
                 {g.today && (

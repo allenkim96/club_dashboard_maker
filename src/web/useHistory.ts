@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, type HistoryView } from './api';
 
-/** 작업 내역을 읽지 못했을 때(옛 서버 등)의 화면 문장. 기록 파일이 잠겨 있으면(503) 서버 문장을 그대로 쓴다. */
+/**
+ * 작업 내역을 읽지 못했을 때(옛 서버 등)의 화면 문장.
+ * 서버가 이유와 할 일을 말해 주는 거절은 그 문장을 그대로 쓴다:
+ * 503 기록 파일이 잠김, 409 기록 파일 자리에 폴더가 있음 또는 더 새 도구의 문서.
+ */
 export const HISTORY_UNREADABLE = '작업 내역을 읽지 못했습니다';
 
 /** view: 서버가 준 작업 내역(아직 모르면 null). failed: 읽지 못했을 때 보여 줄 문장. reload: 다시 읽는다. */
@@ -17,7 +21,7 @@ export function useHistory(activity: string, rev: number | null): HistoryState {
     let alive = true;
     api.history(activity).then(
       (view) => alive && setState({ view, failed: null }),
-      (e: unknown) => alive && setState({ view: null, failed: e instanceof ApiError && e.status === 503 ? e.message : HISTORY_UNREADABLE }),
+      (e: unknown) => alive && setState({ view: null, failed: e instanceof ApiError && (e.status === 503 || e.status === 409) ? e.message : HISTORY_UNREADABLE }),
     );
     return () => {
       alive = false;

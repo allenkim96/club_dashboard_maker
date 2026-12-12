@@ -64,6 +64,21 @@ describe('VersionPanel', () => {
     expect(within(aside).getByText('이미지로 저장함')).toBeTruthy();
   });
 
+  test('keeps the server order (newest id first) even when the PC clock went backwards; days are not merged across it', async () => {
+    const skewed: VersionInfo[] = [
+      { id: 'v3', at: iso(12, 9, 0), reason: 'auto', blocks: 3, photos: 3 },
+      { id: 'v2', at: iso(11, 21, 40), reason: 'auto', blocks: 2, photos: 2 },
+      { id: 'v1', at: iso(12, 14, 5), reason: 'auto', blocks: 1, photos: 1 },
+    ];
+    vi.spyOn(api, 'versions').mockResolvedValue(skewed);
+    panel();
+    const aside = screen.getByRole('complementary', { name: '버전 기록' });
+    await within(aside).findByRole('button', { name: /^09:00 버전/ });
+    const rows = within(aside).getAllByRole('button').map((b) => b.getAttribute('aria-label')).filter((n) => n?.includes('버전,'));
+    expect(rows).toEqual(['09:00 버전, 블록 3개, 사진 3장', '21:40 버전, 블록 2개, 사진 2장', '14:05 버전, 블록 1개, 사진 1장']);
+    expect(within(aside).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['오늘', '어제', '오늘']);
+  });
+
   test('picking a row hands it up; 지금 문서 hands up null; the picked row is pressed', async () => {
     vi.spyOn(api, 'versions').mockResolvedValue(VERSIONS);
     const { onSelect, view } = panel();

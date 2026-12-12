@@ -155,6 +155,19 @@ describe('Editor and the 작업 내역', () => {
     expect(history).toHaveBeenCalledTimes(2);
   });
 
+  test('a folder where the history file should be (409) is said in the server sentence, in the list and when undoing', async () => {
+    const folder = '작업 기록 파일(등록\\_도구\\story.history.json) 자리에 폴더가 있어 기록을 쓸 수 없습니다. 그 폴더를 옮기거나 지운 뒤 다시 시도하세요.';
+    stub(new ApiError(409, folder));
+    vi.spyOn(api, 'undo').mockRejectedValue(new ApiError(409, folder));
+    await show();
+    await waitFor(() => expect(api.history).toHaveBeenCalled());
+    await userEvent.click(screen.getByRole('button', { name: '작업 내역' }));
+    expect(await screen.findByText(folder)).toBeTruthy();
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByRole('button', { name: '되돌리기' }));
+    await waitFor(() => expect(document.querySelector('.save-state')!.textContent).toBe(folder));
+  });
+
   test('an old server (no history route) gets the screen sentence, not the server one', async () => {
     stub(new ApiError(404, 'Not Found'));
     await show();

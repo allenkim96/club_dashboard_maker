@@ -211,6 +211,19 @@ describe('WorkImportDialog', () => {
   });
 });
 
+describe('WorkImportDialog refusals that already say what to do', () => {
+  test('a load refused because a folder sits where the history file goes shows that sentence once', async () => {
+    const folder = '작업 기록 파일(등록\\_도구\\story.history.json) 자리에 폴더가 있어 기록을 쓸 수 없습니다. 그 폴더를 옮기거나 지운 뒤 다시 시도하세요.';
+    vi.spyOn(api, 'workFiles').mockResolvedValue(LIST);
+    vi.spyOn(api, 'checkWork').mockResolvedValue(CHECK);
+    vi.spyOn(api, 'loadWork').mockRejectedValue(new ApiError(409, folder));
+    render(<WorkImportDialog activity={ACTIVITY} onLoaded={vi.fn()} onClose={vi.fn()} />);
+    await userEvent.click(await screen.findByRole('radio', { name: /^1차 정리/ }));
+    await userEvent.click(await screen.findByRole('button', { name: '불러오기' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(folder);
+  });
+});
+
 describe('Editor and the 작업 파일', () => {
   test('loading a work file replaces the document and says how to take it back', async () => {
     vi.spyOn(api, 'assets').mockResolvedValue([]);
