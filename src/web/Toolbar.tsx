@@ -2,9 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
 import type { GifBlock, Label, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
-import { isFree, resolvedLayout } from '../core/place';
+import { isFree } from '../core/place';
 import { assetKey } from '../render/StoryView';
-import { aspectList } from './bundle';
+import { bundleState, canTidy } from './bundle';
 import { LABEL_COLORS, LABEL_SIZE, LAYOUTS, NEW_LABEL, useDraft } from './fields';
 import { Icon } from './Icon';
 import { findSelection, type Selection } from './StoryPane';
@@ -13,6 +13,10 @@ import { SizePicker, Swatches, TitlePanel } from './TitlePanel';
 const NO_VIDEO = '이 컷을 뽑은 영상을 찾을 수 없습니다.';
 const NO_GIF_VIDEO = '이 움짤을 만든 영상을 찾을 수 없습니다.';
 const SPEEDS = [{ speed: 1, name: '보통 속도' }, { speed: 0.5, name: '느리게' }] as const;
+
+const NO_ASSETS = new Map<string, AssetInfo>();
+/** 자리 다시 잡기 알림이 떠 있는 시간 */
+const AGAIN_MS = 4000;
 
 const Sep = () => <span className="bar-sep" aria-hidden="true" />;
 
@@ -200,11 +204,25 @@ export function Toolbar(props: {
   const [focusLabel, setFocusLabel] = useState<string | null>(null);
   const pendingAdd = useRef<{ blockId: string; itemId: string; before: Set<string> } | null>(null);
   const titleButton = useRef<HTMLButtonElement>(null);
+  const assetMap = props.assets ?? NO_ASSETS;
+  // 직접 놓은 묶음에서 템플릿을 누른 뒤 띠 끝에 4초 동안 보이는 알림
+  const [again, setAgain] = useState(false);
+  const againTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const announceAgain = () => {
+    clearTimeout(againTimer.current);
+    setAgain(true);
+    againTimer.current = setTimeout(() => setAgain(false), AGAIN_MS);
+  };
+  useEffect(() => () => clearTimeout(againTimer.current), []);
   const key = selected ? `${selected.blockId}/${selected.itemId ?? ''}/${selected.labelId ?? ''}` : '';
   const openTitle = selected !== null && selected.itemId === undefined && props.openTitleFor === selected.blockId;
 
   // 다른 것을 고르면 판을 닫는다(막 넣은 연속 컷이면 제목 판을 연다).
-  useEffect(() => setPanel(openTitle ? 'text' : null), [key, openTitle]);
+  useEffect(() => {
+    setPanel(openTitle ? 'text' : null);
+    clearTimeout(againTimer.current);
+    setAgain(false);
+  }, [key, openTitle]);
 
   // 새 글자가 문서에 생기면 그 글자를 고르고 글 칸을 연다.
   useEffect(() => {
@@ -364,9 +382,9 @@ export function Toolbar(props: {
           <Icon name="rotate" size={17} />
         </button>
         <Sep />
-        <button type="button" className="bar-btn" title="이 사진이 든 묶음의 배치와 제목" onClick={() => onSelect?.({ blockId: photos.id })}>
+        <button type="button" className="bar-btn" title="이 사진이 든 묶음의 자리 다시 잡기와 제목" onClick={() => onSelect?.({ blockId: photos.id })}>
           <Icon name="layout-grid" size={16} />
-          묶음
+          {bundleState(photos, assetMap)}
         </button>
         <Sep />
         <Trash name="사진 지우기" onClick={() => run({ type: 'removePhoto', blockId: photos.id, itemId: it.id })} />
@@ -475,30 +493,58 @@ export function Toolbar(props: {
     );
   } else {
     const photos = block as PhotosBlock;
-    const resolved = photos.layout === 'auto' && props.assets ? resolvedLayout(photos, aspectList(photos, props.assets)) : null;
+    const state = bundleState(photos, assetMap);
+    const free = isFree(photos);
+    const tidy = canTidy(photos, story.width);
     name = '사진 묶음 도구';
     body = (
       <>
-        <div className="layout-picker" role="group" aria-label="배치">
+        <div className="layout-picker" role="group" aria-label="자리 다시 잡기">
           {LAYOUTS.map((l) => (
             <button
               key={l.id}
               type="button"
               className="icon-btn layout-btn"
-              aria-label={l.name}
-              title={l.id === 'auto' && resolved ? `자동 (지금은 ${LAYOUTS.find((x) => x.id === resolved)!.name})` : l.name}
-              aria-pressed={photos.layout === l.id}
-              data-resolved={resolved === l.id ? 'true' : undefined}
-              onClick={() => (isFree(photos) || photos.layout !== l.id) && run({ type: 'setLayout', blockId: photos.id, layout: l.id })}
+              aria-label={`${l.name}${l.id === 'auto' || l.id === 'half' ? '으로' : '로'} 자리 다시 잡기`}
+              title={l.name}
+              onClick={() => {
+                // 템플릿 묶음에서 지금과 같은 템플릿은 보내지 않는다. 직접 놓은 묶음에서는 늘 보내고 알린다.
+                if (!free && photos.layout === l.id) return;
+                run({ type: 'setLayout', blockId: photos.id, layout: l.id });
+                if (free) announceAgain();
+              }}
             >
               <Icon name={`layout-${l.id}`} />
             </button>
           ))}
         </div>
+        <span
+          className="bar-state"
+          role="status"
+          data-state={free ? 'free' : 'template'}
+          title="템플릿은 지금 자리만 잡아 줍니다. 사진을 옮기거나 크기를 바꾸면 직접 놓은 자리가 됩니다."
+        >
+          {state}
+        </span>
+        <Sep />
+        <button
+          type="button"
+          className="bar-btn"
+          aria-disabled={tidy ? undefined : true}
+          title={tidy ? '사진 사이의 빈 곳을 모두 없애고 위와 왼쪽으로 붙입니다. 일부러 띄운 곳도 닫힙니다.' : '정리할 빈틈이 없습니다'}
+          onClick={() => tidy && run({ type: 'tidyBlock', blockId: photos.id })}
+        >
+          빈틈 정리
+        </button>
         <Sep />
         {titleButtons}
         <Sep />
         <Trash name="묶음 지우기" onClick={() => run({ type: 'removeBlock', blockId: photos.id })} />
+        {again && (
+          <span className="bar-status" role="status">
+            자리를 다시 잡았습니다. 되돌리려면 Ctrl+Z
+          </span>
+        )}
       </>
     );
     if (panel) panelBody = blockTitlePanel(photos, panel);
