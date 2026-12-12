@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { computeLayout } from '../../src/core/layout';
 import {
-  MISSING_ASPECT, bundleGeometry, coverSize, hits, isFree, pushDown, repairBoxes, turnedAspect, zoomOf,
+  MISSING_ASPECT, bundleGeometry, coverSize, hits, isFree, pushDown, repairBoxes, turnFrame, turnedAspect, turnedFocus, zoomOf,
 } from '../../src/core/place';
 import { B, bundle, freeBundle, photoItem, seeded } from '../helpers/bundles';
 
@@ -95,5 +95,38 @@ describe('place: reading a bundle', () => {
     expect(isFree(bundle('t', [photoItem('a')]))).toBe(false);
     expect(isFree(bundle('m', [photoItem('a', { box: B(0, 0, 1, 1) }), photoItem('b')]))).toBe(false);
     expect(isFree(freeBundle('f', { a: B(0, 0, 10, 10), b: B(10, 0, 10, 10) }))).toBe(true);
+  });
+});
+
+describe('place: drawing a turned photo', () => {
+  test('turnFrame: 90 and 270 swap the sides about the box centre; 180 is the box', () => {
+    expect(turnFrame(300, 500, 90)).toEqual({ left: -100, top: 100, width: 500, height: 300 });
+    expect(turnFrame(300, 500, 270)).toEqual({ left: -100, top: 100, width: 500, height: 300 });
+    expect(turnFrame(500, 300, 90)).toEqual({ left: 100, top: -100, width: 300, height: 500 });
+    expect(turnFrame(300, 500, 180)).toEqual({ left: 0, top: 0, width: 300, height: 500 });
+    expect(turnFrame(400, 400, 90)).toEqual({ left: 0, top: 0, width: 400, height: 400 });
+  });
+
+  test('turnFrame: an odd difference takes half a px more on every side, centre kept, whole px', () => {
+    const f = turnFrame(301, 500, 90); // 정확한 값: left −99.5, top 99.5, 500×301
+    expect(f).toEqual({ left: -100, top: 99, width: 501, height: 302 });
+    expect([f.left + f.width / 2, f.top + f.height / 2]).toEqual([301 / 2, 500 / 2]);
+    expect(turnFrame(301, 500, 270)).toEqual(f);
+    expect(turnFrame(301, 500, 180)).toEqual({ left: 0, top: 0, width: 301, height: 500 });
+  });
+
+  test('turnedFocus: the image point under the visible focus (design 8.3)', () => {
+    const f = { x: 0.2, y: 0.5 };
+    expect(turnedFocus(f, 90)).toEqual({ x: 0.5, y: 0.8 });
+    expect(turnedFocus(f, 180)).toEqual({ x: 0.8, y: 0.5 });
+    expect(turnedFocus(f, 270)).toEqual({ x: 0.5, y: 0.2 });
+  });
+
+  test('turnedFocus: four quarter turns return the start; 180 and 270 are two and three quarter turns', () => {
+    const start = { x: 0.25, y: 0.625 }; // 2진 소수로 정확한 값: 1 − (1 − x)가 x 그대로다
+    const q = (p: { x: number; y: number }) => turnedFocus(p, 90);
+    expect(q(q(q(q(start))))).toEqual(start);
+    expect(q(q(start))).toEqual(turnedFocus(start, 180));
+    expect(q(q(q(start)))).toEqual(turnedFocus(start, 270));
   });
 });

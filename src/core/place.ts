@@ -61,3 +61,28 @@ export function coverSize(aspect: number, box: { w: number; h: number }, zoom: n
 export function zoomOf(item: PhotoItem): number {
   return Math.min(4, Math.max(1, item.zoom ?? 1));
 }
+
+/**
+ * 칸 w×h에 돌린 사진을 그릴 때 돌리기 전 그림을 놓는 틀(칸 기준 px). 그 가운데(= 칸의 가운데)를 기준으로 turn만큼 돌리면 칸을 덮는다.
+ * 180도는 칸 그대로, 90·270도는 가로·세로를 바꿔 칸의 가운데에 놓는다: 차가 짝수면 left (w−h)/2, top (h−w)/2, h×w 그대로다.
+ * 차가 홀수면 가운데는 그대로 두고 사방으로 반 px씩 넓혀 정수 px에 놓는다(반 px 자리는 브라우저가 가장자리를 회색 바탕과 섞는다).
+ */
+export function turnFrame(w: number, h: number, turn: Turn): { left: number; top: number; width: number; height: number } {
+  if (turn === 180) return { left: 0, top: 0, width: w, height: h };
+  const odd = (w - h) % 2 !== 0;
+  return odd
+    ? { left: Math.floor((w - h) / 2), top: Math.floor((h - w) / 2), width: h + 1, height: w + 1 }
+    : { left: (w - h) / 2, top: (h - w) / 2, width: h, height: w };
+}
+
+/** focus는 보이는 모습 기준이다. 돌리기 전 그림에서 그 점의 좌표 (u, v)(설계 8.3의 표): object-position·transform-origin에 쓴다. */
+export function turnedFocus(focus: { x: number; y: number }, turn: Turn): { x: number; y: number } {
+  switch (turn) {
+    case 90:
+      return { x: focus.y, y: 1 - focus.x };
+    case 180:
+      return { x: 1 - focus.x, y: 1 - focus.y };
+    case 270:
+      return { x: 1 - focus.y, y: focus.x };
+  }
+}
