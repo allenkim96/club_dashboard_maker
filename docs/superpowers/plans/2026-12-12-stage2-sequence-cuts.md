@@ -59,7 +59,7 @@ src/render/story.css
 src/server/app.ts            영상 길 4개, 끝날 때 정리
 src/web/api.ts               영상 API
 src/web/FilmStrip.tsx        필름 띠 화면(새 파일)
-src/web/filmstrip.ts         순수 함수: 표시 옮기기 규칙(새 파일)
+src/web/filmstripRules.ts    순수 함수: 표시 옮기기 규칙(새 파일)
 src/web/AssetPane.tsx  App.tsx  StoryPane.tsx  Inspector.tsx  app.css
 tests/helpers/video.ts       시험용 영상 만들기(새 파일)
 tests/core/ffmpeg.test.ts  motion.test.ts  video.test.ts
@@ -445,7 +445,7 @@ test('closing the app stops running work', …);                                
 > 2026-12-12에 다시 썼다. 편집 화면이 "스튜디오" 디자인으로 바뀌어 `main`에서 이 브랜치로 합쳐졌고, 움짤 기능이 더해졌다. 실행 순서는 Task 9 → 10 → 7 → 8 → 11이다.
 
 **Files:**
-- Create: `src/web/FilmStrip.tsx`, `src/web/filmstrip.ts`
+- Create: `src/web/FilmStrip.tsx`, `src/web/filmstripRules.ts`
 - Modify: `src/web/AssetPane.tsx`, `src/web/App.tsx`, `src/web/app.css`, `scripts/demo-club.ts`
 - Test: `tests/web/filmstrip.test.tsx`, `tests/web/assetpane.test.tsx`
 
@@ -454,7 +454,7 @@ test('closing the app stops running work', …);                                
 - Produces:
 
 ```ts
-// filmstrip.ts (순수 함수)
+// filmstripRules.ts (순수 함수)
 export function moveMarker(markers: number[], index: number, to: number, frameCount: number): number[];
 // index번째 표시를 to로 옮긴다. 이웃 표시를 넘지 못한다(이웃 ± 1 프레임에서 멈춘다). 0…frameCount−1.
 export function addMarker(markers: number[], frameCount: number): { markers: number[]; added: number } | null;   // 가장 넓은 빈 구간의 가운데. 6개면 null
