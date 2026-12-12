@@ -329,8 +329,8 @@ describe('place: snapping while moving (설계 7.5)', () => {
     expect(snapMove([], B(597,50,200,200), 1200, 6).box.x).toBe(600);                                                    // 왼쪽 가장자리가 600에
     expect(snapMove([], B(1003,300,200,200), 1200, 6).box.x).toBe(1000);                                                 // 오른쪽 가장자리가 1200에
     expect(snapMove([B(900,0,200,100)], B(1097,300,200,200), 1200, 6).box.x).toBe(1097);                                 // 왼쪽이 1100에 붙으면 폭 밖: 붙지 않는다
-    // 계획의 줄은 guides.x를 null로 적었으나, 이 칸의 오른쪽 가장자리(500 + 100)는 묶음 가운데 600에 이미 있다(거리 0).
-    // 묶음 가운데는 가장자리에게도 붙는 곳이다(설계 7.5의 표, 위 둘째 줄): 세로 선도 함께 선다
+    // 설계 7.5를 따른다. 계획(Task 14)의 이 줄은 guides.x를 null로 적어 설계와 다르다: 이 칸의 오른쪽 가장자리(500 + 100)는
+    // 묶음 가운데 600에 이미 있고(거리 0), 묶음 가운데는 가장자리에게도 붙는 곳이다(설계 7.5의 표, 위 둘째 줄). 그래서 세로 선도 함께 선다
     expect(snapMove([B(0,300,100,100)], B(500,297,100,100), 1200, 6)).toEqual({ box: B(500,300,100,100), guides: { x: 600, y: 300 } });
     // 가로로 붙을 곳이 없는 자리(계획의 줄이 보려던 것): 위·아래가 같은 거리면 위가 붙는다
     expect(snapMove([B(0,300,100,100)], B(520,297,100,100), 1200, 6)).toEqual({ box: B(520,300,100,100), guides: { x: null, y: 300 } });
@@ -366,9 +366,10 @@ describe('place: snapping while moving (설계 7.5)', () => {
 
 describe('place: the boxes a drag starts from', () => {
   test('bundleBoxes is what setItemBox freezes: the other photos keep exactly these boxes', () => {
-    // 비율 30은 명령이 20으로 자른다(safeAspect). 돌린 사진은 돌린 비율로
+    // 비율 30은 명령이 20으로 자른다(safeAspect). 돌린 사진은 돌린 비율로.
+    // 명령의 aspects는 id로 적힌 값이다: 적힌 순서(c, a, b)가 items 순서와 달라도 items 순서로 짝지어 얼린다
     const block = bundle('p', [photoItem('a'), photoItem('b', { turn: 90 }), photoItem('c')], 'auto');
-    const asp = { a: 30, b: 1.5, c: 0.75 };
+    const asp = { c: 0.75, a: 30, b: 1.5 };
     const s = storyOf(block);
     const boxes = bundleBoxes(block, [30, 1.5, 0.75], 1200);
     const after = applyCommand(s, { type: 'setItemBox', blockId: 'p', itemId: 'b', box: { ...boxes[1]!, y: boxes[1]!.y + 5000 }, aspects: asp }, ids());

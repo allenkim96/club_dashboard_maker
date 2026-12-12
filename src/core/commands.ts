@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { groupPhotos, type PhotoInput } from './arrange';
-import { computeLayout } from './layout';
-import { cleanZoom, fitBox, freezeRects, hits, isFree, MAX_BUNDLE_HEIGHT, orderAfter, placeBelow, readingOrder, repairBoxes, round4, safeAspect, tidyBoxes, turnedAspect, turnedBox } from './place';
+import { bundleBoxes, cleanZoom, fitBox, hits, isFree, MAX_BUNDLE_HEIGHT, orderAfter, placeBelow, readingOrder, repairBoxes, round4, safeAspect, tidyBoxes, turnedAspect, turnedBox } from './place';
 import {
   docVersion, type AssetRef, type Block, type Box, type GifBlock, type Label, type LayoutKind, type Overlay, type PhotoItem, type PhotosBlock,
   type SequenceBlock, type SequenceCut, type Story, type TextBlock,
@@ -276,13 +275,12 @@ function pairsWith(aspects: Aspects, items: PhotoItem[]): boolean {
 /**
  * 지금 칸들(items 순서). 직접 놓은 묶음: repairBoxes(문서의 칸). aspects는 보지 않는다.
  * 그 밖(템플릿·섞인 묶음): aspects가 모든 사진 id와 짝이 맞아야 하고(아니면 CommandError(BUNDLE_CHANGED)),
- * freezeRects(computeLayout(turnedAspect(safeAspect(값), turn)들, block.layout, width), width). 이것이 "얼리기"다.
+ * 칸은 place.ts의 bundleBoxes가 얼린다(화면의 끌기와 같은 한 벌). 이것이 "얼리기"다.
  */
 function frozenBoxes(block: PhotosBlock, aspects: Aspects | undefined, width: number): Box[] {
-  if (isFree(block)) return repairBoxes(block.items.map((it) => it.box!), width);
+  if (isFree(block)) return bundleBoxes(block, [], width);
   if (!aspects || !pairsWith(aspects, block.items)) throw new CommandError(BUNDLE_CHANGED);
-  const ratios = block.items.map((it) => turnedAspect(safeAspect(aspects[it.id]), it.turn));
-  return freezeRects(computeLayout(ratios, block.layout, width), width);
+  return bundleBoxes(block, block.items.map((it) => aspects[it.id]!), width);
 }
 
 /** 섞인 묶음이면 모든 box를 지우고, 직접 놓은 묶음이면 repairBoxes의 결과를 적는다(바른 칸이면 그대로다). */
