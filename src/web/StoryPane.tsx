@@ -12,6 +12,7 @@ import { Icon } from './Icon';
 import { clampLabelCenter, LabelLayer } from './LabelLayer';
 import { barPosition, TILT } from './fields';
 import { EASE_OUT, flyPhoto, reducedMotion, slideFrom } from './motion';
+import { carriesOutside, outsideIsVideo, readOutside, type OutsideDrop } from './outsideDrop';
 import { formatBytes, piecesOf, unsavedIn, type Piece } from './pieces';
 import { Toolbar } from './Toolbar';
 
@@ -94,8 +95,9 @@ function readRefs(e: DragEvent): AssetRef[] | null {
   }
 }
 
-const carriesAssets = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes(DRAG_TYPE);
-const carriesVideo = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes(VIDEO_DRAG_TYPE);
+/** 목록의 사진·영상이거나 브라우저 밖의 파일(놓을 곳은 둘 다 받는다). */
+const carriesAssets = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes(DRAG_TYPE) || carriesOutside(e);
+const carriesVideo = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes(VIDEO_DRAG_TYPE) || outsideIsVideo(e);
 
 export function isTextField(t: EventTarget | null): boolean {
   if (!(t instanceof HTMLElement)) return false;
@@ -164,6 +166,11 @@ export function StoryPane(props: {
   onGeometry?(g: { total: number; blockTops: number[]; pieces: PieceBox[] }): void;
   /** 영상 칸을 넣기 자리(at번째 블록 앞)에 놓았을 때: 그 자리에 넣을 필름 띠를 연다. */
   onOpenVideo?(video: AssetInfo, at: number): void;
+  /**
+   * 브라우저 밖의 파일을 놓았을 때: 편집 화면이 먼저 연 폴더에 복사하고, 받은 자료로 place를 부른다.
+   * place는 목록의 사진·영상을 그 자리에 놓았을 때와 같은 일을 한다.
+   */
+  onDropFiles?(drop: OutsideDrop, place: (copied: AssetInfo[]) => void): void;
   /** 연속 컷 블록의 `컷 바꾸기` */
   onChangeCuts?(block: SequenceBlock, video: AssetInfo): void;
   /** 움짤 블록의 `구간 바꾸기` */
@@ -488,8 +495,9 @@ export function StoryPane(props: {
   // 다른 것을 고르거나 칸이 닫히면 기다리던 화살표 이동을 바로 보낸다.
   useEffect(() => flushNudge, [selected?.labelId, flushNudge]);
 
-  const placePhotos = useCallback((target: DropTarget, refs: AssetRef[]) => {
-    const photos = toPhotoInputs(refs, ctx.assets);
+  /** known: 막 폴더에 복사해 아직 화면의 자료 목록(ctx.assets)에 없는 자료. */
+  const placePhotos = useCallback((target: DropTarget, refs: AssetRef[], known?: AssetInfo[]) => {
+    const photos = toPhotoInputs(refs, known ? new Map(known.map((a) => [assetKey(a.ref), a])) : ctx.assets);
     if (photos.length === 0) return;
     const record: typeof settle.current = {
       before: new Set(story.blocks.map((b) => b.id)),
@@ -663,10 +671,29 @@ export function StoryPane(props: {
     setDrop(null);
   }
 
+  // 밖에서 끌어 와 폴더에 복사한 자료를 놓는다: 사진은 목록의 사진처럼, 사진 없이 영상이면 목록의 영상처럼(그 자리의 필름 띠).
+  // 복사가 끝난 때의 문서로 놓도록 그리기마다 새로 둔다.
+  const placeCopied = useRef<(target: DropTarget, copied: AssetInfo[]) => void>(() => undefined);
+  placeCopied.current = (target, copied) => {
+    const photos = copied.filter((a) => a.kind === 'photo');
+    if (photos.length > 0) {
+      placePhotos(target, photos.map((a) => a.ref), photos);
+      return;
+    }
+    const clip = copied.find((a) => a.kind === 'video');
+    if (!clip) return;
+    props.onOpenVideo?.(clip, target.kind === 'slot' ? target.index : editable.findIndex((b) => b.id === target.blockId) + 1);
+  };
+
   function dropOn(e: DragEvent, target: DropTarget) {
     e.preventDefault();
     e.stopPropagation();
     setDrop(null);
+    if (carriesOutside(e)) {
+      // 브라우저 밖의 파일: 먼저 폴더에 복사하고(편집 화면이 한다), 받은 자료를 목록에서 끌어 온 것처럼 놓는다.
+      props.onDropFiles?.(readOutside(e), (copied) => placeCopied.current(target, copied));
+      return;
+    }
     const refs = readRefs(e);
     if (!refs) return;
     if (carriesVideo(e)) {

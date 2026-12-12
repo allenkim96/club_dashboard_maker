@@ -6,15 +6,15 @@ import { dateClockText } from './timeText';
 
 /** 서버가 붙이는 확장자(약속: 설계 문서 2.3절). */
 export const WORK_EXT = '.cpm.json';
-/** 폴더 경로를 모를 때 보여 주는 자리: 활동 폴더 안. */
+/** 폴더 경로를 모를 때 보여 주는 자리: 연 폴더 안. */
 const WORK_PLACE = '등록\\작업 파일';
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
-/** `<활동 폴더 이름> 작업 YYYY-MM-DD HHmm` */
-export function defaultWorkName(activity: string, now: Date): string {
+/** `<연 폴더 이름> 작업 YYYY-MM-DD HHmm` */
+export function defaultWorkName(folderName: string, now: Date): string {
   const date = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
-  return `${activity} 작업 ${date} ${pad2(now.getHours())}${pad2(now.getMinutes())}`;
+  return `${folderName} 작업 ${date} ${pad2(now.getHours())}${pad2(now.getMinutes())}`;
 }
 
 const sizeText = (f: { blocks: number; photos: number }) => `블록 ${f.blocks}개, 사진 ${f.photos}장`;
@@ -111,9 +111,9 @@ function useModal(busy: boolean) {
  * 지금까지의 작업을 파일 하나로 활동 폴더의 `등록\작업 파일`에 저장한다. 사진은 넣지 않고 자리만 적는다.
  * 같은 이름이 있으면 그 자리에서 덮어쓸지 묻는다.
  */
-export function WorkExportDialog(props: { activity: string; onClose(): void; now?: () => Date }): React.JSX.Element {
+export function WorkExportDialog(props: { activity: string; /** 연 폴더의 이름(기본 파일 이름에 쓴다). 없으면 activity. */ name?: string; onClose(): void; now?: () => Date }): React.JSX.Element {
   const { activity } = props;
-  const [name, setName] = useState(() => defaultWorkName(activity, (props.now ?? (() => new Date()))()));
+  const [name, setName] = useState(() => defaultWorkName(props.name ?? activity, (props.now ?? (() => new Date()))()));
   const [dir, setDir] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
@@ -172,7 +172,7 @@ export function WorkExportDialog(props: { activity: string; onClose(): void; now
           }}
         >
           <p className="work-lead">
-            지금까지의 작업을 파일 하나로 저장합니다. 사진과 영상은 파일에 넣지 않고 자리만 적으므로, 이 활동 폴더의 사진이 그대로 있어야 다시 열립니다.
+            지금까지의 작업을 파일 하나로 저장합니다. 사진과 영상은 파일에 넣지 않고 자리만 적으므로, 이 폴더의 사진이 그대로 있어야 다시 열립니다.
           </p>
           <div className="work-field">
             <label className="work-label" htmlFor="work-name">이름</label>

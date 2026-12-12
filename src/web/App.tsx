@@ -6,8 +6,7 @@ import type { GifFile } from '../core/gifRules';
 import type { AssetRef, Block, GifBlock, SequenceBlock, Story } from '../core/types';
 import type { CutFile } from '../core/video';
 import { assetKey, type RenderCtx } from '../render/StoryView';
-import { ActivityPicker, splitActivityName } from './ActivityPicker';
-import { api, ApiError, explain, type ConfigView, type VersionInfo } from './api';
+import { api, ApiError, explain, type ConfigView, type Folder, type VersionInfo } from './api';
 import { AssetPane, DRAG_TYPE } from './AssetPane';
 import { ExportDialog } from './ExportDialog';
 import { FilmStrip } from './FilmStrip';
@@ -15,8 +14,10 @@ import { HistoryMenu } from './HistoryMenu';
 import { frameOfCut } from './filmstripRules';
 import { Icon } from './Icon';
 import { StageMinimap } from './Minimap';
+import { copyIntoFolder, LINK_ONLY_MESSAGE, refusalText, type OutsideDrop } from './outsideDrop';
 import { piecesOf, saveLabel, unsavedIn } from './pieces';
-import { Setup } from './Setup';
+import { Settings } from './Settings';
+import { splitActivityName, Start } from './Start';
 import { findSelection, isTextField, SPLIT_GAP, StoryPane, type PieceBox, type Selection } from './StoryPane';
 import { shortAt } from './timeText';
 import { useHistory } from './useHistory';
@@ -26,7 +27,7 @@ import { VersionPanel, VersionPreview, type Viewing } from './VersionPanel';
 import { WorkExportDialog, WorkFileMenu, WorkImportDialog } from './WorkFiles';
 import { ZoomBar } from './ZoomBar';
 
-/** 지금 활동은 주소의 # 뒤에 둔다: 새로 고쳐도 그 자리에 머문다. */
+/** 연 폴더의 id(Folder.id)는 주소의 # 뒤에 둔다: 새로 고쳐도 그 자리에 머문다. */
 function readHash(): string | null {
   const raw = window.location.hash.replace(/^#\/?/, '');
   if (raw === '') return null;
@@ -43,7 +44,8 @@ const writeHash = (name: string | null) => {
 
 /**
  * 탐색기에서 파일(또는 다른 곳의 글·주소)을 페이지에 떨어뜨리면 브라우저가 그 파일로 탭을 바꿔 버린다.
- * 이 도구의 사진 끌기(DRAG_TYPE)가 아닌 것은 페이지 어디에서나 받지 않는다. 돌려준 함수로 푼다.
+ * 이 도구의 사진 끌기(DRAG_TYPE)가 아닌 것은 놓을 곳(자료 칸, 종이의 넣기 자리) 밖에서는 받지 않는다.
+ * 놓을 곳은 밖의 파일을 받으면 이벤트를 멈추므로 여기까지 오지 않는다. 돌려준 함수로 푼다.
  */
 function refuseForeignDrops(): () => void {
   const foreign = (e: DragEvent) => !Array.from(e.dataTransfer?.types ?? []).includes(DRAG_TYPE);
@@ -63,22 +65,25 @@ function refuseForeignDrops(): () => void {
   };
 }
 
+/** 주소의 폴더 id가 최근 목록에 없을 때(서버의 404 문장과 같다). */
+export const NOT_ON_LIST = '최근 목록에 없는 폴더입니다. 폴더를 다시 열어 주세요';
+
+/**
+ * 시작 화면(사진 폴더 열기, 최근 연 폴더) → 편집 화면. 설정은 회원 이름뿐이고 머리줄이나 아이콘 띠에서 연다.
+ * 첫 실행에도 묻는 것이 없다(약속: docs/superpowers/specs/2026-12-12-photo-folder-design.md 7절).
+ */
 export function App(): React.JSX.Element {
   const [config, setConfig] = useState<ConfigView | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  // 'first': 처음 설정(폴더가 없거나 찾을 수 없다), 'again': 머리줄에서 다시 연 설정
-  const [setup, setSetup] = useState<'first' | 'again' | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [activity, setActivity] = useState<string | null>(readHash);
+  // 연 폴더의 이름과 경로. 주소에 id만 있으면(새로 고침) 최근 목록에서 찾는다.
+  const [opened, setOpened] = useState<Folder | null>(null);
+  const [startNote, setStartNote] = useState<string | null>(null);
 
   const load = useCallback(() => {
     setLoadError(null);
-    api.config().then(
-      (c) => {
-        setConfig(c);
-        if (c.clubRoot === null || c.club === null) setSetup('first');
-      },
-      (e: unknown) => setLoadError(explain(e, '도구를 다시 실행하세요')),
-    );
+    api.config().then(setConfig, (e: unknown) => setLoadError(explain(e, '도구를 다시 실행하세요')));
   }, []);
 
   useEffect(load, [load]);
@@ -90,6 +95,28 @@ export function App(): React.JSX.Element {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
+  const known = opened !== null && opened.id === activity;
+  useEffect(() => {
+    if (activity === null || known) return;
+    let alive = true;
+    api.folders().then(
+      (list) => {
+        if (!alive) return;
+        const found = list.find((f) => f.id === activity);
+        if (found) {
+          setOpened(found);
+          return;
+        }
+        setStartNote(NOT_ON_LIST);
+        writeHash(null);
+      },
+      (e: unknown) => alive && setLoadError(explain(e, '도구를 다시 실행하세요')),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [activity, known]);
+
   if (loadError) {
     return (
       <div className="center-note">
@@ -100,32 +127,34 @@ export function App(): React.JSX.Element {
   }
   if (!config) return <div className="center-note" aria-busy="true" />;
 
-  const ready = config.clubRoot !== null && config.club !== null;
-  if (!ready || setup !== null) {
-    return (
-      <Setup
-        config={config}
-        firstRun={!ready || setup === 'first'}
-        onChange={(next) => {
-          if (next.clubRoot !== config.clubRoot) writeHash(null); // 다른 동호회의 활동은 이어 보지 않는다
-          setConfig(next);
-        }}
-        onClose={() => setSetup(null)}
-      />
-    );
+  if (settingsOpen) {
+    return <Settings members={config.club.members} onSaved={(members) => setConfig({ club: { members } })} onClose={() => setSettingsOpen(false)} />;
   }
 
   if (activity === null) {
-    return <ActivityPicker clubRoot={config.clubRoot!} onPick={writeHash} onOpenSetup={() => setSetup('again')} />;
+    return (
+      <Start
+        note={startNote}
+        onOpened={(f) => {
+          setStartNote(null);
+          setOpened(f);
+          writeHash(f.id);
+        }}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
+    );
   }
+  if (!known) return <div className="center-note" aria-busy="true" />;
 
   return (
     <Editor
       key={activity}
       activity={activity}
-      members={config.club?.members ?? []}
+      name={opened.name}
+      path={opened.path}
+      members={config.club.members}
       onBack={() => writeHash(null)}
-      onOpenSetup={() => setSetup('again')}
+      onOpenSetup={() => setSettingsOpen(true)}
     />
   );
 }
@@ -145,14 +174,21 @@ const sameGif = (a: GifBlock, b: GifBlock) =>
   assetKey(a.video) === assetKey(b.video) && assetKey(a.src) === assetKey(b.src) && a.from === b.from && a.to === b.to && a.speed === b.speed;
 const STAGE_PAD = 32; // app.css의 .stage 위 여백과 같다
 
-/** 편집 화면의 틀: 위에 머리줄(활동 이름, 저장 상태, 되돌리기, 저장), 아래에 아이콘 띠 | 자료 칸 | 작업 면. */
+/**
+ * 편집 화면의 틀: 위에 머리줄(폴더 이름, 저장 상태, 되돌리기, 저장), 아래에 아이콘 띠 | 자료 칸 | 작업 면.
+ * activity: 연 폴더의 id(서버 길에 쓴다). name·path: 그 폴더의 이름과 경로(없으면 id를 이름으로 쓴다).
+ */
 export function Editor(props: {
   activity: string;
+  name?: string;
+  path?: string;
   members?: string[];
   onBack(): void;
+  /** 설정(회원 이름)을 연다. */
   onOpenSetup(): void;
 }): React.JSX.Element {
   const { activity } = props;
+  const folderName = props.name ?? activity;
   const members = props.members ?? NO_MEMBERS;
   const [assets, setAssets] = useState<AssetInfo[] | null>(null);
   const [assetError, setAssetError] = useState<string | null>(null);
@@ -160,7 +196,7 @@ export function Editor(props: {
   const history = useHistory(activity, story?.rev ?? null);
   const [assetsOpen, setAssetsOpen] = useState(true);
   const [writeKey, setWriteKey] = useState(0);
-  const { date, place } = splitActivityName(activity);
+  const { date, place } = splitActivityName(folderName);
   const stage = useRef<HTMLElement>(null);
   const [stageWidth, setStageWidth] = useState(0);
   const [insertRequest, setInsertRequest] = useState<{ key: number; refs: AssetRef[] } | null>(null);
@@ -358,6 +394,42 @@ export function Editor(props: {
     void runWithFreshAssets({ type: 'setSequenceCuts', blockId, cuts: cuts.map((c) => ({ src: c.src, t: c.t })) });
   }, [runWithFreshAssets]);
 
+  // 브라우저 밖에서 끌어 온 파일: 먼저 폴더에 복사한다(놓은 차례대로). 복사하는 동안의 표시, 받지 못한 파일의 알림,
+  // 이번에 들어온 자료(자료 칸의 "새 파일").
+  const [copying, setCopying] = useState<{ done: number; total: number } | null>(null);
+  const [dropNote, setDropNote] = useState<string | null>(null);
+  const [fresh, setFresh] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    if (dropNote === null) return;
+    const t = window.setTimeout(() => setDropNote(null), 9000);
+    return () => window.clearTimeout(t);
+  }, [dropNote]);
+  const copyIn = useCallback(async (drop: OutsideDrop): Promise<AssetInfo[]> => {
+    if (drop.linkOnly) {
+      setDropNote(LINK_ONLY_MESSAGE);
+      return [];
+    }
+    setDropNote(null);
+    setCopying({ done: 0, total: drop.files.length });
+    const { added, refused } = await copyIntoFolder(activity, drop.files, (done, total) => setCopying({ done, total }));
+    setCopying(null);
+    setDropNote(refusalText(refused));
+    if (added.length > 0) {
+      setFresh((prev) => new Set([...prev, ...added.map((a) => assetKey(a.ref))]));
+      // 목록을 다시 읽는다. 읽지 못하면 받은 것만 더한다.
+      await api.assets(activity).then(setAssets, () => setAssets((prev) => [
+        ...(prev ?? []).filter((p) => !added.some((a) => assetKey(a.ref) === assetKey(p.ref))),
+        ...added,
+      ]));
+    }
+    return added;
+  }, [activity]);
+  const dropOnList = useCallback((drop: OutsideDrop) => void copyIn(drop), [copyIn]);
+  const dropOnPaper = useCallback(
+    (drop: OutsideDrop, place: (copied: AssetInfo[]) => void) => void copyIn(drop).then((copied) => copied.length > 0 && place(copied)),
+    [copyIn],
+  );
+
   // 사진 목록은 처음에 한 번, 그리고 창으로 돌아올 때마다(폴더에 사진을 더 넣었을 수 있다)다시 읽는다.
   useEffect(() => {
     let alive = true;
@@ -370,7 +442,7 @@ export function Editor(props: {
           setAssets(a);
         },
         // 처음 읽기만 편집 화면을 막는다. 다시 읽기가 실패하면 있던 목록을 그대로 둔다.
-        (e: unknown) => alive && !loaded && setAssetError(explain(e, '활동 목록에서 다시 고르세요')),
+        (e: unknown) => alive && !loaded && setAssetError(explain(e, '폴더가 옮겨졌다면 새 자리에서 다시 여세요')),
       );
     };
     load();
@@ -446,10 +518,10 @@ export function Editor(props: {
   return (
     <div className="editor">
       <header className="bar">
-        <button type="button" className="icon-btn" aria-label="활동 목록" title="활동 목록" onClick={props.onBack}>
+        <button type="button" className="icon-btn" aria-label="다른 폴더 열기" title="다른 폴더 열기" onClick={props.onBack}>
           <Icon name="back" size={20} />
         </button>
-        <h1 className="bar-title" aria-label={activity} title={activity}>
+        <h1 className="bar-title" aria-label={folderName} title={props.path ?? folderName}>
           {date !== null && <span className="bar-date num">{date}</span>}
           <span className="bar-place">{place}</span>
         </h1>
@@ -530,7 +602,7 @@ export function Editor(props: {
           />
         );
       })()}
-      {workDialog === 'export' && <WorkExportDialog activity={activity} onClose={closeWork} />}
+      {workDialog === 'export' && <WorkExportDialog activity={activity} name={folderName} onClose={closeWork} />}
       {workDialog === 'import' && <WorkImportDialog activity={activity} onLoaded={loadedWork} onClose={closeWork} />}
       {exporting && story && (
         <ExportDialog
@@ -548,7 +620,7 @@ export function Editor(props: {
       {fatal ? (
         <div className="editor-error">
           <p className="error-line" role="alert">{fatal}</p>
-          <button type="button" className="btn btn-ghost" onClick={props.onBack}>활동 목록으로</button>
+          <button type="button" className="btn btn-ghost" onClick={props.onBack}>다른 폴더 열기</button>
         </div>
       ) : (
         <div className="editor-body">
@@ -572,7 +644,10 @@ export function Editor(props: {
               {paneAssets === null ? (
                 <p className="pane-empty">사진을 읽는 중입니다.</p>
               ) : (
-                <AssetPane activity={activity} assets={paneAssets} used={used} onSelectionChange={setPending} clearKey={clearPick} onInsert={insertAtEnd} onOpenVideo={openVideoAtEnd} videoSeconds={videoSeconds} />
+                <AssetPane
+                  activity={activity} assets={paneAssets} used={used} onSelectionChange={setPending} clearKey={clearPick} onInsert={insertAtEnd}
+                  onOpenVideo={openVideoAtEnd} videoSeconds={videoSeconds} onDropFiles={frozen ? undefined : dropOnList} fresh={fresh}
+                />
               )}
             </aside>
           )}
@@ -597,6 +672,7 @@ export function Editor(props: {
                   insertRequest={insertRequest}
                   onGeometry={onGeometry}
                   onOpenVideo={openVideoAt}
+                  onDropFiles={dropOnPaper}
                   onChangeCuts={changeCuts}
                   onChangeGif={changeGif}
                   onGifSpeed={gifSpeed}
@@ -617,7 +693,15 @@ export function Editor(props: {
             {versionsOpen && story !== null && (
               <VersionPanel activity={activity} rev={story.rev} refresh={exportsClosed} selected={viewing?.info.id ?? null} onSelect={pickVersion} onClose={closeVersions} />
             )}
-            {notice && notice.rev === story?.rev && <p className="stage-notice float" role="status">{notice.text}</p>}
+            {copying !== null ? (
+              <p className="stage-notice float" role="status">
+                {`파일을 폴더에 복사하는 중입니다${copying.total > 1 ? ` (${Math.min(copying.done + 1, copying.total)}/${copying.total})` : ''}`}
+              </p>
+            ) : dropNote !== null ? (
+              <p className="stage-notice float is-error" role="alert">{dropNote}</p>
+            ) : (
+              notice && notice.rev === story?.rev && <p className="stage-notice float" role="status">{notice.text}</p>
+            )}
           </div>
         </div>
       )}

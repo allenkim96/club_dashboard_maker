@@ -6,6 +6,7 @@ import { api } from './api';
 import { clockLabel } from './filmstripRules';
 import { filterAssets, groupByTime, groupNote, groupTitle, type AssetFilter } from './assetGroups';
 import { Icon } from './Icon';
+import { carriesOutside, readOutside, type OutsideDrop } from './outsideDrop';
 
 /** 사진을 끌 때 dataTransfer에 싣는 형식. 값은 AssetRef[] JSON(목록 순서). */
 export const DRAG_TYPE = 'application/x-club-assets';
@@ -40,14 +41,53 @@ export function AssetPane(props: {
   onOpenVideo?(video: AssetInfo): void;
   /** 이번 실행에서 펼쳐 본 영상의 길이(초). assetKey → 초. 없는 영상은 길이를 적지 않는다(칸을 그리려고 영상을 펼치지 않는다). */
   videoSeconds?: ReadonlyMap<string, number>;
+  /** 브라우저 밖의 파일을 이 칸에 놓았을 때(편집 화면이 폴더에 복사만 한다). 없으면 받지 않는다. */
+  onDropFiles?(drop: OutsideDrop): void;
+  /** 이번에 끌어다 놓아 막 들어온 자료(assetKey): "새 파일"을 붙이고, 새로 생기면 그리로 굴린다. */
+  fresh?: ReadonlySet<string>;
 }): React.JSX.Element {
-  const { activity, assets, used, onSelectionChange, clearKey } = props;
+  const { activity, assets, used, onSelectionChange, clearKey, fresh: freshKeys } = props;
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [filter, setFilter] = useState<AssetFilter>('all');
+  const [dropping, setDropping] = useState(false);
   const anchor = useRef<number | null>(null);
   const tiles = useRef<(HTMLElement | null)[]>([]);
+  const pane = useRef<HTMLElement>(null);
 
-  // 다른 활동으로 바꾸거나 고른 사진을 넣으면 고른 것을 비운다.
+  // 막 들어온 자료가 생기면 그 칸이 보이게 굴린다(시간대 묶음 어딘가에 끼어든다).
+  const seenFresh = useRef<ReadonlySet<string>>(freshKeys ?? new Set());
+  useEffect(() => {
+    if (!freshKeys) return;
+    const added = [...freshKeys].filter((k) => !seenFresh.current.has(k));
+    seenFresh.current = freshKeys;
+    if (added.length === 0) return;
+    const tile = pane.current?.querySelector<HTMLElement>(`[data-asset-key="${CSS.escape(added[0]!)}"]`);
+    tile?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }, [freshKeys, assets]);
+
+  // 브라우저 밖의 파일: 칸 전체가 놓을 곳이다. 목록 자신의 끌기(DRAG_TYPE)는 받지 않는다.
+  const takesFiles = props.onDropFiles !== undefined;
+  function onPaneDragOver(e: DragEvent) {
+    if (!takesFiles || !carriesOutside(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'copy';
+    if (!dropping) setDropping(true);
+  }
+  function onPaneDragLeave(e: DragEvent) {
+    const next = e.relatedTarget as Node | null;
+    if (next && e.currentTarget.contains(next)) return;
+    setDropping(false);
+  }
+  function onPaneDrop(e: DragEvent) {
+    if (!takesFiles || !carriesOutside(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDropping(false);
+    props.onDropFiles?.(readOutside(e));
+  }
+
+  // 다른 폴더로 바꾸거나 고른 사진을 넣으면 고른 것을 비운다.
   useEffect(() => {
     setSelected(new Set());
     anchor.current = null;
@@ -129,7 +169,20 @@ export function AssetPane(props: {
   tiles.current.length = order.length;
 
   return (
-    <section className="asset-pane" aria-labelledby="asset-pane-title">
+    <section
+      ref={pane}
+      className={`asset-pane${dropping ? ' is-drop-target' : ''}`}
+      aria-labelledby="asset-pane-title"
+      onDragOver={onPaneDragOver}
+      onDragLeave={onPaneDragLeave}
+      onDrop={onPaneDrop}
+    >
+      {dropping && (
+        <div className="asset-drop" aria-hidden="true">
+          <Icon name="upload" size={22} />
+          <p>놓으면 이 폴더에 복사합니다</p>
+        </div>
+      )}
       <header className="pane-head">
         <div className="pane-head-row">
           <h2 id="asset-pane-title" className="pane-title">자료</h2>
@@ -147,9 +200,11 @@ export function AssetPane(props: {
       </header>
 
       {assets.length === 0 ? (
-        <p className="pane-empty">이 활동 폴더에 사진이나 영상이 없습니다.</p>
+        <p className="pane-empty">
+          {takesFiles ? '이 폴더에 사진이나 영상이 없습니다. 탐색기에서 사진을 이 칸에 끌어다 놓으면 폴더에 복사됩니다.' : '이 폴더에 사진이나 영상이 없습니다.'}
+        </p>
       ) : visible.length === 0 ? (
-        <p className="pane-empty">{filter === 'unused' ? '모든 사진을 이야기에 썼습니다.' : filter === 'video' ? '이 활동 폴더에 영상이 없습니다.' : '이 활동 폴더에 사진이 없습니다.'}</p>
+        <p className="pane-empty">{filter === 'unused' ? '모든 사진을 이야기에 썼습니다.' : filter === 'video' ? '이 폴더에 영상이 없습니다.' : '이 폴더에 사진이 없습니다.'}</p>
       ) : (
         <div className="asset-groups" key={filter}>
           {groups.map((g, gi) => {
@@ -179,14 +234,16 @@ export function AssetPane(props: {
                       const seconds = props.videoSeconds?.get(key);
                       const length = seconds === undefined ? null : clockLabel(seconds);
                       const videoUsed = used.has(key);
+                      const videoFresh = freshKeys?.has(key) ?? false;
                       return (
                         <li key={key}>
                           <button
                             ref={(el) => { tiles.current[i] = el; }}
                             type="button"
-                            className={`asset asset-video${videoUsed ? ' is-used' : ''}`}
+                            className={`asset asset-video${videoUsed ? ' is-used' : ''}${videoFresh ? ' is-fresh' : ''}`}
                             data-kind="video"
-                            aria-label={`${a.name}, 영상${length === null ? '' : `, ${length}`}${videoUsed ? ', 사용됨' : ''}`}
+                            data-asset-key={key}
+                            aria-label={`${a.name}, 영상${length === null ? '' : `, ${length}`}${videoUsed ? ', 사용됨' : ''}${videoFresh ? ', 새로 넣음' : ''}`}
                             title={a.name}
                             draggable
                             onClick={() => props.onOpenVideo?.(a)}
@@ -211,6 +268,7 @@ export function AssetPane(props: {
                               <Icon name="video" size={14} />
                             </span>
                             {length !== null && <span className="asset-length num" aria-hidden="true">{length}</span>}
+                            {videoFresh && <span className="asset-new" aria-hidden="true">새 파일</span>}
                             {videoUsed && (
                               <span className="asset-used">
                                 <Icon name="check" size={12} />
@@ -223,16 +281,17 @@ export function AssetPane(props: {
                     }
                     const isSelected = selected.has(key);
                     const isUsed = used.has(key);
+                    const isFresh = freshKeys?.has(key) ?? false;
                     return (
                       <li key={key}>
                         <button
                           ref={(el) => { tiles.current[i] = el; }}
                           type="button"
-                          className={`asset asset-photo${isUsed ? ' is-used' : ''}`}
+                          className={`asset asset-photo${isUsed ? ' is-used' : ''}${isFresh ? ' is-fresh' : ''}`}
                           data-kind="photo"
                           data-asset-key={key}
                           aria-pressed={isSelected}
-                          aria-label={`${a.name}${isUsed ? ', 사용됨' : ''}`}
+                          aria-label={`${a.name}${isUsed ? ', 사용됨' : ''}${isFresh ? ', 새로 넣음' : ''}`}
                           title={a.name}
                           style={{ aspectRatio: a.width > 0 && a.height > 0 ? `${a.width} / ${a.height}` : '1 / 1' }}
                           draggable
@@ -248,6 +307,7 @@ export function AssetPane(props: {
                             draggable={false}
                             onLoad={(e) => e.currentTarget.classList.add('is-loaded')}
                           />
+                          {isFresh && <span className="asset-new" aria-hidden="true">새 파일</span>}
                           {isUsed && (
                             <span className="asset-used">
                               <Icon name="check" size={12} />

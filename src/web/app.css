@@ -108,7 +108,7 @@ ol {
   overflow-y: auto;
 }
 .setup-card {
-  width: min(860px, 100%);
+  width: min(640px, 100%);
   border: 1px solid var(--edge);
   border-radius: var(--radius-float);
   background: var(--panel);
@@ -127,87 +127,8 @@ ol {
   font-weight: 700;
   letter-spacing: -0.01em;
 }
-.setup-body {
-  display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-  min-height: 460px;
-}
-/* 단계: 차례가 있는 세 걸음. 숫자 동그라미가 지금 걸음에서 채워진다. */
-.tee-steps {
-  display: grid;
-  gap: 4px;
-  height: 100%;
-  align-content: start;
-  padding: 18px 12px;
-  border-right: 1px solid var(--edge);
-}
-.tee-step-btn {
-  display: grid;
-  grid-template-columns: 26px 1fr;
-  column-gap: 10px;
-  align-items: center;
-  width: 100%;
-  padding: 9px 10px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--text-dim);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--t-fast) ease, color var(--t-fast) ease;
-}
-.tee-step-btn:hover:not(:disabled) {
-  background: var(--raise);
-  color: var(--text);
-}
-.tee-step-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-.tee-step-num {
-  grid-row: span 2;
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border: 1.5px solid var(--edge);
-  border-radius: 50%;
-  font-size: var(--fs-13);
-  font-weight: 700;
-  transition: background-color var(--t-mid) var(--ease-out), border-color var(--t-mid) var(--ease-out), color var(--t-mid) ease, transform var(--t-mid) var(--ease-out);
-}
-.tee-step-label {
-  font-size: var(--fs-14);
-  font-weight: 600;
-}
-.tee-step-value {
-  overflow: hidden;
-  font-size: var(--fs-12);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.tee-step.is-current .tee-step-btn {
-  background: var(--raise);
-  color: var(--text);
-}
-.tee-step.is-current .tee-step-num {
-  border-color: var(--go);
-  background: var(--go);
-  color: var(--on-go);
-  transform: scale(1.08);
-}
-/* 걸음이 바뀌면 오른쪽 내용이 옆에서 미끄러져 들어온다 */
-.setup-main {
-  min-width: 0;
+.settings-body {
   padding: 26px 28px 28px;
-  animation: step-in var(--t-slow) var(--ease-out) both;
-}
-@keyframes step-in {
-  from {
-    opacity: 0;
-    transform: translateX(14px);
-  }
 }
 .step {
   display: grid;
@@ -383,121 +304,238 @@ ol {
 .member-input::placeholder {
   color: var(--text-dim);
 }
-@media (max-width: 720px) {
-  .setup-body {
-    grid-template-columns: 1fr;
-  }
-  .tee-steps {
-    border-right: 0;
-    border-bottom: 1px solid var(--edge);
-  }
-}
+/* ---------- 시작 화면: 위에 사진 폴더 열기, 아래에 최근 연 폴더 ---------- */
 
-/* ---------- 활동 고르기: 활동마다 카드 한 장 ---------- */
-
-.picker {
+.start {
   display: flex;
   flex-direction: column;
   height: 100%;
 }
-.picker-club {
+.start-app {
   padding-left: 12px;
   line-height: 36px;
 }
-.picker-main {
+.start-main {
   flex: 1;
   overflow-y: auto;
-  padding: 44px max(24px, calc((100vw - 1080px) / 2)) 64px;
+  display: grid;
+  align-content: start;
+  gap: 44px;
+  padding: 40px max(24px, calc((100vw - 920px) / 2)) 72px;
 }
-.picker-lead {
-  margin-bottom: 22px;
+.start-note {
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+.start-open,
+.start-recent {
+  display: grid;
+  gap: 12px;
+}
+.start-title {
   font-size: var(--fs-20);
   font-weight: 700;
   letter-spacing: -0.01em;
 }
-.picker-note {
+.start-lead {
+  max-width: 60ch;
+  margin-top: -4px;
   color: var(--text-dim);
+  font-size: var(--fs-14);
+  word-break: keep-all;
 }
-.cards {
+/* 둘러보기: 경로 칸, 지금 폴더 조각, 폴더 목록, 그리고 지금 보이는 폴더로 할 일 */
+.browser {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-  gap: 12px;
-}
-/* 카드가 위에서부터 차례로 올라온다 */
-.cards > li {
-  animation: rise-in 360ms var(--ease-out) both;
-}
-.card {
-  position: relative;
-  display: grid;
-  gap: 4px;
-  width: 100%;
-  min-height: 124px;
-  align-content: start;
-  padding: 18px 44px 16px 18px;
+  gap: 10px;
+  padding: 16px;
   border: 1px solid var(--edge);
   border-radius: var(--radius-float);
   background: var(--panel);
+}
+.browser .folder-list {
+  height: 232px;
+}
+.browser-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  margin-top: 4px;
+}
+.browser-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-dim);
+  font-size: var(--fs-13);
+}
+.browser-target span {
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 지금 보이는 폴더에 대한 한 줄(예: 안에 최근에 연 폴더가 있다) */
+.browser-note {
+  max-width: 64ch;
+  color: #f2c14e;
+  font-size: var(--fs-13);
+  word-break: keep-all;
+}
+/* 최근 연 폴더: 한 장의 목록에 줄마다 폴더 하나. 칸(이름 | 놓인 곳 | 상태)이 줄을 맞춰 훑어보기 쉽다. */
+.start-recent-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.start-count {
+  color: var(--text-dim);
+  font-size: var(--fs-13);
+}
+.recent-list {
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-float);
+  background: var(--panel);
+}
+.recent-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-top: 1px solid var(--edge);
+}
+.recent-row:first-child {
+  border-top: 0;
+}
+/* 만드는 중인 폴더: 왼쪽 끝에 페어웨이색 띠 */
+.recent-row.is-going::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--go);
+}
+.recent-open {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) 112px 16px;
+  align-items: center;
+  column-gap: 20px;
+  padding: 13px 8px 13px 22px;
+  border: 0;
+  background: transparent;
   color: var(--text);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: transform var(--t-mid) var(--ease-out), border-color var(--t-fast) ease, background-color var(--t-fast) ease, box-shadow var(--t-mid) ease;
 }
-.card:hover {
-  transform: translateY(-3px);
-  border-color: var(--go);
+/* 줄 전체가 밝아진다(목록에서 빼는 단추 자리까지) */
+.recent-row:has(.recent-open:hover:not(:disabled)) {
   background: var(--raise);
-  box-shadow: var(--shadow-float);
 }
-.card:active {
-  transform: translateY(0) scale(0.985);
+.recent-open:focus-visible {
+  outline-offset: -2px;
 }
-.card-date {
+.recent-open:disabled {
+  cursor: not-allowed;
+}
+.recent-open:active:not(:disabled) {
+  transform: none;
+}
+.recent-name {
+  display: grid;
+  min-width: 0;
+}
+.recent-date {
   color: var(--text-dim);
-  font-size: var(--fs-13);
+  font-size: var(--fs-12);
 }
-.card-place {
+.recent-place {
+  overflow: hidden;
   font-size: 17px;
   font-weight: 700;
   line-height: 1.35;
-  word-break: keep-all;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.card-state {
+.recent-path {
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: var(--fs-13);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recent-state {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  margin-top: 14px;
   color: var(--text-dim);
   font-size: var(--fs-13);
+  white-space: nowrap;
 }
-.card-state::before {
+.recent-state::before {
   content: '';
+  flex-shrink: 0;
   width: 7px;
   height: 7px;
   border: 1.5px solid currentColor;
   border-radius: 50%;
 }
-.card-state.is-going {
+.recent-row.is-going .recent-state {
   color: var(--go);
 }
-.card-state.is-going::before {
+.recent-row.is-going .recent-state::before {
   background: currentColor;
 }
-.card-go {
-  position: absolute;
-  right: 14px;
-  top: 18px;
+.recent-row.is-gone .recent-state::before {
+  border-style: dashed;
+}
+.recent-open[aria-busy='true'] .recent-state {
+  color: var(--text);
+}
+.recent-go {
+  display: grid;
   color: var(--text-dim);
   opacity: 0;
-  transform: translateX(-6px);
+  transform: translateX(-4px);
   transition: opacity var(--t-fast) ease, transform var(--t-mid) var(--ease-out), color var(--t-fast) ease;
 }
-.card:hover .card-go,
-.card:focus-visible .card-go {
+.recent-open:hover:not(:disabled) .recent-go,
+.recent-open:focus-visible .recent-go {
   opacity: 1;
   transform: none;
   color: var(--go);
+}
+/* 찾을 수 없는 폴더: 흐리게. 목록에서 빼는 단추만 그대로 */
+.recent-row.is-gone .recent-open > :not(.recent-go) {
+  opacity: 0.45;
+}
+.recent-forget {
+  flex-shrink: 0;
+  margin: 0 10px 0 4px;
+  color: var(--text-dim);
+}
+@media (max-width: 720px) {
+  .recent-open {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 2px;
+  }
+  .recent-path {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .recent-go {
+    display: none;
+  }
 }
 
 /* ---------- 편집 화면의 틀 ---------- */
@@ -891,6 +929,45 @@ ol {
   font-size: var(--fs-11);
   font-weight: 600;
   animation: fade-in var(--t-mid) ease both;
+}
+/* 끌어다 놓아 막 들어온 파일: 왼쪽 아래 흰 딱지(새 종이) */
+.asset-new {
+  position: absolute;
+  left: 5px;
+  bottom: 5px;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 9px;
+  background: var(--paper);
+  color: var(--on-canvas);
+  font-size: var(--fs-11);
+  font-weight: 700;
+  line-height: 18px;
+  animation: pop-in 220ms cubic-bezier(0.3, 1.5, 0.5, 1) both;
+}
+/* 브라우저 밖의 파일을 끌고 들어오면 칸 전체가 놓을 곳이 된다. 목록을 굴려도 보이는 자리에 머문다(높이를 차지하지 않는다). */
+.asset-drop {
+  position: sticky;
+  top: 10px;
+  z-index: 5;
+  flex: none;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  height: calc(100dvh - 76px);
+  margin: 10px 10px calc(66px - 100dvh);
+  border: 2px dashed var(--pick);
+  border-radius: var(--radius-float);
+  background: color-mix(in srgb, var(--panel) 84%, var(--pick));
+  color: var(--text);
+  font-size: var(--fs-14);
+  font-weight: 600;
+  pointer-events: none;
+  animation: fade-in var(--t-fast) ease both;
+}
+.asset-drop .icon {
+  color: var(--pick);
 }
 /* 아래에 붙는 한 줄: 고른 수와 넣기 */
 .asset-tray {
@@ -3189,7 +3266,7 @@ button:active:not(:disabled) {
   max-width: 560px;
 }
 
-/* 작업 면 아래의 한 줄 알림(되돌림, 불러옴) */
+/* 작업 면 아래의 한 줄 알림(되돌림, 불러옴, 끌어다 놓은 파일을 복사하는 중) */
 .stage-notice {
   position: absolute;
   left: 50%;
@@ -3199,6 +3276,25 @@ button:active:not(:disabled) {
   font-size: var(--fs-13);
   white-space: nowrap;
   transform: translateX(-50%);
+}
+/* 받지 못한 파일, 링크만 온 경우: 문장이 길 수 있어 줄을 바꾼다 */
+.stage-notice.is-error {
+  width: max-content;
+  max-width: min(640px, calc(100% - 48px));
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--edge));
+  color: var(--text);
+  white-space: normal;
+  word-break: keep-all;
+}
+.stage-notice.is-error::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 9px;
+  border-radius: 50%;
+  background: var(--danger);
+  vertical-align: 1px;
 }
 
 /* ---------- 작업 파일 대화 상자 ---------- */

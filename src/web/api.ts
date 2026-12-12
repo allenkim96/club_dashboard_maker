@@ -1,12 +1,17 @@
 import type { Command } from '../core/commands';
-import type { ClubData } from '../core/config';
 import type { GifFile, GifSpeed } from '../core/gifRules';
-import type { Activity, AssetInfo } from '../core/library';
+import type { AssetInfo } from '../core/library';
 import type { AssetRef, Story } from '../core/types';
 import type { CutFile, VideoSheet } from '../core/video';
 
-// 임시(컴파일용): 화면 세션이 새 약속(GET /api/config → { club })에 맞춰 다시 쓴다.
-export type ConfigView = { clubRoot: string | null; club: ClubData | null };
+/** 회원 이름은 이 PC의 도구 설정 폴더에 하나뿐이다(약속: docs/superpowers/specs/2026-12-12-photo-folder-design.md 6절). */
+export type ClubView = { members: string[] };
+export type ConfigView = { club: ClubView };
+/**
+ * 최근 연 사진 폴더. 고른 폴더 하나가 글 하나다. id는 경로로 정해지고(같은 폴더는 늘 같은 id) 편집 화면의 주소와 `/api/activities/:a`에 쓴다.
+ * openedAt: 마지막으로 연 때(ms). exists: 지금 폴더가 있는가. hasStory: 만들던 글이 있는가(화면의 "만드는 중").
+ */
+export type Folder = { id: string; name: string; path: string; openedAt: number; exists: boolean; hasStory: boolean };
 /** parent: null이면 지금 드라이브 목록을 보는 중, ''이면 한 단계 위가 드라이브 목록이다. */
 export type DirListing = { path: string; parent: string | null; dirs: string[] };
 /** 높이 제한 없이 저장할 때의 파일 하나(올릴 순서). 이미지는 이어 붙인 블록과 높이, 움짤은 파일 그대로의 크기와 바이트 수. */
@@ -64,7 +69,8 @@ export function explain(e: unknown, todo: string): string {
   return `${e.message.replace(/\.$/, '')}. ${todo}`;
 }
 
-const activityPath =(a: string) => `/api/activities/${encodeURIComponent(a)}`;
+/** a: 연 폴더의 id(Folder.id). */
+const activityPath = (a: string) => `/api/activities/${encodeURIComponent(a)}`;
 
 async function send(url: string, init?: RequestInit): Promise<Response> {
   let res: Response;
@@ -109,16 +115,31 @@ export function gifUrl(activity: string, src: AssetRef): string {
 
 export const api = {
   config: () => get<ConfigView>('/api/config'),
-  setClubRoot: (p: string) => withJson<ConfigView>('PUT', '/api/config', { clubRoot: p }),
   dirs: (p: string) => get<DirListing>(`/api/dirs?path=${encodeURIComponent(p)}`),
-  setMembers: (m: string[]) => withJson<ClubData>('PUT', '/api/club', { members: m }),
-  activities: () => get<Activity[]>('/api/activities'),
+  setMembers: (m: string[]) => withJson<ClubView>('PUT', '/api/club', { members: m }),
+  /** 최근 연 폴더(최근 것이 먼저, 최대 20개). */
+  folders: () => get<Folder[]>('/api/folders'),
+  /** 폴더를 연다: 최근 목록의 맨 위로 올린다. 없는 폴더면 400 `폴더를 찾을 수 없습니다`. */
+  openFolder: (p: string) => withJson<Folder>('POST', '/api/folders', { path: p }),
+  /** 최근 목록에서만 뺀다. 폴더와 파일은 그대로다. */
+  async forgetFolder(id: string): Promise<void> {
+    await send(`/api/folders/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+  /** 브라우저 밖에서 끌어 온 파일 하나를 연 폴더 바로 아래에 새 파일로 복사한다(같은 이름이 있으면 `이름 (2)`). 바이트는 그대로 흘려 보낸다. */
+  async addFile(a: string, file: File): Promise<AssetInfo> {
+    const res = await send(`${activityPath(a)}/files`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) },
+      body: file,
+    });
+    return ((await res.json()) as { asset: AssetInfo }).asset;
+  },
   assets: (a: string) => get<AssetInfo[]>(`${activityPath(a)}/assets`),
   imageUrl(a: string, ref: AssetRef, size: 320 | 1600): string {
     const q = new URLSearchParams({ root: ref.root, path: ref.path, size: String(size) });
     return `${activityPath(a)}/image?${q.toString()}`;
   },
-  // 영상은 자료 목록에 실린 활동 폴더의 파일뿐이므로 ref.path만 보낸다.
+  // 영상은 자료 목록에 실린 연 폴더의 파일뿐이므로 ref.path만 보낸다.
   videoPosterUrl: (a: string, ref: AssetRef) => `${activityPath(a)}/video/poster?${new URLSearchParams({ path: ref.path }).toString()}`,
   /** 처음 펼치는 영상은 몇 초 걸린다. */
   videoSheet: (a: string, ref: AssetRef) =>

@@ -273,7 +273,8 @@ describe('Editor: the paper splits around gifs', () => {
 
   test('a club that registered a logo before gets no logo after the last block: a gif moved to the end makes two files', async () => {
     // 로고는 뺐다(사용자 요청): 예전에 등록해 둔 로고가 있어도 끝에 아무것도 붙지 않는다.
-    vi.spyOn(api, 'config').mockResolvedValue({ clubRoot: 'C:\\300야드 동호회', club: { members: [], logo: 'logo.png' } } as ConfigView);
+    vi.spyOn(api, 'config').mockResolvedValue({ club: { members: [], logo: 'logo.png' } } as ConfigView);
+    vi.spyOn(api, 'folders').mockResolvedValue([{ id: ACTIVITY, name: ACTIVITY, path: `C:\\300야드 동호회\\${ACTIVITY}`, openedAt: 1, exists: true, hasStory: true }]);
     vi.spyOn(api, 'assets').mockResolvedValue([gifAsset]);
     vi.spyOn(api, 'story').mockResolvedValue(base([text('t1'), gif, text('t2')]));
     vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
