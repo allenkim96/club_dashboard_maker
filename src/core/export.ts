@@ -4,12 +4,13 @@ import { randomUUID } from 'node:crypto';
 import { chromium, type Browser, type Page, type Route } from 'playwright-core';
 import sharp from 'sharp';
 import { renderStoryHtml } from '../render/html';
-import { assetKey, type RenderCtx } from '../render/StoryView';
+import { assetAspect, assetKey, type RenderCtx } from '../render/StoryView';
 import { indexAssets } from './assetIndex';
 import { RefusedError } from './errors';
 import { readClub } from './config';
 import { gifFilePath } from './gif';
-import { listAssets } from './library';
+import { listAssets, type AssetInfo } from './library';
+import { bundleGeometry, coverSize, turnedAspect, zoomOf } from './place';
 import { assertWritable, clubToolDir, outputDir, resolveAsset, toolDir, type Roots } from './paths';
 import type { StoryStore } from './store';
 import type { AssetRef, Block, GifBlock, Story } from './types';
@@ -66,15 +67,37 @@ async function servedImage(abs: string, maxSide: number): Promise<{ body: Buffer
   return { body: await img.png().toBuffer(), contentType: 'image/png' };
 }
 
+/**
+ * assetKey(item.src) → 그 사진을 줄여 줄 긴 변의 한도. box·zoom·turn이 없는 칸만 쓰는 사진은 넣지 않는다(기본 2 × story.width).
+ * 칸을 덮는 그림(coverSize, 확대가 곱해져 있다)의 긴 변의 2배, 같은 사진을 여러 칸이 쓰면 가장 큰 값, 아래로는 2 × story.width.
+ */
+export function imageLimits(story: Story, assets: Map<string, AssetInfo>): Map<string, number> {
+  const floor = 2 * story.width;
+  const limits = new Map<string, number>();
+  for (const block of story.blocks) {
+    if (block.type !== 'photos') continue;
+    const { rects } = bundleGeometry(block, block.items.map((it) => assetAspect(it.src, assets)), story.width);
+    block.items.forEach((it, i) => {
+      if (it.box === undefined && it.zoom === undefined && it.turn === undefined) return;
+      const rect = rects[i];
+      if (!rect) return;
+      const cover = coverSize(turnedAspect(assetAspect(it.src, assets), it.turn), rect, zoomOf(it));
+      const key = assetKey(it.src);
+      limits.set(key, Math.max(floor, limits.get(key) ?? 0, 2 * Math.ceil(Math.max(cover.w, cover.h))));
+    });
+  }
+  return limits;
+}
+
 /** 사진 요청에 답한다. 목록에 있는데 읽거나 바꾸지 못한 사진은 failed에 넣는다. */
-async function installRouter(page: Page, allowed: Map<string, AssetRef>, roots: Roots, maxSide: number, failed: Set<string>): Promise<void> {
+async function installRouter(page: Page, allowed: Map<string, AssetRef>, roots: Roots, limitFor: (key: string) => number, failed: Set<string>): Promise<void> {
   await page.route('**/*', async (route: Route) => {
     let known: AssetRef | undefined;
     try {
       const ref = refFromUrl(route.request().url());
       known = ref ? allowed.get(assetKey(ref)) : undefined;
       if (!known) return await route.abort();
-      await route.fulfill(await servedImage(resolveAsset(known, roots), maxSide));
+      await route.fulfill(await servedImage(resolveAsset(known, roots), limitFor(assetKey(known))));
     } catch {
       if (known) failed.add(assetKey(known));
       await route.abort().catch(() => undefined);
@@ -214,7 +237,8 @@ export async function shootStory(story: Story, roots: Roots): Promise<{ shots: S
     const context = await browser.newContext({ viewport: { width: story.width, height: VIEWPORT_HEIGHT }, deviceScaleFactor: 1 });
     context.setDefaultTimeout(EXPORT_TIMEOUT_MS);
     const page = await context.newPage();
-    await installRouter(page, prepared.allowed, roots, 2 * story.width, failed);
+    const limits = imageLimits(story, prepared.ctx.assets);
+    await installRouter(page, prepared.allowed, roots, (key) => limits.get(key) ?? 2 * story.width, failed);
     await page.setContent(html, { waitUntil: 'load', timeout: EXPORT_TIMEOUT_MS });
     for (const src of await waitForAssets(page)) {
       const ref = URL.canParse(src) ? refFromUrl(src) : null;
