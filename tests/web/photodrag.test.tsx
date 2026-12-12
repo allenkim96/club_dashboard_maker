@@ -405,6 +405,46 @@ describe('dragging a photo inside its bundle', () => {
     await settle();
   });
 
+  test('near the top or bottom of the work area the stage scrolls while dragging; it stops at the end and on release', async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+    const cancelFrame = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    const step = (n: number) => {
+      for (let i = 0; i < n; i++) frames.shift()?.(0);
+    };
+    renderPane(rowStory(), B_SELECTED, ctx);
+    // 작업 면(.stage): 화면 0~600, 굴릴 수 있는 길이 0~1000
+    const stage = document.querySelector('.story-pane')!.parentElement!;
+    stage.classList.add('stage');
+    let top = 30;
+    Object.defineProperty(stage, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => (top = Math.max(0, Math.min(1000, v))) });
+    stage.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1200, bottom: 600, width: 1200, height: 600, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+
+    // 아래 끝에서 48px 안: 프레임마다 14px씩 아래로
+    pull(fig('b'), [500, 100], [[500, 580]], { up: false });
+    step(3);
+    expect(top).toBe(30 + 3 * 14);
+    // 가운데로 돌아오면 멈춘다
+    fireEvent.pointerMove(fig('b'), { pointerId: 1, buttons: 1, clientX: 500, clientY: 300 });
+    step(3);
+    expect(top).toBe(72);
+    expect(frames).toHaveLength(0);
+    // 위 끝에서 48px 안: 위로 굴리다 맨 위(0)에 닿으면 멈춘다
+    fireEvent.pointerMove(fig('b'), { pointerId: 1, buttons: 1, clientX: 500, clientY: 20 });
+    step(10);
+    expect(top).toBe(0);
+    expect(frames).toHaveLength(0);
+    // 다시 아래 끝: 놓으면 남은 프레임은 굴리지 않고 걸어 둔 프레임을 거둔다
+    fireEvent.pointerMove(fig('b'), { pointerId: 1, buttons: 1, clientX: 500, clientY: 590 });
+    step(1);
+    expect(top).toBe(14);
+    up(fig('b'), 500, 590);
+    expect(cancelFrame).toHaveBeenCalled();
+    step(3);
+    expect(top).toBe(14);
+    await settle();
+  });
+
   test('a refused command puts the photo back', async () => {
     let answer: (ok: unknown) => void = () => {};
     const run = vi.fn((_cmd: unknown) => new Promise<unknown>((done) => (answer = done)));
