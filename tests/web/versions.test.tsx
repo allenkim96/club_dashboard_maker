@@ -163,6 +163,19 @@ describe('Editor and the 버전 기록', () => {
     expect(screen.getByText('14:05 버전으로 되돌렸습니다. Ctrl+Z로 취소할 수 있습니다.')).toBeTruthy();
   });
 
+  test('the "Ctrl+Z로 취소할 수 있습니다" notice goes away as soon as the document changes again (e.g. that Ctrl+Z)', async () => {
+    stub();
+    vi.spyOn(api, 'restoreVersion').mockResolvedValue(story(8, '되돌린 글'));
+    vi.spyOn(api, 'undo').mockResolvedValue(story(9, '지금 글'));
+    await show();
+    await openVersion();
+    await userEvent.click(screen.getByRole('button', { name: '이 버전으로 되돌리기' }));
+    expect(await screen.findByText(/버전으로 되돌렸습니다\. Ctrl\+Z로 취소할 수 있습니다\./)).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    await waitFor(() => expect(screen.getByText('지금 글')).toBeTruthy());
+    expect(screen.queryByText(/Ctrl\+Z로 취소할 수 있습니다/)).toBeNull();
+  });
+
   test('when the long image save closes, the open list is read again (the version it left may be newly tagged)', async () => {
     stub();
     vi.spyOn(api, 'exportPrepare').mockRejectedValue(new ApiError(500, '준비하지 못했습니다'));

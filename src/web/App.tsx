@@ -210,7 +210,8 @@ export function Editor(props: {
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [viewing, setViewing] = useState<Viewing | null>(null);
   const frozen = viewing !== null;
-  const [notice, setNotice] = useState<string | null>(null);
+  // 되돌리기·불러오기 뒤의 알림. 그 일로 생긴 rev에 묶어 두어, 문서가 다시 바뀌면(그 Ctrl+Z 등) 바로 사라진다.
+  const [notice, setNotice] = useState<{ text: string; rev: number } | null>(null);
   useEffect(() => {
     if (notice === null) return;
     const t = window.setTimeout(() => setNotice(null), 6000);
@@ -239,7 +240,7 @@ export function Editor(props: {
       (s) => {
         adopt(s);
         setViewing(null);
-        setNotice(`${shortAt(info.at, new Date())} 버전으로 되돌렸습니다. Ctrl+Z로 취소할 수 있습니다.`);
+        setNotice({ text: `${shortAt(info.at, new Date())} 버전으로 되돌렸습니다. Ctrl+Z로 취소할 수 있습니다.`, rev: s.rev });
       },
       (e: unknown) => setViewing((cur) => (cur?.info.id === info.id ? { ...cur, restoring: false, error: explain(e, '다시 해 보세요') } : cur)),
     );
@@ -252,7 +253,7 @@ export function Editor(props: {
     adopt(s);
     setSelected(null);
     setViewing(null);
-    setNotice('작업 파일을 불러왔습니다. Ctrl+Z로 취소할 수 있습니다.');
+    setNotice({ text: '작업 파일을 불러왔습니다. Ctrl+Z로 취소할 수 있습니다.', rev: s.rev });
   }, [adopt]);
   const closeWork = useCallback(() => {
     setWorkDialog(null);
@@ -620,7 +621,7 @@ export function Editor(props: {
             {versionsOpen && story !== null && (
               <VersionPanel activity={activity} rev={story.rev} refresh={exportsClosed} selected={viewing?.info.id ?? null} onSelect={pickVersion} onClose={closeVersions} />
             )}
-            {notice && <p className="stage-notice float" role="status">{notice}</p>}
+            {notice && notice.rev === story?.rev && <p className="stage-notice float" role="status">{notice.text}</p>}
           </div>
         </div>
       )}
