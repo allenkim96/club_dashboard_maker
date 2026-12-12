@@ -1,0 +1,207 @@
+{
+  "version": 1,
+  "rev": 0,
+  "title": "기준 문서",
+  "width": 1200,
+  "blocks": [
+    {
+      "id": "id1",
+      "type": "photos",
+      "layout": "grid",
+      "items": [
+        {
+          "id": "id2",
+          "src": {
+            "root": "activity",
+            "path": "a.jpg"
+          },
+          "focus": {
+            "x": 0.2,
+            "y": 0.8
+          },
+          "labels": [
+            {
+              "text": "버디!",
+              "x": 0.3,
+              "y": 0.4,
+              "rotate": 10,
+              "color": "#F2792B",
+              "size": 34,
+              "id": "id21"
+            }
+          ],
+          "title": {
+            "text": "첫 홀",
+            "color": "auto",
+            "size": 34
+          }
+        },
+        {
+          "id": "id3",
+          "src": {
+            "root": "activity",
+            "path": "b.jpg"
+          },
+          "focus": {
+            "x": 0.5,
+            "y": 0.5
+          },
+          "labels": []
+        },
+        {
+          "id": "id4",
+          "src": {
+            "root": "activity",
+            "path": "c.jpg"
+          },
+          "focus": {
+            "x": 0.5,
+            "y": 0.5
+          },
+          "labels": []
+        }
+      ],
+      "title": {
+        "text": "봄 라운딩",
+        "color": "auto",
+        "size": 34
+      }
+    },
+    {
+      "id": "id6",
+      "type": "photos",
+      "layout": "auto",
+      "items": [
+        {
+          "id": "id7",
+          "src": {
+            "root": "activity",
+            "path": "c.jpg"
+          },
+          "focus": {
+            "x": 0.5,
+            "y": 0.5
+          },
+          "labels": []
+        },
+        {
+          "id": "id8",
+          "src": {
+            "root": "activity",
+            "path": "d.jpg"
+          },
+          "focus": {
+            "x": 0.5,
+            "y": 0.5
+          },
+          "labels": []
+        },
+        {
+          "id": "id17",
+          "src": {
+            "root": "activity",
+            "path": "a.jpg"
+          },
+          "focus": {
+            "x": 0.5,
+            "y": 0.5
+          },
+          "labels": []
+        },
+        {
+          "id": "id18",
+          "src": {
+            "root": "activity",
+            "path": "b.jpg"
+          },
+          "focus": {
+            "x": 0.5,
+            "y": 0.5
+          },
+          "labels": []
+        }
+      ]
+    },
+    {
+      "id": "id9",
+      "type": "text",
+      "paragraphs": [
+        "고친 문단",
+        "둘째 문단"
+      ]
+    },
+    {
+      "id": "id10",
+      "type": "sequence",
+      "video": {
+        "root": "activity",
+        "path": "영상.mp4"
+      },
+      "cuts": [
+        {
+          "id": "id11",
+          "src": {
+            "root": "activity",
+            "path": "등록/_도구/컷/영상-0.jpg"
+          },
+          "t": 0.5
+        },
+        {
+          "id": "id12",
+          "src": {
+            "root": "activity",
+            "path": "등록/_도구/컷/영상-1.jpg"
+          },
+          "t": 1.5
+        },
+        {
+          "id": "id13",
+          "src": {
+            "root": "activity",
+            "path": "등록/_도구/컷/영상-2.jpg"
+          },
+          "t": 2.5
+        },
+        {
+          "id": "id14",
+          "src": {
+            "root": "activity",
+            "path": "등록/_도구/컷/영상-3.jpg"
+          },
+          "t": 3.5
+        },
+        {
+          "id": "id15",
+          "src": {
+            "root": "activity",
+            "path": "등록/_도구/컷/영상-0.jpg"
+          },
+          "t": 4.5
+        }
+      ]
+    },
+    {
+      "id": "id16",
+      "type": "gif",
+      "video": {
+        "root": "activity",
+        "path": "영상.mp4"
+      },
+      "from": 30,
+      "to": 89,
+      "speed": 0.5,
+      "src": {
+        "root": "activity",
+        "path": "등록/_도구/움짤/좋은날.gif"
+      },
+      "width": 360,
+      "height": 480,
+      "bytes": 1000
+    },
+    {
+      "id": "id23",
+      "type": "logo"
+    }
+  ],
+  "exports": []
+}
