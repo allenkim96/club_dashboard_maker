@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { groupPhotos, type PhotoInput } from './arrange';
 import { computeLayout } from './layout';
-import { fitBox, freezeRects, hits, isFree, MAX_BUNDLE_HEIGHT, orderAfter, placeBelow, readingOrder, repairBoxes, safeAspect, tidyBoxes, turnedAspect } from './place';
+import { cleanZoom, fitBox, freezeRects, hits, isFree, MAX_BUNDLE_HEIGHT, orderAfter, placeBelow, readingOrder, repairBoxes, round4, safeAspect, tidyBoxes, turnedAspect, turnedBox } from './place';
 import {
   docVersion, type AssetRef, type Block, type Box, type GifBlock, type Label, type LayoutKind, type Overlay, type PhotoItem, type PhotosBlock,
   type SequenceBlock, type SequenceCut, type Story, type TextBlock,
@@ -50,7 +50,13 @@ export type Command =
    * 사진 하나를 다른 묶음의 끝으로(to.blockId), 또는 한 장짜리 새 묶음으로(to.at) 옮긴다. box는 따라가지 않는다.
    * at: 명령을 하기 전 블록 목록의 경계 번호(경계 i는 blocks[i]의 바로 앞, n은 맨 끝). aspect: 그 사진의 돌리기 전 비율.
    */
-  | { type: 'movePhoto'; blockId: string; itemId: string; to: { blockId: string } | { at: number }; aspect: number };
+  | { type: 'movePhoto'; blockId: string; itemId: string; to: { blockId: string } | { at: number }; aspect: number }
+  /** src만 새것으로. 자리·글자는 그대로, 보이는 부분은 가운데로, 확대·돌리기는 지운다. */
+  | { type: 'replacePhoto'; blockId: string; itemId: string; src: AssetRef }
+  /** 칸 안 확대(1~4). focus가 있으면 함께 바꾼다(포인터 자리를 붙잡고 확대할 때). */
+  | { type: 'setZoom'; blockId: string; itemId: string; zoom: number; focus?: { x: number; y: number } }
+  /** 시계 방향으로 90도. 보이는 부분도 함께 돈다. 직접 놓은 묶음은 들어갈 때만 칸이 폭과 높이를 맞바꾼다. */
+  | { type: 'turnPhoto'; blockId: string; itemId: string };
 
 const AssetRefSchema = z.object({ root: z.enum(['activity', 'club']), path: z.string() });
 const PhotoInputSchema = z.object({
@@ -116,6 +122,12 @@ export const CommandSchema: z.ZodType<Command> = z.discriminatedUnion('type', [
     type: z.literal('movePhoto'), blockId: id, itemId: id, aspect: z.number(),
     to: z.union([z.object({ blockId: id }).strict(), z.object({ at: z.number() }).strict()]),
   }),
+  z.object({ type: z.literal('replacePhoto'), blockId: id, itemId: id, src: AssetRefSchema }),
+  z.object({
+    type: z.literal('setZoom'), blockId: id, itemId: id, zoom: z.number(),
+    focus: z.object({ x: z.number(), y: z.number() }).optional(),
+  }),
+  z.object({ type: z.literal('turnPhoto'), blockId: id, itemId: id }),
 ]);
 
 /** 사용자에게 그대로 보여 주는 짧은 한국어 메시지를 담는다. */
@@ -308,6 +320,7 @@ export function storyFault(story: Story): string | null {
           if (!fresh('item', it.id)) return `사진 id가 겹칩니다: ${it.id}`;
           if (!inside(it.focus.x, 0, 1) || !inside(it.focus.y, 0, 1)) return '보이는 부분';
           if (!sizeOk(it.title)) return '제목 크기';
+          if (it.zoom !== undefined && cleanZoom(it.zoom) !== it.zoom) return '사진 확대';
           for (const l of it.labels) {
             if (!fresh('label', l.id)) return `글자 id가 겹칩니다: ${l.id}`;
             if (!inside(l.x, 0, 1) || !inside(l.y, 0, 1) || !inside(l.rotate, -45, 45) || !inside(l.size, MIN_SIZE, MAX_SIZE)) return '사진 위 글자';
@@ -351,6 +364,7 @@ function touchedBundles(before: Story, cmd: Command): string[] {
   switch (cmd.type) {
     case 'setItemBox': case 'setLayout': case 'addPhotosToBlock': case 'removePhoto': case 'setFocus': case 'setTitle':
     case 'addLabel': case 'updateLabel': case 'removeLabel': case 'titleToText': case 'tidyBlock': case 'reorderPhoto':
+    case 'replacePhoto': case 'setZoom': case 'turnPhoto':
       return [cmd.blockId];
     case 'movePhoto': // 떠나는 묶음과 가는 묶음 둘 다(새 묶음이나 지워진 묶음은 끝에서 건너뛴다)
       return 'blockId' in cmd.to ? [cmd.blockId, cmd.to.blockId] : [cmd.blockId];
@@ -597,6 +611,43 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
           if (fromIndex < at) target = at - 1;
         }
         blocks.splice(target, 0, { id: newId(), type: 'photos', layout: 'auto', items: [item] });
+      }
+      break;
+    }
+    case 'replacePhoto': {
+      const item = photoItem(s, cmd.blockId, cmd.itemId);
+      if (item.src.root === cmd.src.root && item.src.path === cmd.src.path) throw new CommandError('같은 사진입니다');
+      item.src = { root: cmd.src.root, path: cmd.src.path };
+      item.focus = { x: 0.5, y: 0.5 };
+      delete item.zoom;
+      delete item.turn;
+      break;
+    }
+    case 'setZoom': {
+      const item = photoItem(s, cmd.blockId, cmd.itemId);
+      const zoom = cleanZoom(cmd.zoom);
+      if (zoom === undefined) delete item.zoom;
+      else item.zoom = zoom;
+      if (cmd.focus) item.focus = { x: clamp(cmd.focus.x, 0, 1), y: clamp(cmd.focus.y, 0, 1) };
+      break;
+    }
+    case 'turnPhoto': {
+      const block = photosBlock(s, cmd.blockId);
+      const item = photoItem(s, cmd.blockId, cmd.itemId);
+      const turn = ((item.turn ?? 0) + 90) % 360;
+      if (turn === 0) delete item.turn;
+      else item.turn = turn as 90 | 180 | 270;
+      item.focus = { x: round4(1 - item.focus.y), y: round4(item.focus.x) };
+      if (isFree(block)) {
+        // 칸도 가운데를 붙잡고 맞바꾼다. 들어가지 않으면 칸은 그대로 두고 그림만 돈다(설계 6.9)
+        const boxes = repairBoxes(block.items.map((it) => it.box!), s.width);
+        const index = block.items.indexOf(item);
+        const next = turnedBox(boxes[index]!);
+        const height = Math.max(...boxes.map((b) => b.y + b.h));
+        const fits = next.x >= 0 && next.x + next.w <= s.width && next.y >= 0
+          && !boxes.some((b, i) => i !== index && hits(b, next))
+          && next.y + next.h <= Math.max(MAX_BUNDLE_HEIGHT, height);
+        if (fits) item.box = next;
       }
       break;
     }

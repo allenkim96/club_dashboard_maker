@@ -94,6 +94,18 @@ export function zoomOf(item: PhotoItem): number {
 /** 소수 넷째 자리로 반올림한다. 적히는 focus·글자 자리의 규칙. */
 export const round4 = (v: number): number => Math.round(v * 10000) / 10000;
 
+/** 확대 값을 적을 수 있는 값으로: 1~4로 자르고 소수 둘째 자리로 맞춘다. 1이면(또는 숫자가 아니면) undefined(적지 않는다). */
+export function cleanZoom(zoom: number): number | undefined {
+  if (Number.isNaN(zoom)) return undefined;
+  const z = Math.round(Math.min(4, Math.max(1, zoom)) * 100) / 100;
+  return z === 1 ? undefined : z;
+}
+
+/** 직접 놓은 칸을 90도 돌릴 때의 칸: 가운데를 붙잡고 폭과 높이를 맞바꾼다(설계 6.9). 들어가는지는 부르는 쪽이 본다. */
+export function turnedBox(box: Box): Box {
+  return { x: Math.round(box.x + box.w / 2 - box.h / 2), y: Math.round(box.y + box.h / 2 - box.w / 2), w: box.h, h: box.w };
+}
+
 /**
  * 칸 w×h에 돌린 사진을 그릴 때 돌리기 전 그림을 놓는 틀(칸 기준 px). 그 가운데(= 칸의 가운데)를 기준으로 turn만큼 돌리면 칸을 덮는다.
  * w, h는 정수 px여야 한다(칸은 늘 정수 px다). 아래의 짝수·홀수 규칙과 "정수 px에 놓는다"는 이것을 깔고 있다.

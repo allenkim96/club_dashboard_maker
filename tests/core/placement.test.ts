@@ -486,3 +486,115 @@ describe('movePhoto', () => {
     expect(CommandSchema.safeParse({ ...base, to: { at: 2, blockId: 'q' } }).success).toBe(false);
   });
 });
+
+describe('replacePhoto, setZoom and turnPhoto', () => {
+  const newSrc = ref('new.jpg');
+  const rich = () => storyOf(bundle('p', [
+    photoItem('a', { box: B(0, 0, 400, 300), title: { text: 't', color: 'auto', size: 30 }, focus: { x: 0.2, y: 0.8 }, zoom: 2, turn: 90,
+      labels: [{ id: 'l1', text: 'x', x: 0.1, y: 0.1, rotate: 0, color: 'auto', size: 20 }] }),
+    photoItem('b', { box: B(400, 0, 400, 300) }),
+  ], 'row'));
+
+  test('replacePhoto keeps the place and the words, and resets the view', () => {
+    const s = applyCommand(rich(), { type: 'replacePhoto', blockId: 'p', itemId: 'a', src: newSrc }, ids());
+    const a = (s.blocks[0] as PhotosBlock).items[0]!;
+    expect(a.src).toEqual(newSrc);
+    expect(a.id).toBe('a');
+    expect(a.box).toEqual(B(0, 0, 400, 300));
+    expect(a.title).toEqual({ text: 't', color: 'auto', size: 30 });
+    expect(a.labels.map((l) => l.id)).toEqual(['l1']);
+    expect(a.focus).toEqual({ x: 0.5, y: 0.5 });
+    expect('zoom' in a).toBe(false);
+    expect('turn' in a).toBe(false);
+  });
+
+  test('replacePhoto refuses the same photo and drops the version when only zoom was left', () => {
+    expect(() => applyCommand(rich(), { type: 'replacePhoto', blockId: 'p', itemId: 'a', src: ref('a.jpg') }, ids())).toThrow('같은 사진입니다');
+    const zoomed = storyOf(bundle('p', [photoItem('a', { zoom: 2 })]));
+    expect(zoomed.version).toBe(2);
+    const s = applyCommand(zoomed, { type: 'replacePhoto', blockId: 'p', itemId: 'a', src: newSrc }, ids());
+    expect(s.version).toBe(1);
+  });
+
+  test('replacePhoto in a mixed bundle loses the stray boxes', () => {
+    const mixed = storyOf(bundle('p', [photoItem('a'), photoItem('b', { box: B(0, 0, 100, 100) })]));
+    const s = applyCommand(mixed, { type: 'replacePhoto', blockId: 'p', itemId: 'a', src: newSrc }, ids());
+    expect((s.blocks[0] as PhotosBlock).items.some((i) => 'box' in i)).toBe(false);
+  });
+
+  const zoomOn = (zoom: number, focus?: { x: number; y: number }, from = tpl) =>
+    (applyCommand(from, { type: 'setZoom', blockId: 'p', itemId: 'a', zoom, focus }, ids()).blocks[0] as PhotosBlock).items[0]!;
+
+  test('setZoom rounds, clamps, drops 1, and takes a focus with it', () => {
+    expect(zoomOn(2.348).zoom).toBe(2.35);
+    expect(zoomOn(9).zoom).toBe(4);
+    const two = applyCommand(tpl, { type: 'setZoom', blockId: 'p', itemId: 'a', zoom: 2 }, ids());
+    const back = (applyCommand(two, { type: 'setZoom', blockId: 'p', itemId: 'a', zoom: 1 }, ids()).blocks[0] as PhotosBlock).items[0]!;
+    expect('zoom' in back).toBe(false);
+    expect(zoomOn(2, { x: 1.5, y: -1 }).focus).toEqual({ x: 1, y: 0 });
+    expect(zoomOn(2).focus).toEqual({ x: 0.5, y: 0.5 });
+    expect(applyCommand(tpl, { type: 'setZoom', blockId: 'p', itemId: 'a', zoom: 2 }, ids()).version).toBe(2);
+  });
+
+  test('setZoom finds its photo', () => {
+    expect(() => applyCommand(tpl, { type: 'setZoom', blockId: 'p', itemId: 'zz', zoom: 2 }, ids())).toThrow('사진을 찾을 수 없습니다');
+  });
+
+  const turnOnce = (s: Story, itemId = 'a') => applyCommand(s, { type: 'turnPhoto', blockId: 'p', itemId }, ids());
+  const itemOf = (s: Story, itemId = 'a') => (s.blocks[0] as PhotosBlock).items.find((i) => i.id === itemId)!;
+
+  test('turnPhoto turns the focus with the picture (예 14) and four turns are none', () => {
+    const start = storyOf(bundle('p', [photoItem('a', { focus: { x: 0.2, y: 0.5 } }), photoItem('b')]));
+    const one = turnOnce(start);
+    expect(itemOf(one).turn).toBe(90);
+    expect(itemOf(one).focus).toEqual({ x: 0.5, y: 0.2 });
+    expect(one.version).toBe(2);
+    const four = turnOnce(turnOnce(turnOnce(one)));
+    expect('turn' in itemOf(four)).toBe(false);
+    expect(itemOf(four).focus).toEqual({ x: 0.2, y: 0.5 });
+    expect(four.version).toBe(1);
+  });
+
+  test('turnPhoto goes 90, 180, 270 and keeps zoom, title and labels', () => {
+    const start = storyOf(bundle('p', [photoItem('a', { zoom: 1.5, title: { text: 't', color: 'auto', size: 30 } })]));
+    const turns = [turnOnce(start)];
+    turns.push(turnOnce(turns[0]!), turnOnce(turnOnce(turns[0]!)));
+    expect(turns.map((s) => itemOf(s).turn)).toEqual([90, 180, 270]);
+    expect(itemOf(turns[2]!).zoom).toBe(1.5);
+    expect(itemOf(turns[2]!).title?.text).toBe('t');
+  });
+
+  test('turnPhoto in a free bundle swaps the sides about the centre when it fits, else keeps the box', () => {
+    const roomy = storyOf(freeBundle('p', { a: B(400, 100, 300, 500) }));
+    expect(itemOf(turnOnce(roomy)).box).toEqual(B(300, 200, 500, 300));
+    const tight = storyOf(freeBundle('p', { a: B(0, 0, 400, 800), b: B(400, 0, 400, 800) }));
+    const t = turnOnce(tight);
+    expect(itemOf(t).box).toEqual(B(0, 0, 400, 800));
+    expect(itemOf(t).turn).toBe(90);
+  });
+
+  test('turnPhoto keeps the box when the swap would leave the top, the width or the height limit', () => {
+    expect(itemOf(turnOnce(storyOf(freeBundle('p', { a: B(0, 0, 100, 500) })))).box).toEqual(B(0, 0, 100, 500)); // x < 0
+    expect(itemOf(turnOnce(storyOf(freeBundle('p', { a: B(1100, 0, 100, 500) })))).box).toEqual(B(1100, 0, 100, 500)); // 폭 밖
+    expect(itemOf(turnOnce(storyOf(freeBundle('p', { a: B(400, 0, 500, 300) })))).box).toEqual(B(400, 0, 500, 300)); // y < 0
+    const tall = storyOf(freeBundle('p', { a: B(400, 19000, 300, 1000) }));
+    expect(itemOf(turnOnce(tall)).box).toEqual(B(50, 19350, 1000, 300)); // 20000 안
+    const over = storyOf(freeBundle('p', { a: B(300, 19800, 400, 100) }));
+    expect(itemOf(turnOnce(over)).box).toEqual(B(300, 19800, 400, 100)); // 아래 끝 20050
+  });
+
+  test('turnPhoto turns a template bundle without boxes and a mixed bundle loses its boxes', () => {
+    const mixed = storyOf(bundle('p', [photoItem('a'), photoItem('b', { box: B(0, 0, 100, 100) })]));
+    const s = turnOnce(mixed);
+    expect(itemOf(s).turn).toBe(90);
+    expect((s.blocks[0] as PhotosBlock).items.some((i) => 'box' in i)).toBe(false);
+  });
+
+  test('storyFault accepts every zoom setZoom writes and refuses the others', () => {
+    for (const z of [1.01, 2.35, 4]) expect(storyFault(applyCommand(tpl, { type: 'setZoom', blockId: 'p', itemId: 'a', zoom: z }, ids()))).toBeNull();
+    for (const z of [1, 2.345, 4.5]) {
+      const hand = storyOf(bundle('p', [photoItem('a', { zoom: z })]));
+      expect(storyFault(hand)).toBe('사진 확대');
+    }
+  });
+});

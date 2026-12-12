@@ -4,6 +4,7 @@ import {
   MAX_ASPECT, MAX_BUNDLE_HEIGHT, MIN_ASPECT, MIN_SIDE, MISSING_ASPECT, bundleGeometry, coverSize, fitBox, freezeRects, hits, isFree, pushDown,
   orderAfter, placeBelow, readingOrder, repairBoxes, resolvedLayout, round4, safeAspect, tidyBoxes, turnFrame, turnedAspect, turnedFocus, zoomOf,
 } from '../../src/core/place';
+import { cleanZoom, turnedBox } from "../../src/core/place";
 import { B, bundle, freeBundle, photoItem, seeded } from '../helpers/bundles';
 
 describe('place: reading a bundle', () => {
@@ -244,4 +245,11 @@ describe('place: tidy and reorder', () => {
     expect(orderAfter(b, [1, 1, 1], 1200, 'c', 2)).toBeNull();
     expect(orderAfter(b, [1, 1, 1], 1200, 'a', -5)).toEqual(['a', 'b', 'c']);
   });
+});
+
+describe('place: zoom and turn of a box', () => {
+  test('cleanZoom', () => expect([1, 0.2, 9, 2.348, 1.004, 1.006].map(cleanZoom)).toEqual([undefined, undefined, 4, 2.35, undefined, 1.01]));
+  test('cleanZoom drops a value that is not a number', () => expect([NaN, Infinity].map(cleanZoom)).toEqual([undefined, 4]));
+  test('turnedBox (설계 6.9)', () => expect(turnedBox(B(400,100,300,500))).toEqual(B(300,200,500,300)));
+  test('turnedBox rounds a half pixel', () => expect(turnedBox(B(10,10,101,100))).toEqual(B(11,10,100,101)));
 });
