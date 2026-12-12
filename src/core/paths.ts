@@ -25,8 +25,18 @@ export function gifsDir(activityDir: string): string {
   return path.join(toolDir(activityDir), '움짤');
 }
 
+/** 버전 기록(자동 저장과 따로 남기는 문서 사본)이 모이는 곳. */
+export function versionsDir(activityDir: string): string {
+  return path.join(toolDir(activityDir), '버전');
+}
+
 export function outputDir(activityDir: string): string {
   return path.join(path.resolve(activityDir), '등록');
+}
+
+/** 사용자가 내보낸 작업 파일(.cpm.json)이 놓이는 곳. 도구는 이 폴더 바로 아래의 파일에만 쓴다. */
+export function workFilesDir(activityDir: string): string {
+  return path.join(outputDir(activityDir), '작업 파일');
 }
 
 export function clubToolDir(clubRoot: string): string {
@@ -63,6 +73,11 @@ export function assertWritable(absPath: string, roots: Roots, story?: Story): vo
   const target = path.resolve(absPath);
   const always = [toolDir(roots.activityDir), clubToolDir(roots.clubRoot), userDir()];
   if (always.some((dir) => isInside(target, dir))) return;
+  // 작업 파일 폴더는 그 바로 아래의 '.cpm.json' 파일만(하위 폴더나 다른 파일은 아니다). 남의 파일을 덮어쓰지 않는 검사는 workfiles.ts가 한다.
+  // 이름은 경로로 바꾸지 않고 글자 그대로 본다. ':'는 NTFS의 다른 데이터 흐름(memo.docx:x.cpm.json)이므로 받지 않는다.
+  const base = path.basename(target).toLowerCase();
+  const isWorkFileName = base.endsWith('.cpm.json') && base.length > '.cpm.json'.length && !base.includes(':');
+  if (isWorkFileName && norm(path.dirname(target)) === norm(workFilesDir(roots.activityDir))) return;
 
   if (story) {
     const out = outputDir(roots.activityDir);

@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import path from 'node:path';
 import os from 'node:os';
 import {
-  PathError, assertWritable, clubToolDir, outputDir, resolveAsset, toolDir, userDir,
+  PathError, assertWritable, clubToolDir, outputDir, resolveAsset, toolDir, userDir, versionsDir, workFilesDir,
 } from '../../src/core/paths';
 import { emptyStory } from '../../src/core/types';
 
@@ -38,6 +38,20 @@ test('allows output only when story lists it', () => {
   expect(() => assertWritable(path.join(outputDir(roots.activityDir), '다른.png'), roots, s)).toThrow(PathError);
   expect(() => assertWritable(path.join(outputDir(roots.activityDir), '베르힐.png'), roots)).toThrow(PathError);
   expect(() => assertWritable(path.join(outputDir(roots.activityDir), 'sub', '베르힐.png'), roots, s)).toThrow(PathError);
+});
+
+test('versions live in the tool folder; work files directly in 등록\\작업 파일 and nowhere below it', () => {
+  expect(versionsDir(roots.activityDir)).toBe(path.join(toolDir(roots.activityDir), '버전'));
+  expect(workFilesDir(roots.activityDir)).toBe(path.join(outputDir(roots.activityDir), '작업 파일'));
+  assertWritable(path.join(versionsDir(roots.activityDir), '20261212T052000000Z.json'), roots);
+  assertWritable(path.join(workFilesDir(roots.activityDir), '1차 정리.cpm.json'), roots);
+  expect(() => assertWritable(workFilesDir(roots.activityDir), roots)).toThrow(PathError);
+  for (const name of ['메모.txt', 'x.cpm.json.tmp', 'x.json', 'cpm.json', '사용자 문서.docx', '.cpm.json', '.CPM.JSON', 'memo.docx:x.cpm.json', 'a:b.cpm.json']) {
+    expect(() => assertWritable(path.join(workFilesDir(roots.activityDir), name), roots), name).toThrow(PathError);
+  }
+  expect(() => assertWritable(path.join(workFilesDir(roots.activityDir), '하위', 'x.cpm.json'), roots)).toThrow(PathError);
+  expect(() => assertWritable(path.join(workFilesDir(roots.activityDir), '..', 'x.cpm.json'), roots)).toThrow(PathError);
+  expect(() => assertWritable(path.join(outputDir(roots.activityDir), '작업 파일2', 'x.cpm.json'), roots)).toThrow(PathError);
 });
 
 test('rejects traversal out of a writable dir', () => {
