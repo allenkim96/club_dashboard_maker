@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Task 23: 바꾸기. 설계 9.7의 글과 9.8의 Esc 차례를 따른다(브리프의 테스트 이름 그대로).
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { AssetInfo } from '../../src/core/library';
@@ -172,6 +172,38 @@ describe('바꾸기', () => {
     expect(header().getAttribute('role')).toBe('alert');
     expect(command).toHaveBeenCalledWith(ACTIVITY, { type: 'replacePhoto', blockId: 'p1', itemId: 'i1', src: ref('a.jpg') });
   });
+
+  test('Esc ends the waiting even when focus is in the asset panel, with no command (설계 9.7)', async () => {
+    const command = await show();
+    await selectPhoto('i1');
+    await userEvent.click(replaceButton()!);
+    expect(screen.getByText(WAITING)).toBeTruthy();
+    // 자료 칸의 단추에 초점이 있다: 이야기 칸의 키 처리는 그쪽 일이라며 물러난다
+    tile('b.jpg').focus();
+    expect(document.activeElement).toBe(tile('b.jpg'));
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByText(WAITING)).toBeNull());
+    expect(command).not.toHaveBeenCalled();
+    // 한 번에 한 단계: 고른 사진과 띠는 남는다
+    expect(replaceButton()).not.toBeNull();
+  });
+
+  test('Esc inside the story pane while a small panel is open closes the panel first and keeps waiting', async () => {
+    const command = await show();
+    await selectPhoto('i1');
+    await userEvent.click(screen.getByRole('button', { name: '제목' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.click(replaceButton()!); // 판이 열린 채 기다린다(도구 띠 안의 누르기)
+    expect(screen.getByText(WAITING)).toBeTruthy();
+    expect(screen.queryByRole('dialog')).not.toBeNull();
+    fireEvent.keyDown(within(dialog).getByRole('textbox'), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText(WAITING)).toBeTruthy();
+    expect(command).not.toHaveBeenCalled();
+    // 다음 Esc가 기다림을 끝낸다
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByText(WAITING)).toBeNull());
+  });
 });
 
 describe('바꾸기 after a held nudge', () => {
@@ -198,5 +230,24 @@ describe('바꾸기 after a held nudge', () => {
       { type: 'setItemBox', blockId: 'p1', itemId: 'i1', box: { x: 1, y: 0, w: 400, h: 300 } },
       { type: 'replacePhoto', blockId: 'p1', itemId: 'i1', src: ref('b.jpg') },
     ]);
+  });
+
+  test('a failed flush stops the replace: no replacePhoto is sent and the waiting ends', async () => {
+    restore = fakeLayout();
+    const doc = (rev: number): Story => ({ ...storyOf(freeBundle('p1', { i1: B(0, 0, 400, 300) })), rev });
+    vi.spyOn(api, 'assets').mockResolvedValue(ASSETS);
+    vi.spyOn(api, 'story').mockResolvedValue(doc(1));
+    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    const command = vi.spyOn(api, 'command').mockRejectedValue(new ApiError(500, '저장하지 못했습니다'));
+    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    await waitFor(() => expect(figure('i1')).not.toBeNull());
+    fireEvent.click(tile('b.jpg'));
+    await selectPhoto('i1');
+    fireEvent.keyDown(document, { key: 'ArrowRight' });
+    await userEvent.click(replaceButton()!);
+    await waitFor(() => expect(command).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(header().textContent).toContain('저장하지 못했습니다'));
+    expect(command.mock.calls.map((c) => (c[1] as { type: string }).type)).toEqual(['setItemBox']);
+    expect(screen.queryByText(WAITING)).toBeNull();
   });
 });

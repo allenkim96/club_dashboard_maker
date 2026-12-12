@@ -286,7 +286,13 @@ export function Editor(props: {
   const [replacing, setReplacing] = useState<{ blockId: string; itemId: string } | null>(null);
   const replaceWith = useCallback(async (target: { blockId: string; itemId: string }, src: AssetRef) => {
     // 키로 옮기던 값이 있으면 먼저 보낸다(바꾸기가 그 값을 덮거나 그 값이 새 사진에 얹히지 않게)
-    await flush.current?.().catch(() => {});
+    // 먼저 보낸 값이 실패하면 바꾸지 않는다(오류는 이미 머리줄에 떴다): 기다림도 끝낸다
+    try {
+      await flush.current?.();
+    } catch {
+      setReplacing(null);
+      return;
+    }
     if (await run({ type: 'replacePhoto', ...target, src })) {
       setReplacing(null);
       placed();
@@ -326,8 +332,19 @@ export function Editor(props: {
       if (e.target instanceof Element && e.target.closest('.assets, .toolbar-wrap')) return;
       setReplacing(null);
     };
+    // Esc(설계 9.7): 초점이 자료 칸 같은 이야기 칸 밖에 있으면 이야기 칸의 키 처리는 물러나므로 여기서 끝낸다. 칸 안의 Esc는 그쪽이 차례대로 맡는다(받았으면 defaultPrevented).
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.target instanceof Element && e.target.closest('.story-pane')) return;
+      e.preventDefault();
+      setReplacing(null);
+    };
     document.addEventListener('pointerdown', onDown, true);
-    return () => document.removeEventListener('pointerdown', onDown, true);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      document.removeEventListener('keydown', onKey);
+    };
   }, [replacing]);
 
   useEffect(() => {
