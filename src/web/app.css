@@ -3196,6 +3196,15 @@ button:active:not(:disabled) {
   .pieces .story > section {
     transition: none !important;
   }
+  /* 사진 바꾸기의 틀(.mark-swap)은 크기 변화 없이 흐림만, 크기 손잡이(.photo-handles)는 미끄러지지 않고 바로 따라간다 */
+  .photo-handles {
+    transition: none !important;
+  }
+  @keyframes swap-in {
+    from {
+      opacity: 0;
+    }
+  }
   @keyframes rise-in {
     from {
       opacity: 0;

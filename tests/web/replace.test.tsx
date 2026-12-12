@@ -2,6 +2,8 @@
 // Task 23: 바꾸기. 설계 9.7의 글과 9.8의 Esc 차례를 따른다(브리프의 테스트 이름 그대로).
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { AssetInfo } from '../../src/core/library';
 import type { AssetRef, Story } from '../../src/core/types';
@@ -249,5 +251,18 @@ describe('바꾸기 after a held nudge', () => {
     await waitFor(() => expect(header().textContent).toContain('저장하지 못했습니다'));
     expect(command.mock.calls.map((c) => (c[1] as { type: string }).type)).toEqual(['setItemBox']);
     expect(screen.queryByText(WAITING)).toBeNull();
+  });
+});
+
+describe('reduced motion', () => {
+  test('the reduce block takes the swap frame\'s scale and the size handles\' slide away', () => {
+    const css = readFileSync(path.resolve('src/web/app.css'), 'utf8');
+    const block = css.slice(css.lastIndexOf('@media (prefers-reduced-motion: reduce) {\n  *,'));
+    const end = block.indexOf('\n}\n');
+    const reduce = block.slice(0, end);
+    expect(/\.photo-handles\s*\{[^}]*transition:\s*none/.test(reduce)).toBe(true);
+    const swap = /@keyframes swap-in\s*\{\s*from\s*\{([^}]*)\}/.exec(reduce)?.[1] ?? '';
+    expect(swap).toContain('opacity: 0');
+    expect(swap).not.toContain('transform');
   });
 });
