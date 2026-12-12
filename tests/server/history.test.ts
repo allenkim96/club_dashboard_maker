@@ -326,6 +326,28 @@ describe('safety', () => {
     expect((await get('/story')).json().exports).toEqual(['사용자 문서.png']);
   }, 60_000);
 
+  test('a refused export writes no file', async () => {
+    const { c, post } = await setup({ photos: [{ name: '빨강.jpg', width: 400, height: 300, color: '#ff0000' }] });
+    await post('/commands', { type: 'insertPhotos', at: 0, photos: [{ src: { root: 'activity', path: '빨강.jpg' }, takenAt: 1, aspect: 4 / 3 }] });
+    const { token } = (await post('/export/prepare')).json();
+    const out = path.join(c.roots.activityDir, '등록');
+    const before = (await fs.readdir(out)).sort();
+    const historyFile = path.join(out, '_도구', 'story.history.json');
+    const real = fs.readFile.bind(fs);
+    const spy = vi.spyOn(fs, 'readFile').mockImplementation((async (p: unknown, ...rest: unknown[]) => {
+      if (String(p) === historyFile) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+      return (real as (...a: unknown[]) => Promise<unknown>)(p, ...rest);
+    }) as typeof fs.readFile);
+    try {
+      const res = await post('/export/commit', { token, format: 'png', maxHeight: null });
+      expect(res.statusCode).toBe(503);
+      expect(res.json()).toEqual({ error: '작업 기록을 읽지 못했습니다. 잠시 뒤 다시 시도하세요.' });
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await fs.readdir(out)).sort()).toEqual(before);
+  }, 60_000);
+
   test('a history file that cannot be read answers a Korean sentence and keeps the story', async () => {
     const { c, get, text } = await setup();
     await text('a');

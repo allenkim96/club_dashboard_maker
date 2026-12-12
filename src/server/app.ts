@@ -574,10 +574,12 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     if (!job || path.resolve(job.activityDir) !== path.resolve(roots.activityDir)) {
       throw new HttpError(400, '미리 준비한 내용이 없거나 시간이 지났습니다. 다시 시도해 주세요');
     }
+    const store = storeFor(roots);
+    // 작업 기록을 읽을 수 없으면 파일을 하나도 쓰기 전에 멈춘다(저장 중간에 멈춰 일부만 남지 않게).
+    await store.checkHistory();
     const base = safeBaseName(job.title, path.basename(roots.activityDir));
     // 움짤이 있으면 올릴 순서대로 이미지, GIF, 이미지, … 파일이 된다. 각각 도구가 만든 파일로 기록된다.
     const files = await composeParts(job.parts, job.width, base, { format: body.format, maxHeight: body.maxHeight });
-    const store = storeFor(roots);
     const names = await saveExport(files, roots, store);
     // 예전에 저장한 도구의 파일이 남아 있으면 이름을 알린다(지우지 않는다): 올릴 때 섞이지 않게.
     const stale = await staleExports(roots, store, names).catch(() => [] as string[]);

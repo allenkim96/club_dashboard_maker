@@ -6,6 +6,7 @@ import sharp from 'sharp';
 import { renderStoryHtml } from '../render/html';
 import { assetKey, type RenderCtx } from '../render/StoryView';
 import { indexAssets } from './assetIndex';
+import { RefusedError } from './errors';
 import { readClub } from './config';
 import { gifFilePath } from './gif';
 import { listAssets } from './library';
@@ -348,7 +349,7 @@ export async function saveExport(files: ExportFile[], roots: Roots, store: Story
       written.push(name);
     }
   } catch (e) {
-    if (e instanceof ExportError) throw e;
+    if (e instanceof ExportError || e instanceof RefusedError) throw e;
     throw new ExportError('파일을 저장하지 못했습니다', { cause: e });
   }
   return written;

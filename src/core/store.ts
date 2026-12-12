@@ -52,6 +52,9 @@ const KNOWN_BLOCK_TYPES = new Set(['text', 'photos', 'sequence', 'gif', 'logo'])
 const CORRUPT_PREFIX = 'story.corrupt-';
 const VERSION_NOT_FOUND = '버전을 찾을 수 없습니다';
 const HISTORY_UNREADABLE = '작업 기록을 읽지 못했습니다. 잠시 뒤 다시 시도하세요.';
+const HISTORY_NOT_FILE = '작업 기록 파일(등록\\_도구\\story.history.json) 자리에 폴더가 있어 기록을 쓸 수 없습니다. 그 폴더를 옮기거나 지운 뒤 다시 시도하세요.';
+/** 다른 프로그램(백신, 색인, 드라이브 동기화)이 잠깐 잡고 있을 때 나는 오류: 다시 하면 풀릴 수 있다. */
+const PASSING_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'EIO']);
 
 /** JSON으로는 읽히는데 version이 더 크거나, 이 도구가 모르는 블록 종류가 있는가. */
 export function isNewerDocument(json: unknown): boolean {
@@ -147,6 +150,11 @@ export class StoryStore {
     });
   }
 
+  /** 작업 기록을 읽을 수 있는지 본다. 읽을 수 없으면 readHistory와 같은 거절(503/409). 내보내기가 파일을 쓰기 전에 부른다. */
+  checkHistory(): Promise<void> {
+    return this.enqueue(async () => { await this.readHistory(); });
+  }
+
   recordExport(fileName: string): Promise<Story> {
     return this.enqueue(async () => {
       const current = await this.read();
@@ -190,9 +198,10 @@ export class StoryStore {
     return this.enqueue(async () => {
       const target = await this.readVersion(id);
       const current = await this.read();
+      const history = await this.readHistory(); // 거절되면 아무것도 남기지 않는다: 안전 버전보다 먼저 읽는다
       await this.writeVersion('restore', current);
       const at = new Date(target.at);
-      return this.replace(current, target.story, restoreLabel(Number.isNaN(at.getTime()) ? new Date(versionTime(id)) : at));
+      return this.replace(current, history, target.story, restoreLabel(Number.isNaN(at.getTime()) ? new Date(versionTime(id)) : at));
     });
   }
 
@@ -200,8 +209,9 @@ export class StoryStore {
   importStory(story: Story): Promise<Story> {
     return this.enqueue(async () => {
       const current = await this.read();
+      const history = await this.readHistory();
       await this.writeVersion('import', current);
-      return this.replace(current, story, IMPORT_LABEL);
+      return this.replace(current, history, story, IMPORT_LABEL);
     });
   }
 
@@ -215,8 +225,11 @@ export class StoryStore {
   private async autoVersion(current: Story, at: Date): Promise<void> {
     try {
       const last = (await versionIds(this.versionDir)).at(-1);
-      // 시계가 뒤로 갔으면(차이가 음수) 남길 때로 본다.
-      const since = last === undefined ? Infinity : at.getTime() - versionTime(last);
+      // 차이는 마지막 버전에 적힌 실제 시각(at)에서 잰다. id는 순서를 지키려고 가장 새 id 뒤로 밀릴 수 있어 시각과 다를 수 있다.
+      // 시계가 뒤로 갔으면(차이가 음수) 한 번 남긴다: 그 버전의 at이 지금 시각이므로 다음부터는 다시 10분 규칙이다.
+      const lastAt = last === undefined ? NaN : Date.parse((await readVersionFile(this.versionDir, last))?.at ?? '');
+      const lastMs = last === undefined ? NaN : Number.isNaN(lastAt) ? versionTime(last) : lastAt;
+      const since = last === undefined ? Infinity : at.getTime() - lastMs;
       if (since >= 0 && since <= VERSION_INTERVAL_MS) return;
       await this.writeVersion('auto', current);
     } catch (e) {
@@ -285,8 +298,7 @@ export class StoryStore {
   }
 
   /** 문서를 통째로 바꾸는 일(버전으로 되돌리기, 작업 파일 불러오기)을 기록 한 칸으로 남긴다. */
-  private async replace(current: Story, incoming: Story, label: string): Promise<Story> {
-    const history = await this.readHistory();
+  private async replace(current: Story, history: History, incoming: Story, label: string): Promise<Story> {
     const rev = Math.max(current.rev, history.rev) + 1;
     const next: Story = { ...incoming, rev, exports: current.exports };
     const undo = capped([...history.undo, { story: current, label, at: this.now().toISOString() }]);
@@ -355,14 +367,18 @@ export class StoryStore {
     let text: string;
     let fileTime: string;
     try {
-      const [t, st] = await Promise.all([fs.readFile(this.historyPath, 'utf8'), fs.stat(this.historyPath)]);
-      text = t;
+      const st = await fs.stat(this.historyPath);
+      if (!st.isFile()) throw Object.assign(new Error('not a file'), { code: 'EISDIR' });
+      text = await fs.readFile(this.historyPath, 'utf8');
       fileTime = st.mtime.toISOString();
     } catch (e) {
       if (isMissing(e)) return { rev: 0, exports: [], undo: [], redo: [] };
-      // 잠깐 잡혀 있거나(EBUSY) 읽을 수 없다: 빈 기록으로 보고 다음 명령이 기록을 한 칸으로 덮어쓰지 않게 멈춘다.
+      // 빈 기록으로 보고 넘어가면 다음 명령이 기록을 한 칸으로 덮어쓴다: 멈추고 알린다. 아무것도 지우지 않는다.
       this.log(e);
-      throw new RefusedError(503, HISTORY_UNREADABLE);
+      const code = (e as NodeJS.ErrnoException)?.code ?? '';
+      if (code === 'EISDIR') throw new RefusedError(409, HISTORY_NOT_FILE); // 사용자가 치워야 풀린다
+      if (PASSING_CODES.has(code)) throw new RefusedError(503, HISTORY_UNREADABLE); // 잠깐 잡혀 있다
+      throw e; // 그 밖의 것은 일반 문장(500)으로 답하고 서버에 적는다
     }
     let raw: unknown;
     try {

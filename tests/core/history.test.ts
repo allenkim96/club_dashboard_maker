@@ -277,6 +277,59 @@ test('a version that cannot be deleted while pruning is skipped and logged; the 
   expect(await versionFiles()).toHaveLength(102);
 }, 60_000);
 
+const busyHistory = () => {
+  const real = fs.readFile.bind(fs);
+  return vi.spyOn(fs, 'readFile').mockImplementation((async (p: unknown, ...rest: unknown[]) => {
+    if (String(p).endsWith('story.history.json')) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    return (real as (...a: unknown[]) => Promise<unknown>)(p, ...rest);
+  }) as typeof fs.readFile);
+};
+
+test('after the clock goes back, one version is kept and then the 10-minute rule resumes', async () => {
+  for (let i = 0; i < 3; i++) {
+    tick(11 * 60 * 1000);
+    await add(store, `t${i}`);
+  }
+  expect(await store.versions()).toHaveLength(2);
+  clock -= 24 * 60 * 60 * 1000;
+  for (let i = 0; i < 5; i++) {
+    tick(60 * 1000);
+    await add(store, `behind${i}`);
+  }
+  expect(await store.versions()).toHaveLength(3); // 뒤로 간 뒤 하나만
+  tick(10 * 60 * 1000);
+  await add(store, 'later');
+  expect(await store.versions()).toHaveLength(4); // 그 뒤로는 10분마다
+});
+
+test('a refused restore or import leaves no safety version behind', async () => {
+  await add(store, 'a');
+  tick(11 * 60 * 1000);
+  await add(store, 'b');
+  const before = await versionFiles();
+  const [v] = await store.versions();
+  const spy = busyHistory();
+  try {
+    await expect(store.restoreVersion(v!.id)).rejects.toMatchObject({ status: 503 });
+    await expect(store.importStory({ ...emptyStory('x'), blocks: [{ id: 't', type: 'text', paragraphs: ['불러옴'] }] })).rejects.toMatchObject({ status: 503 });
+  } finally {
+    spy.mockRestore();
+  }
+  expect(await versionFiles()).toEqual(before);
+  expect(texts(await store.load())).toEqual(['b', 'a']);
+});
+
+test('a history path that is not a file is refused with a sentence that says what to remove, and is left alone', async () => {
+  await fs.mkdir(historyFile(), { recursive: true });
+  const before = await fs.readdir(toolDir(roots.activityDir));
+  const sentence = '작업 기록 파일(등록\\_도구\\story.history.json) 자리에 폴더가 있어 기록을 쓸 수 없습니다. 그 폴더를 옮기거나 지운 뒤 다시 시도하세요.';
+  for (const run of [() => add(store, 'x'), () => store.undo(), () => store.history()]) {
+    await expect(run()).rejects.toMatchObject({ status: 409, message: sentence });
+  }
+  expect((await fs.stat(historyFile())).isDirectory()).toBe(true);
+  expect(await fs.readdir(toolDir(roots.activityDir))).toEqual(before);
+});
+
 test('a history file that cannot be read right now is not replaced: the command is refused and the story kept', async () => {
   for (let i = 0; i < 3; i++) await add(store, `t${i}`);
   const story = await fs.readFile(storyFile(), 'utf8');
