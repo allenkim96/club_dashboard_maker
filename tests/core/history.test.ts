@@ -3,8 +3,9 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { RefusedError } from '../../src/core/errors';
 import { toolDir, versionsDir, type Roots } from '../../src/core/paths';
-import { HISTORY_LIMIT, StoryStore, VERSION_INTERVAL_MS, VERSION_LIMIT } from '../../src/core/store';
-import { emptyStory, type Story } from '../../src/core/types';
+import { HISTORY_LIMIT, StoryStore, StoryVersionError, VERSION_INTERVAL_MS, VERSION_LIMIT } from '../../src/core/store';
+import { emptyStory, type PhotosBlock, type Story } from '../../src/core/types';
+import { parseWorkFile, writeWorkFile } from '../../src/core/workfiles';
 import { makeClub } from '../helpers/fixtures';
 
 let roots: Roots;
@@ -449,4 +450,91 @@ test('a command while a version is being written loses nothing', async () => {
   expect(s.rev).toBe(4);
   const h = await store.history();
   expect(h.undo.map((x) => x.label)).toEqual([expect.stringMatching(/버전으로 되돌림$/), '글 넣음', '글 넣음', '글 넣음']);
+});
+
+// ---------- 문서 버전 2 ----------
+
+const photo = (id: string, extra: object = {}) => ({ id, src: { root: 'activity', path: `${id}.jpg` }, focus: { x: 0.5, y: 0.5 }, labels: [], ...extra });
+const v2 = (): Story => ({
+  version: 2, rev: 3, title: '둘', width: 1200, exports: [],
+  blocks: [{ id: 'p', type: 'photos', layout: 'row', items: [
+    photo('a', { box: { x: 0, y: 0, w: 600, h: 400 } }), photo('b', { box: { x: 600, y: 0, w: 600, h: 400 } }),
+  ] }],
+} as Story);
+const writeStoryFile = async (s: unknown) => {
+  await fs.mkdir(toolDir(roots.activityDir), { recursive: true });
+  await fs.writeFile(storyFile(), JSON.stringify(s, null, 2));
+};
+const boxes = (s: Story) => (s.blocks[0] as PhotosBlock).items.map((i) => i.box);
+const WANT = [{ x: 0, y: 0, w: 600, h: 400 }, { x: 600, y: 0, w: 600, h: 400 }];
+
+test('a version-2 story survives the history file, a version file and a work file', async () => {
+  await writeStoryFile(v2());
+  await store.apply({ type: 'setTitleText', title: '새 제목' });
+  const back = await store.undo();
+  expect(back!.version).toBe(2);
+  expect(boxes(back!)).toEqual(WANT);
+  await store.saveVersion('auto');
+  const [v] = await store.versions();
+  expect(boxes(await store.version(v!.id))).toEqual(WANT);
+  const file = await writeWorkFile(roots, store, '왕복', false, now);
+  const raw = JSON.parse(await fs.readFile(file, 'utf8'));
+  expect(raw.version).toBe(1);
+  expect(raw.story.version).toBe(2);
+  expect(parseWorkFile(JSON.stringify(raw), roots).story.version).toBe(2);
+});
+
+test('restoring a version-1 snapshot over a version-2 story writes version 1, and undo brings version 2 back', async () => {
+  await add(store, 'a'); // 버전 1 문서
+  tick(11 * 60 * 1000);
+  await store.saveVersion('auto');
+  const [v1] = await store.versions();
+  const cur = await store.load();
+  await writeStoryFile({ ...v2(), rev: cur.rev, blocks: [...cur.blocks, ...v2().blocks] });
+  const restored = await store.restoreVersion(v1!.id);
+  expect(restored.version).toBe(1);
+  expect(JSON.parse(await fs.readFile(storyFile(), 'utf8')).version).toBe(1);
+  const undone = (await store.undo())!;
+  expect(undone.version).toBe(2);
+  expect(JSON.parse(await fs.readFile(storyFile(), 'utf8')).version).toBe(2);
+  const redone = (await store.redo())!;
+  expect(redone.version).toBe(1);
+});
+
+test('undo writes the version of the snapshot content even when the snapshot says otherwise', async () => {
+  await writeStoryFile(v2());
+  await store.apply({ type: 'setTitleText', title: 'x' });
+  const h = JSON.parse(await fs.readFile(historyFile(), 'utf8'));
+  h.undo[0].story.version = 1; // 손으로 고친 기록
+  await fs.writeFile(historyFile(), JSON.stringify(h));
+  const back = (await store.undo())!;
+  expect(back.version).toBe(2);
+  expect(JSON.parse(await fs.readFile(storyFile(), 'utf8')).version).toBe(2);
+});
+
+test('recovering a broken story from history writes the computed version', async () => {
+  await writeStoryFile(v2());
+  await store.apply({ type: 'setTitleText', title: 'x' });
+  const h = JSON.parse(await fs.readFile(historyFile(), 'utf8'));
+  h.undo[0].story.version = 1;
+  await fs.writeFile(historyFile(), JSON.stringify(h));
+  await fs.writeFile(storyFile(), '{ broken');
+  const got = await store.load();
+  expect(got.version).toBe(2);
+  expect(JSON.parse(await fs.readFile(storyFile(), 'utf8')).version).toBe(2);
+});
+
+test('importing a story whose version does not match its content writes the computed version', async () => {
+  const doc = { ...emptyStory('t'), version: 1 as const, blocks: [{ id: 'p', type: 'photos', layout: 'row', items: [photo('a', { zoom: 2 })] }] } as Story;
+  const got = await store.importStory(doc);
+  expect(got.version).toBe(2);
+  expect(JSON.parse(await fs.readFile(storyFile(), 'utf8')).version).toBe(2);
+});
+
+test('a story file with version 3 is refused and nothing is written', async () => {
+  await writeStoryFile({ ...v2(), version: 3 });
+  const before = (await fs.readdir(toolDir(roots.activityDir))).sort();
+  await expect(store.load()).rejects.toThrow(StoryVersionError);
+  await expect(store.apply({ type: 'setTitleText', title: 'x' })).rejects.toThrow(StoryVersionError);
+  expect((await fs.readdir(toolDir(roots.activityDir))).sort()).toEqual(before);
 });

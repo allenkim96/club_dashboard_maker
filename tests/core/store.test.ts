@@ -113,7 +113,7 @@ test('corrupt copies are kept with a time stamp, and the same content is saved o
 const NEWER = '이 문서는 더 새로운 도구로 만든 것입니다. 도구를 업데이트한 뒤 다시 여세요.';
 
 test.each([
-  ['a later version', { version: 2, rev: 5, title: 't', width: 1200, blocks: [], exports: [] }],
+  ['a later version', { version: 3, rev: 5, title: 't', width: 1200, blocks: [], exports: [] }],
   ['an unknown block type', { version: 1, rev: 5, title: 't', width: 1200, blocks: [{ id: 'v1', type: 'video', clip: 'a.mp4' }], exports: [] }],
 ])('a story.json from a newer tool (%s) is refused, not recovered, and nothing is written', async (_name, doc) => {
   await add(store, 'a'); // 기록이 있다: 예전에는 여기서 "복구"해 새 문서를 덮어썼다

@@ -82,7 +82,7 @@ test('parse: broken JSON, not a work file, newer tool, bad story', () => {
   refuse(file({ savedAt: 5 }), 400, '파일이 깨져서 읽을 수 없습니다');
   refuse(file({ version: 'x' }), 400, '파일이 깨져서 읽을 수 없습니다');
   expect(() => parseWorkFile(file({ version: 2 }), roots)).toThrow(StoryVersionError);
-  expect(() => parseWorkFile(file({ story: { ...emptyStory('t'), version: 2 } }), roots)).toThrow(StoryVersionError);
+  expect(() => parseWorkFile(file({ story: { ...emptyStory('t'), version: 3 } }), roots)).toThrow(StoryVersionError);
   expect(() => parseWorkFile(file({ story: { ...emptyStory('t'), blocks: [{ id: 'v', type: 'video' }] } }), roots)).toThrow(StoryVersionError);
   const tooBig = file({ pad: 'x'.repeat(WORK_CONTENT_LIMIT) });
   expect(() => parseWorkFile(tooBig, roots)).toThrow(RefusedError);

@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { groupPhotos, type PhotoInput } from './arrange';
-import type {
-  AssetRef, Block, GifBlock, Label, LayoutKind, Overlay, PhotoItem, PhotosBlock, SequenceBlock, SequenceCut, Story, TextBlock,
+import {
+  docVersion, type AssetRef, type Block, type GifBlock, type Label, type LayoutKind, type Overlay, type PhotoItem, type PhotosBlock,
+  type SequenceBlock, type SequenceCut, type Story, type TextBlock,
 } from './types';
 
 /** 이미 만들어 둔 컷 파일과 그 시각. 명령은 파일을 만들거나 읽지 않는다. */
@@ -416,5 +417,6 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       s.title = cmd.title;
       break;
   }
+  s.version = docVersion(s);
   return s;
 }

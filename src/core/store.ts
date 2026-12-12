@@ -7,7 +7,7 @@ import { RefusedError } from './errors';
 import { commandLabel, IMPORT_LABEL, restoreLabel } from './labels';
 import { assertWritable, toolDir, versionsDir, type Roots } from './paths';
 import { renameWithRetry } from './rename';
-import { emptyStory, StorySchema, type Story } from './types';
+import { docVersion, emptyStory, StorySchema, type Story } from './types';
 import {
   freeVersionId, readVersionFile, sameContent, storyCounts, versionContent, versionIds, versionTime,
   type Version, type VersionReason,
@@ -47,7 +47,7 @@ export class StoryVersionError extends Error {
   }
 }
 
-const KNOWN_VERSION = 1;
+const KNOWN_VERSION = 2;
 const KNOWN_BLOCK_TYPES = new Set(['text', 'photos', 'sequence', 'gif', 'logo']);
 const CORRUPT_PREFIX = 'story.corrupt-';
 const VERSION_NOT_FOUND = '버전을 찾을 수 없습니다';
@@ -290,7 +290,7 @@ export class StoryStore {
       story = step.story;
     }
     const rev = Math.max(current.rev, history.rev) + 1;
-    const next = { ...story, rev, exports: current.exports };
+    const next = { ...story, version: docVersion(story), rev, exports: current.exports };
     const sides = side === 'undo' ? { undo: from, redo: capped(to) } : { undo: capped(to), redo: from };
     await this.writeHistory({ rev, exports: current.exports, ...sides });
     await this.writeStory(next);
@@ -300,7 +300,7 @@ export class StoryStore {
   /** 문서를 통째로 바꾸는 일(버전으로 되돌리기, 작업 파일 불러오기)을 기록 한 칸으로 남긴다. */
   private async replace(current: Story, history: History, incoming: Story, label: string): Promise<Story> {
     const rev = Math.max(current.rev, history.rev) + 1;
-    const next: Story = { ...incoming, rev, exports: current.exports };
+    const next: Story = { ...incoming, version: docVersion(incoming), rev, exports: current.exports };
     const undo = capped([...history.undo, { story: current, label, at: this.now().toISOString() }]);
     await this.writeHistory({ rev, exports: next.exports, undo, redo: [] });
     await this.writeStory(next);
@@ -353,7 +353,7 @@ export class StoryStore {
     if (!snapshot) return emptyStory(path.basename(path.resolve(this.roots.activityDir)));
     const rev = history.rev + 1;
     const exports = [...new Set([...history.exports, ...snapshot.exports])];
-    const restored = { ...snapshot, rev, exports };
+    const restored = { ...snapshot, version: docVersion(snapshot), rev, exports };
     await this.writeHistory({ ...history, rev, exports });
     await this.writeStory(restored);
     return restored;

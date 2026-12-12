@@ -503,3 +503,16 @@ describe('CommandSchema', () => {
     expect(CommandSchema.safeParse({ type: 'setTitle', blockId: 'a', title: null }).success).toBe(true);
   });
 });
+
+test('applyCommand writes the version from the content', () => {
+  const plain = story(photos('p', 2));
+  const a = applyCommand(plain, { type: 'setTitleText', title: '새 제목' }, ids());
+  expect(a.version).toBe(1);
+  const json = JSON.stringify(a);
+  for (const k of ['"box"', '"zoom"', '"turn"']) expect(json).not.toContain(k);
+  const zoomed = story(photos('p', 2));
+  pb(zoomed, 0).items[0]!.zoom = 2;
+  expect(applyCommand(zoomed, { type: 'setTitleText', title: 'x' }, ids()).version).toBe(2);
+  expect(applyCommand({ ...zoomed, version: 1 }, { type: 'setTitleText', title: 'x' }, ids()).version).toBe(2);
+  expect(applyCommand({ ...plain, version: 2 }, { type: 'setTitleText', title: 'x' }, ids()).version).toBe(1);
+});
