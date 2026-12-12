@@ -4,7 +4,6 @@ import { assetKey, StoryView, type RenderCtx } from '../render/StoryView';
 import { api, ApiError, type ExportPlan, type ExportResult } from './api';
 import { Icon } from './Icon';
 import { formatBytes, piecesOf, saveLabel, unsavedIn } from './pieces';
-import { withEndLogo } from './StoryPane';
 
 /** JPG 한 장의 최대 높이(서버의 JPG_MAX_HEIGHT와 같다). 넘으면 서버가 알아서 나눈다. */
 const JPG_MAX_HEIGHT = 65535;
@@ -67,7 +66,7 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
   const [maxHeight, setMaxHeight] = useState(DEFAULT_MAX_HEIGHT);
   const [files, setFiles] = useState<string[]>([]);
   const [stale, setStale] = useState<string[]>([]);
-  const shown = useMemo(() => withEndLogo(props.story, props.ctx), [props.story, props.ctx]);
+  const shown = props.story;
   const hasGif = shown.blocks.some((b) => b.type === 'gif');
   const onScreen = useMemo(() => piecesOf(shown.blocks, unsavedIn(props.ctx)), [shown, props.ctx]);
   // 준비가 끝나면 이름과 미리 보기는 서버가 실제로 쓸 파일을 따른다(읽지 못한 움짤은 빠진다).

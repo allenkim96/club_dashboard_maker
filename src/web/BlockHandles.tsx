@@ -49,7 +49,7 @@ function Tag({ tag, scale }: { tag: PieceTag; scale: number }): React.JSX.Elemen
  */
 export function BlockHandles(props: {
   blockTops: number[];
-  /** 마지막 블록의 끝(로고가 있으면 로고의 위) */
+  /** 마지막 블록의 끝 */
   end: number;
   scale: number;
   selectedIndex: number | null;

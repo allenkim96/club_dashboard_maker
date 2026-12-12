@@ -303,7 +303,7 @@ describe('Editor save button', () => {
 
   test('stays disabled while the story has no blocks', async () => {
     stub(story([]));
-    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await screen.findByText('왼쪽에서 사진을 끌어다 놓거나, 여기를 눌러 글을 쓰세요.');
     expect((screen.getByRole('button', { name: '긴 이미지로 저장' }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -312,7 +312,7 @@ describe('Editor save button', () => {
     const user = userEvent.setup();
     stub(story([{ id: 't1', type: 'text', paragraphs: ['첫 문단'] }]));
     vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan());
-    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await screen.findByText('첫 문단');
     const button = screen.getByRole('button', { name: '긴 이미지로 저장' }) as HTMLButtonElement;
     await waitFor(() => expect(button.disabled).toBe(false));

@@ -17,7 +17,7 @@ import { Icon } from './Icon';
 import { StageMinimap } from './Minimap';
 import { piecesOf, saveLabel, unsavedIn } from './pieces';
 import { Setup } from './Setup';
-import { findSelection, isTextField, SPLIT_GAP, StoryPane, withEndLogo, type PieceBox, type Selection } from './StoryPane';
+import { findSelection, isTextField, SPLIT_GAP, StoryPane, type PieceBox, type Selection } from './StoryPane';
 import { shortAt } from './timeText';
 import { useHistory } from './useHistory';
 import { useStory } from './useStory';
@@ -123,7 +123,6 @@ export function App(): React.JSX.Element {
     <Editor
       key={activity}
       activity={activity}
-      hasLogo={config.club?.logo != null}
       members={config.club?.members ?? []}
       onBack={() => writeHash(null)}
       onOpenSetup={() => setSetup('again')}
@@ -136,7 +135,7 @@ const NO_MEMBERS: string[] = [];
 const stepTitle = (verb: string, steps: { label: string }[] | undefined, key: string) =>
   steps?.[0] ? `${verb}: ${steps[0].label} (${key})` : `${verb} (${key})`;
 /**
- * 필름 띠로 연 영상. before: 넣을 자리 바로 뒤 블록의 id(null이면 맨 끝, 로고 앞). 띠가 열린 동안 이야기가 바뀌어도
+ * 필름 띠로 연 영상. before: 넣을 자리 바로 뒤 블록의 id(null이면 맨 끝). 띠가 열린 동안 이야기가 바뀌어도
  * 그 블록을 따라가고, 그 블록이 없어졌으면 맨 끝에 넣는다. replace: 컷이나 구간을 바꿀 블록(넣지 않고 바꾼다).
  */
 type Film = { video: AssetInfo; before: string | null; replace?: SequenceBlock | GifBlock };
@@ -149,12 +148,11 @@ const STAGE_PAD = 32; // app.css의 .stage 위 여백과 같다
 /** 편집 화면의 틀: 위에 머리줄(활동 이름, 저장 상태, 되돌리기, 저장), 아래에 아이콘 띠 | 자료 칸 | 작업 면. */
 export function Editor(props: {
   activity: string;
-  hasLogo: boolean;
   members?: string[];
   onBack(): void;
   onOpenSetup(): void;
 }): React.JSX.Element {
-  const { activity, hasLogo } = props;
+  const { activity } = props;
   const members = props.members ?? NO_MEMBERS;
   const [assets, setAssets] = useState<AssetInfo[] | null>(null);
   const [assetError, setAssetError] = useState<string | null>(null);
@@ -191,12 +189,11 @@ export function Editor(props: {
   const [selected, setSelected] = useState<Selection>(null);
   const [pending, setPending] = useState<AssetRef[]>([]);
   const [clearPick, setClearPick] = useState(0);
-  const logoVersion = useRef(Date.now());
   const [exporting, setExporting] = useState(false);
   // 긴 이미지로 저장하면 버전이 남거나 딱지가 붙는다(문서의 rev는 그대로): 저장 창이 닫힐 때마다 버전 목록을 다시 읽게 한다.
   const [exportsClosed, setExportsClosed] = useState(0);
   const saveButton = useRef<HTMLButtonElement>(null);
-  // 필름 띠: 연 영상, 넣을 자리(null이면 맨 끝, 로고 앞), 컷을 바꿀 연속 컷 블록(있으면 넣지 않고 바꾼다).
+  // 필름 띠: 연 영상, 넣을 자리(null이면 맨 끝), 컷을 바꿀 연속 컷 블록(있으면 넣지 않고 바꾼다).
   const [film, setFilm] = useState<Film | null>(null);
   // 이번 실행에서 펼쳐 본 영상의 길이(자료 칸의 0:12)
   const [videoSeconds, setVideoSeconds] = useState<ReadonlyMap<string, number>>(() => new Map());
@@ -426,8 +423,8 @@ export function Editor(props: {
     assets: assetIndex,
     urlFor: (ref) => api.imageUrl(activity, ref, 1600),
     gifUrl: (ref) => api.gifUrl(activity, ref),
-    logoUrl: hasLogo ? api.logoUrl(logoVersion.current) : null,
-  }), [assetIndex, activity, hasLogo]);
+    logoUrl: null, // 동호회 로고는 뺐다(사용자 요청): 이미지 끝에 아무것도 붙지 않는다
+  }), [assetIndex, activity]);
 
   // 자료 칸의 "묶음으로 넣기", "이야기 끝에 넣기": 종이가 받아 이야기 끝에 넣는다(사진이 날아가 앉는다).
   const insertAtEnd = useCallback((refs: AssetRef[]) => {
@@ -436,9 +433,8 @@ export function Editor(props: {
 
   // 미니맵은 작은 사본으로 그린다(자료 칸이 쓰는 것과 같은 사본).
   const miniCtx = useMemo<RenderCtx>(() => ({ ...ctx, urlFor: (ref) => api.imageUrl(activity, ref, 320) }), [ctx, activity]);
-  const miniStory = useMemo(() => (story === null ? null : withEndLogo(story, ctx)), [story, ctx]);
   // 저장될 파일 수: 움짤이 있으면 머리줄 단추가 `파일 3개로 저장`이 된다.
-  const label = useMemo(() => (miniStory === null ? '긴 이미지로 저장' : saveLabel(miniStory.blocks, piecesOf(miniStory.blocks, unsavedIn(ctx)))), [miniStory, ctx]);
+  const label = useMemo(() => (story === null ? '긴 이미지로 저장' : saveLabel(story.blocks, piecesOf(story.blocks, unsavedIn(ctx)))), [story, ctx]);
   const jumpTo = useCallback((imageY: number) => {
     const el = stage.current;
     if (el) el.scrollTop = imageY * zoom.zoom + STAGE_PAD - el.clientHeight / 2;
@@ -612,9 +608,9 @@ export function Editor(props: {
               )}
             </main>
             {ready && <ZoomBar zoom={zoom.zoom} onIn={zoom.zoomIn} onOut={zoom.zoomOut} onFit={zoom.fit} />}
-            {ready && miniStory !== null && total > 0 && !versionsOpen && (
+            {ready && story !== null && total > 0 && !versionsOpen && (
               <StageMinimap
-                story={miniStory} ctx={miniCtx} total={total} stage={stage} zoom={zoom.zoom} pad={STAGE_PAD} onJump={jumpTo}
+                story={story} ctx={miniCtx} total={total} stage={stage} zoom={zoom.zoom} pad={STAGE_PAD} onJump={jumpTo}
                 pieces={pieceBoxes} gap={SPLIT_GAP / zoom.zoom}
               />
             )}

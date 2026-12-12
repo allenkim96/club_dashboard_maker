@@ -111,16 +111,6 @@ export const api = {
   setClubRoot: (p: string) => withJson<ConfigView>('PUT', '/api/config', { clubRoot: p }),
   dirs: (p: string) => get<DirListing>(`/api/dirs?path=${encodeURIComponent(p)}`),
   setMembers: (m: string[]) => withJson<ClubData>('PUT', '/api/club', { members: m }),
-  async uploadLogo(f: Blob): Promise<ClubData> {
-    const res = await send('/api/club/logo', {
-      method: 'POST',
-      headers: { 'Content-Type': f.type || 'application/octet-stream' },
-      body: f,
-    });
-    return res.json() as Promise<ClubData>;
-  },
-  /** 로고 주소. 바꾼 뒤 새로 읽히도록 version을 붙인다. */
-  logoUrl: (version = 0) => `/api/club/logo?v=${version}`,
   activities: () => get<Activity[]>('/api/activities'),
   assets: (a: string) => get<AssetInfo[]>(`${activityPath(a)}/assets`),
   imageUrl(a: string, ref: AssetRef, size: 320 | 1600): string {

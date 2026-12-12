@@ -4,8 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { AssetInfo } from '../../src/core/library';
 import type { AssetRef, Story } from '../../src/core/types';
-import { Editor } from '../../src/web/App';
-import { api, ApiError } from '../../src/web/api';
+import { App, Editor } from '../../src/web/App';
+import { api, ApiError, type ConfigView } from '../../src/web/api';
 
 const ACTIVITY = '20260524 베르힐 영종 CC';
 const ref = (p: string): AssetRef => ({ root: 'activity', path: p });
@@ -29,7 +29,7 @@ describe('Editor and duplicate photos', () => {
     vi.spyOn(api, 'assets').mockResolvedValue([photo('foo.jpg', ['foo (1).jpg']), photo('bar.jpg')]);
     vi.spyOn(api, 'story').mockResolvedValue(storyWith('foo (1).jpg'));
     vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
-    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await waitFor(() => expect(document.querySelector('.paper figure[data-item-id="i1"]')).not.toBeNull());
     const figure = document.querySelector('.paper figure[data-item-id="i1"]') as HTMLElement;
     expect(figure.classList.contains('missing')).toBe(false);
@@ -47,7 +47,7 @@ describe('Editor asset list', () => {
       .mockResolvedValueOnce([photo('a.jpg'), photo('새 사진.jpg')]);
     vi.spyOn(api, 'story').mockResolvedValue({ ...storyWith('a.jpg'), blocks: [] });
     vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
-    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await screen.findByRole('button', { name: /a\.jpg/ });
     expect(screen.queryByRole('button', { name: /새 사진\.jpg/ })).toBeNull();
     await act(async () => {
@@ -64,7 +64,7 @@ describe('Editor and cuts', () => {
     vi.spyOn(api, 'assets').mockResolvedValue([photo('a.jpg'), cut]);
     vi.spyOn(api, 'story').mockResolvedValue({ ...storyWith('a.jpg'), blocks: [] });
     vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
-    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await screen.findByRole('button', { name: /a\.jpg/ });
     expect(screen.queryByRole('button', { name: /스윙-abcdef/ })).toBeNull();
     expect(document.querySelectorAll('.asset')).toHaveLength(1);
@@ -85,7 +85,7 @@ describe('Editor shell', () => {
     vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
   }
   async function show() {
-    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await waitFor(() => expect(document.querySelector('.paper figure')).not.toBeNull());
   }
   const saveState = () => document.querySelector('.save-state') as HTMLElement;
@@ -170,7 +170,7 @@ describe('Editor and gif blocks', () => {
     vi.spyOn(api, 'story').mockResolvedValue(gifStory([text('t1'), gif, text('t2')]));
     vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
     const command = vi.spyOn(api, 'command').mockResolvedValue(gifStory([text('t1'), gif, text('t2')], 2));
-    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await waitFor(() => expect(document.querySelector('.paper section[data-block-id="g1"] img')).not.toBeNull());
 
     // 움직이는 원본 파일을 그대로 받는다(사진처럼 줄인 정지 사본이 아니다)
@@ -197,7 +197,7 @@ describe('Editor and gif blocks', () => {
     vi.spyOn(api, 'assets').mockResolvedValue([]);
     vi.spyOn(api, 'story').mockResolvedValue(gifStory([gif]));
     vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
-    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await waitFor(() => expect(document.querySelector('.paper section[data-block-id="g1"] figure.missing')).not.toBeNull());
     const placeholder = document.querySelector('.paper section[data-block-id="g1"] figure.missing') as HTMLElement;
     expect(placeholder.textContent).toContain('스윙 1-abc123-f00020-00049-x1.gif');
@@ -218,11 +218,11 @@ describe('Editor: the paper splits around gifs', () => {
   const tags = () => [...document.querySelectorAll('.piece-tag')].map((t) => t.textContent);
   const saveButton = () => document.querySelector('.bar-actions .btn-go') as HTMLButtonElement;
 
-  async function show(story: Story, assets: AssetInfo[] = [gifAsset], hasLogo = false) {
+  async function show(story: Story, assets: AssetInfo[] = [gifAsset]) {
     vi.spyOn(api, 'assets').mockResolvedValue(assets);
     vi.spyOn(api, 'story').mockResolvedValue(story);
     vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
-    render(<Editor activity={ACTIVITY} hasLogo={hasLogo} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await waitFor(() => expect(document.querySelector('.paper section[data-block-id]')).not.toBeNull());
   }
 
@@ -271,19 +271,29 @@ describe('Editor: the paper splits around gifs', () => {
     expect(saveButton().textContent).toBe('파일 2개로 저장');
   });
 
-  test('moving the gif to the end re-forms the pieces, and the club logo makes the last image', async () => {
-    await show(base([text('t1'), gif, text('t2')]), [gifAsset], true);
-    await waitFor(() => expect(tags()).toEqual(['1 이미지', '2 움짤 3.2MB', '3 이미지']));
-    const command = vi.spyOn(api, 'command').mockResolvedValue(base([text('t1'), text('t2'), gif], 2));
-    fireEvent.click(screen.getByRole('button', { name: '2번째 블록, 끌어서 순서 바꾸기' }));
-    await screen.findByRole('toolbar', { name: '움짤 도구' });
-    fireEvent.keyDown(document, { key: 'ArrowDown', altKey: true });
-    await waitFor(() => expect(command).toHaveBeenCalledWith(ACTIVITY, { type: 'moveBlock', blockId: 'g1', to: 2 }));
-    // 로고는 늘 맨 끝: 움짤 뒤의 로고만 든 이미지가 하나 더 생긴다(내보내기와 같다)
-    await waitFor(() => expect(tags()).toEqual(['1 이미지', '2 움짤 3.2MB', '3 이미지']));
-    const sheets = [...document.querySelectorAll<HTMLElement>('.paper-sheet')];
-    expect(sheets.map((s) => s.dataset.blocks)).toEqual(['t1 t2', 'g1', '__end-logo']);
-    expect(saveButton().textContent).toBe('파일 3개로 저장');
+  test('a club that registered a logo before gets no logo after the last block: a gif moved to the end makes two files', async () => {
+    // 로고는 뺐다(사용자 요청): 예전에 등록해 둔 로고가 있어도 끝에 아무것도 붙지 않는다.
+    vi.spyOn(api, 'config').mockResolvedValue({ clubRoot: 'C:\\300야드 동호회', club: { members: [], logo: 'logo.png' } } as ConfigView);
+    vi.spyOn(api, 'assets').mockResolvedValue([gifAsset]);
+    vi.spyOn(api, 'story').mockResolvedValue(base([text('t1'), gif, text('t2')]));
+    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    window.location.hash = `#/${encodeURIComponent(ACTIVITY)}`;
+    try {
+      render(<App />);
+      await waitFor(() => expect(tags()).toEqual(['1 이미지', '2 움짤 3.2MB', '3 이미지']));
+      const command = vi.spyOn(api, 'command').mockResolvedValue(base([text('t1'), text('t2'), gif], 2));
+      fireEvent.click(screen.getByRole('button', { name: '2번째 블록, 끌어서 순서 바꾸기' }));
+      await screen.findByRole('toolbar', { name: '움짤 도구' });
+      fireEvent.keyDown(document, { key: 'ArrowDown', altKey: true });
+      await waitFor(() => expect(command).toHaveBeenCalledWith(ACTIVITY, { type: 'moveBlock', blockId: 'g1', to: 2 }));
+      await waitFor(() => expect(tags()).toEqual(['1 이미지', '2 움짤 3.2MB']));
+      const sheets = [...document.querySelectorAll<HTMLElement>('.paper-sheet')];
+      expect(sheets.map((s) => s.dataset.blocks)).toEqual(['t1 t2', 'g1']);
+      expect(saveButton().textContent).toBe('파일 2개로 저장');
+      expect(document.querySelector('.logo-block, img[src*="/api/club/logo"]')).toBeNull();
+    } finally {
+      window.location.hash = '';
+    }
   });
 });
 
@@ -312,7 +322,7 @@ describe('Editor and the film strip', () => {
     vi.spyOn(api, 'extractCuts').mockResolvedValue(cuts);
     const seq = { id: 's1', type: 'sequence' as const, video: VIDEO.ref, cuts: cuts.map((c, k) => ({ id: `c${k}`, src: c.src, t: c.t })) };
     const command = vi.spyOn(api, 'command').mockResolvedValue(base([text, seq, logo], 2));
-    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
 
     const videoTile = await screen.findByRole('button', { name: '스윙 1.mp4, 영상' });
     await user.click(videoTile);
@@ -343,7 +353,7 @@ describe('Editor and the film strip', () => {
     const made = { src: ref('등록/_도구/움짤/스윙 1-abcdef-f00051-00189-x1.gif'), from: 51, to: 189, speed: 1 as const, width: 360, height: 640, bytes: 3_000_000 };
     vi.spyOn(api, 'makeGif').mockResolvedValue(made);
     const command = vi.spyOn(api, 'command').mockResolvedValue(base([text, { id: 'g1', type: 'gif', video: VIDEO.ref, ...made }], 2));
-    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await user.click(await screen.findByRole('button', { name: '스윙 1.mp4, 영상' }));
     await screen.findAllByRole('slider');
     await user.click(screen.getByRole('button', { name: '움짤' }));
@@ -382,7 +392,7 @@ describe('Editor and sequence cuts in the story', () => {
       return () => {};
     });
     vi.spyOn(api, 'videoSheet').mockResolvedValue(SHEET);
-    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
   }
 
   /** 자료 칸의 영상 칸을 끌어 종이의 넣기 자리에 놓는다(AssetPane이 싣는 그대로). */

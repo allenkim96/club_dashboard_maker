@@ -3,7 +3,6 @@ import type { Story } from '../core/types';
 import { StoryView, type RenderCtx } from '../render/StoryView';
 import { api, type VersionInfo, type VersionReason } from './api';
 import { Icon } from './Icon';
-import { withEndLogo } from './StoryPane';
 import { clockText, dayHeading, dayKey, stampText } from './timeText';
 
 /** 이유 딱지. 자동으로 남긴 것은 딱지가 없다. */
@@ -162,7 +161,7 @@ export function VersionPreview(props: {
 }): React.JSX.Element {
   const { info, story, error, restoring } = props.viewing;
   const stamp = stampText(info.at);
-  const shown = useMemo(() => (story === null ? null : withEndLogo(story, props.ctx)), [story, props.ctx]);
+  const shown = story;
   return (
     <div className="version-view">
       <div className="version-banner float" role="region" aria-label="버전 보기">
