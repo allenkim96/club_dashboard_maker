@@ -7,6 +7,8 @@ import type { AssetInfo } from '../../src/core/library';
 import type { AssetRef, Story } from '../../src/core/types';
 import { Editor } from '../../src/web/App';
 import { api, ApiError } from '../../src/web/api';
+import { B, freeBundle, storyOf } from '../helpers/bundles';
+import { fakeLayout } from '../helpers/weblayout';
 
 const ACTIVITY = '20260524 베르힐 영종 CC';
 const ref = (p: string): AssetRef => ({ root: 'activity', path: p });
@@ -169,5 +171,32 @@ describe('바꾸기', () => {
     await waitFor(() => expect(header().textContent).toContain('같은 사진입니다'));
     expect(header().getAttribute('role')).toBe('alert');
     expect(command).toHaveBeenCalledWith(ACTIVITY, { type: 'replacePhoto', blockId: 'p1', itemId: 'i1', src: ref('a.jpg') });
+  });
+});
+
+describe('바꾸기 after a held nudge', () => {
+  let restore: () => void = () => {};
+  afterEach(() => restore());
+
+  test('a held nudge goes out before the replacePhoto', async () => {
+    restore = fakeLayout(); // jsdom에는 자리 재기가 없다: 키로 옮기려면 재어 주는 가짜가 필요하다
+    const doc = (rev: number): Story => ({ ...storyOf(freeBundle('p1', { i1: B(0, 0, 400, 300) })), rev });
+    vi.spyOn(api, 'assets').mockResolvedValue(ASSETS);
+    vi.spyOn(api, 'story').mockResolvedValue(doc(1));
+    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    const command = vi.spyOn(api, 'command').mockResolvedValue(doc(2));
+    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    await waitFor(() => expect(figure('i1')).not.toBeNull());
+    fireEvent.click(tile('b.jpg')); // 초점을 자료 칸에 두지 않는다: 이야기 칸 밖에 초점이 있으면 키는 그쪽 일이다
+    await selectPhoto('i1');
+    // →: 사진을 1px 옮긴다. 0.4초 모으는 값이라 아직 가지 않았다
+    fireEvent.keyDown(document, { key: 'ArrowRight' });
+    expect(command).not.toHaveBeenCalled();
+    await userEvent.click(replaceButton()!);
+    await waitFor(() => expect(command).toHaveBeenCalledTimes(2));
+    expect(command.mock.calls.map((c) => c[1])).toEqual([
+      { type: 'setItemBox', blockId: 'p1', itemId: 'i1', box: { x: 1, y: 0, w: 400, h: 300 } },
+      { type: 'replacePhoto', blockId: 'p1', itemId: 'i1', src: ref('b.jpg') },
+    ]);
   });
 });
