@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { computeLayout } from '../../src/core/layout';
 import {
-  MAX_ASPECT, MAX_BUNDLE_HEIGHT, MIN_ASPECT, MIN_SIDE, MISSING_ASPECT, bundleGeometry, coverSize, freezeRects, hits, isFree, pushDown,
+  MAX_ASPECT, MAX_BUNDLE_HEIGHT, MIN_ASPECT, MIN_SIDE, MISSING_ASPECT, bundleGeometry, coverSize, fitBox, freezeRects, hits, isFree, pushDown,
   repairBoxes, round4, safeAspect, turnFrame, turnedAspect, turnedFocus, zoomOf,
 } from '../../src/core/place';
 import { B, bundle, freeBundle, photoItem, seeded } from '../helpers/bundles';
@@ -108,6 +108,18 @@ describe('place: freezing a template bundle', () => {
     const l = computeLayout([0.1,1.5,1.5,1.5], 'row', 1200);
     expect(freezeRects(l, 1200)).toEqual([B(0,0,26,260), B(26,0,390,260), B(416,0,390,260), B(806,0,394,260)]);
     expect(freezeRects({ height: 300, rects: [B(900,0,400,300)] }, 1200)).toEqual([B(900,0,300,300)]);
+  });
+
+  test('fitBox: what a hand would not send is fixed at the edges', () => {
+    const now = B(0, 0, 400, 300);
+    expect(fitBox(B(900.4, -3, 400, 300), now, 1200)).toEqual(B(800, 0, 400, 300)); // 폭 밖, 음수, 소수
+    expect(fitBox(B(0, 0, 30, 20), now, 1200)).toEqual(B(0, 0, 80, 80));            // 80보다 작게
+    expect(fitBox(B(0, 0, 5000, 300), now, 1200)).toEqual(B(0, 0, 1200, 300));      // 폭보다 넓게
+  });
+
+  test('fitBox: a side already under 80 stays but cannot shrink', () => {
+    expect(fitBox(B(0, 300, 10, 260), B(0, 0, 26, 260), 1200)).toEqual(B(0, 300, 26, 260));
+    expect(fitBox(B(0, 0, 26, 10), B(0, 0, 26, 50), 1200)).toEqual(B(0, 0, 26, 50));
   });
 });
 

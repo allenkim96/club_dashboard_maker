@@ -65,6 +65,13 @@ export function freezeRects(layout: Layout, width: number): Box[] {
   return repairBoxes(cut, width);
 }
 
+/** 받은 칸을 고친다(설계 6.2의 3, now는 그 사진의 지금 칸): 반올림, w는 [min(80, now.w), width], h ≥ min(80, now.h), x는 [0, width − w], y ≥ 0. */
+export function fitBox(box: Box, now: Box, width: number): Box {
+  const w = Math.min(width, Math.max(Math.min(MIN_SIDE, now.w), Math.round(box.w)));
+  const h = Math.max(Math.min(MIN_SIDE, now.h), Math.round(box.h));
+  return { x: Math.min(width - w, Math.max(0, Math.round(box.x))), y: Math.max(0, Math.round(box.y)), w, h };
+}
+
 /** aspects: items 순서의, 돌리기 전 비율. */
 export function bundleGeometry(block: PhotosBlock, aspects: number[], width: number): Layout {
   if (!isFree(block)) {

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { groupPhotos, type PhotoInput } from './arrange';
 import { computeLayout } from './layout';
-import { freezeRects, hits, isFree, MAX_BUNDLE_HEIGHT, MIN_SIDE, repairBoxes, safeAspect, turnedAspect } from './place';
+import { fitBox, freezeRects, hits, isFree, MAX_BUNDLE_HEIGHT, repairBoxes, safeAspect, turnedAspect } from './place';
 import {
   docVersion, type AssetRef, type Block, type Box, type GifBlock, type Label, type LayoutKind, type Overlay, type PhotoItem, type PhotosBlock,
   type SequenceBlock, type SequenceCut, type Story, type TextBlock,
@@ -263,16 +263,6 @@ function normalizeBundle(block: PhotosBlock, width: number): void {
   } else {
     for (const it of block.items) delete it.box;
   }
-}
-
-/**
- * 받은 칸을 고친다(설계 6.2의 3): 네 값을 반올림하고, w는 [min(80, 지금 w), width], h는 min(80, 지금 h) 이상,
- * x는 [0, width − w], y는 0 이상으로 자른다. 손이 보내지 않을 값(폭 밖, 음수, 소수)은 거절하지 않고 가장자리에서 멈춘다.
- */
-function fitBox(box: Box, now: Box, width: number): Box {
-  const w = clamp(Math.round(box.w), Math.min(MIN_SIDE, now.w), width);
-  const h = Math.max(Math.round(box.h), Math.min(MIN_SIDE, now.h));
-  return { x: clamp(Math.round(box.x), 0, width - w), y: Math.max(0, Math.round(box.y)), w, h };
 }
 
 /**
