@@ -309,7 +309,7 @@ export class StoryStore {
 
   /**
    * story.json을 읽는다. 없으면 빈 문서, 깨졌으면 기록에서 복구한다.
-   * 더 새로운 도구가 쓴 문서(version > 1, 모르는 블록 종류)는 깨진 것이 아니다: 아무것도 쓰지 않고 StoryVersionError.
+   * 더 새로운 도구가 쓴 문서(version > KNOWN_VERSION(2), 모르는 블록 종류)는 깨진 것이 아니다: 아무것도 쓰지 않고 StoryVersionError.
    */
   private async read(): Promise<Story> {
     let raw: string;
