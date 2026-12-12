@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { applyCommand } from '../../src/core/commands';
 import type { AssetInfo } from '../../src/core/library';
 import type { Label, PhotoItem, Story } from '../../src/core/types';
+import { SAY_DELAY_MS } from '../../src/web/StoryPane';
 import { Editor } from '../../src/web/App';
 import { api } from '../../src/web/api';
 import { B, bundle, freeBundle, photoItem, ref, storyOf } from '../helpers/bundles';
@@ -484,8 +485,19 @@ describe('Alt+Shift+ArrowUp and Alt+Shift+ArrowDown move the selected photo to t
     await wait(0);
     expect(run).toHaveBeenCalledTimes(2);
     expect(run).toHaveBeenLastCalledWith({ type: 'movePhoto', blockId: 'N', itemId: 'a', to: { at: 3 }, aspect: 4 / 3 });
-    await wait(200); // 알림 줄은 비웠다가 다음 틈에 채운다
+    await wait(SAY_DELAY_MS); // 알림 줄은 비웠다가 다음 틈에 채운다
     expect(said()).toBe(FULL);
+  });
+
+  test('a refused move announces nothing', async () => {
+    const story = storyOf(bundle('A', [photoItem('a')]), bundle('B', ['w', 'x', 'y', 'v'].map((id) => photoItem(id))), text);
+    const { run } = renderPane(story, { blockId: 'A', itemId: 'a' }, ctx);
+    run.mockResolvedValue(false);
+    key('ArrowDown', { altKey: true, shiftKey: true });
+    await wait(0);
+    expect(run).toHaveBeenCalledTimes(1);
+    await wait(SAY_DELAY_MS + 100);
+    expect(said() ?? '').toBe('');
   });
 
   test('Alt+Shift+ArrowUp goes up by the same rule, into a bundle of three or fewer', async () => {

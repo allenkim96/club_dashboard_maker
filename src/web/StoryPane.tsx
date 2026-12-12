@@ -59,7 +59,7 @@ const SETTLE_FORGET_MS = 500; // 명령이 답한 뒤 이만큼 지나도 새 �
 const NEAR_PX = 14; // 화면 px: 블록 경계에서 이만큼 안을 가리키면 넣기 자리를 드러낸다
 const NUDGE = 0.01;
 const NUDGE_BIG = 0.05;
-const SAY_DELAY_MS = 40; // 알림 줄을 비운 뒤 다시 채우기까지
+export const SAY_DELAY_MS = 40; // 알림 줄을 비운 뒤 다시 채우기까지
 const NUDGE_PX_BIG = 10; // 사진을 키로 옮길 때 Shift와 함께면 걸음(이야기 px)
 type PhotoKey = { move: [number, number] } | { edge: 'e' | 's'; by: number } | { ratio: number };
 const STUCK_SAYS = { neighbour: '옆 사진에 닿아 멈췄습니다.', edge: '묶음 가장자리입니다.', min: '더 줄일 수 없습니다.' } as const;
@@ -813,10 +813,10 @@ export function StoryPane(props: {
    * 새 묶음이면 사진 넣기처럼 settle 기록을 남겨 화면 밖이면 그리로 굴리고 자리를 잡게 한다. 거절되거나 문서가 오지 않으면 둘 다 잊는다.
    * 놓을 곳은 부르는 쪽이 dropFor로 이미 걸렀다(명령이 거절할 곳은 오지 않는다).
    */
-  function sendMove(blockId: string, itemId: string, to: DropTarget, from: DOMRect | null) {
+  function sendMove(blockId: string, itemId: string, to: DropTarget, from: DOMRect | null): Promise<boolean> {
     const block = story.blocks.find((b) => b.id === blockId);
     const item = block?.type === 'photos' ? block.items.find((it) => it.id === itemId) : undefined;
-    if (!item) return;
+    if (!item) return Promise.resolve(false);
     const record: typeof settle.current = to.kind === 'slot'
       ? {
           before: new Set(story.blocks.map((b) => b.id)),
@@ -831,13 +831,14 @@ export function StoryPane(props: {
       if (moved.current === follow) moved.current = null;
       if (record && settle.current === record) settle.current = null;
     };
-    void send({
+    return send({
       type: 'movePhoto', blockId, itemId,
       to: to.kind === 'block' ? { blockId: to.blockId } : { at: to.index },
       aspect: assetAspect(item.src, ctx.assets),
     }).then((ok) => {
       if (ok === false) forget();
       else setTimeout(forget, SETTLE_FORGET_MS);
+      return ok !== false;
     });
   }
 
@@ -1257,14 +1258,15 @@ export function StoryPane(props: {
     });
   }
 
-  /** Alt+Shift+↑/↓(설계 9.8): 고른 사진을 그 방향의 다음 놓을 곳으로. 끌어 놓기와 같은 sendMove를 지나므로 고르기가 사진을 따라간다. 갈 곳이 없으면 false. */
-  function nextMove(blockId: string, itemId: string, dir: -1 | 1): boolean {
+  /** Alt+Shift+↑/↓(설계 9.8): 고른 사진을 그 방향의 다음 놓을 곳으로. 끌어 놓기와 같은 sendMove를 지나므로 고르기가 사진을 따라간다. 갈 곳이 없으면 아무 일도 없다. */
+  function nextMove(blockId: string, itemId: string, dir: -1 | 1): void {
     const place = nextPlace(story, blockId, dir);
-    if (!place) return false;
+    if (!place) return;
     const figure = root.current?.querySelector<HTMLElement>(`figure[data-item-id="${itemId}"]`);
-    sendMove(blockId, itemId, place.target, figure?.getBoundingClientRect() ?? null);
-    if (place.passedFull) say('사진 4장이 다 찬 묶음을 지나 새 묶음으로 옮겼습니다.');
-    return true;
+    // 알림은 명령이 받아들여진 뒤에만(거절됐으면 옮기지 않은 일을 말하지 않는다)
+    void sendMove(blockId, itemId, place.target, figure?.getBoundingClientRect() ?? null).then((ok) => {
+      if (ok && place.passedFull) say('사진 4장이 다 찬 묶음을 지나 새 묶음으로 옮겼습니다.');
+    });
   }
 
   const keyState = useRef({ assets: ctx.assets, width: story.width, selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, nudgePhoto, crop: cropKeys, enterCrop, nextMove });

@@ -761,6 +761,10 @@ describe('nextPlace', () => {
     expect(nextPlace(storyOf(photos('N', 1), t()), 'N', -1)).toBeNull();
     expect(nextPlace(storyOf(t(), photos('N', 1), { id: 'logo', type: 'logo' } as Block), 'N', 1)).toBeNull();
   });
+  test('nextPlace going down steps into the next bundle of three or fewer, and passing text is not passing a full bundle', () => {
+    expect(nextPlace(storyOf(photos('N', 1), photos('A', 2), t()), 'N', 1)).toEqual({ target: { kind: 'block', blockId: 'A' }, passedFull: false });
+    expect(nextPlace(storyOf(photos('N', 1), t('t1'), t('t2')), 'N', 1)).toEqual({ target: { kind: 'slot', index: 2 }, passedFull: false });
+  });
   test('nextPlace walks over text, honours the logo limit, and uses the boundary above a bundle of several photos', () => {
     // 글을 지나 그 너머의 경계, 로고 앞까지
     const s = storyOf(photos('A', 2), t('t1'), { id: 'logo', type: 'logo' } as Block);
