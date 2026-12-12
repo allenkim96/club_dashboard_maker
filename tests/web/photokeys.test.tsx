@@ -1,0 +1,288 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { AssetInfo } from '../../src/core/library';
+import type { Label, PhotoItem, Story } from '../../src/core/types';
+import { Editor } from '../../src/web/App';
+import { api } from '../../src/web/api';
+import { B, bundle, freeBundle, photoItem, ref, storyOf } from '../helpers/bundles';
+import { ctxOf, fakeLayout, fig, photoAsset, renderPane } from '../helpers/weblayout';
+
+// 키보드로 사진 옮기기·크기 바꾸기·고르기·알림(자유 배치 설계 9.8, 9.9, 17절 11). 사진 자료가 없으면 비율은 4/3이다.
+const ctx = ctxOf([photoAsset('세로.jpg', 900, 1600), photoAsset('가로.jpg', 1600, 1200)]);
+const text = { id: 't1', type: 'text' as const, paragraphs: ['첫 문단'] };
+const A = { blockId: 'p', itemId: 'a' };
+
+/** 직접 놓은 묶음 p: a는 B(0,0,400,300), b는 B(600,0,400,300) */
+const twoFree = (a = B(0, 0, 400, 300)): Story => storyOf(freeBundle('p', { a, b: B(600, 0, 400, 300) }), text);
+
+const key = (k: string, more: object = {}, target: Element = document.body) => fireEvent.keyDown(target, { key: k, ...more });
+const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const said = () => document.querySelector('[data-announce]')?.textContent;
+const picks = () => screen.queryAllByRole('button', { name: /^사진 \d+ \/ \d+ 고르기$/ });
+
+let restore: () => void = () => {};
+beforeEach(() => {
+  restore = fakeLayout();
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  cleanup();
+  restore();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe('moving and resizing a selected photo with the keys', () => {
+  test('arrows move 1px, with Shift 10px, and a burst is one setItemBox after 0.4 s', async () => {
+    const { run } = renderPane(twoFree(), A, ctx);
+    key('ArrowRight');
+    key('ArrowRight');
+    key('ArrowDown', { shiftKey: true });
+    expect(run).not.toHaveBeenCalled();
+    expect(fig('a').style.left).toBe('2px');
+    expect(fig('a').style.top).toBe('10px');
+    await wait(399);
+    expect(run).not.toHaveBeenCalled();
+    await wait(1);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenLastCalledWith({ type: 'setItemBox', blockId: 'p', itemId: 'a', box: { x: 2, y: 10, w: 400, h: 300 } });
+  });
+
+  test('a held arrow key is one command', async () => {
+    const { run } = renderPane(twoFree(), A, ctx);
+    for (let i = 0; i < 30; i++) {
+      key('ArrowRight', { repeat: i > 0 });
+      await wait(30);
+    }
+    expect(run).not.toHaveBeenCalled();
+    await wait(400);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0]![0]).toMatchObject({ type: 'setItemBox', box: { x: 30, y: 0, w: 400, h: 300 } });
+  });
+
+  test('going back to where the burst started sends nothing', async () => {
+    const { run } = renderPane(twoFree(), A, ctx);
+    key('ArrowRight');
+    key('ArrowLeft');
+    await wait(1000);
+    expect(run).not.toHaveBeenCalled();
+    expect(fig('a').style.left).toBe('0px');
+  });
+
+  test('Ctrl+arrows change the right and bottom edges; [ and ] keep the ratio from the top-left', async () => {
+    const first = renderPane(twoFree(), A, ctx);
+    key('ArrowRight', { ctrlKey: true });
+    key('ArrowRight', { ctrlKey: true });
+    key('ArrowDown', { ctrlKey: true, shiftKey: true });
+    await wait(400);
+    expect(first.run).toHaveBeenCalledTimes(1);
+    expect(first.run.mock.calls[0]![0]).toMatchObject({ box: { x: 0, y: 0, w: 402, h: 310 } });
+    key('ArrowLeft', { ctrlKey: true });
+    key('ArrowUp', { ctrlKey: true });
+    await wait(400);
+    // 서버가 답하지 않은 가짜 run이라 문서는 그대로: 새 묶음에서 시작한다(아래)
+    cleanup();
+
+    const second = renderPane(twoFree(), A, ctx);
+    key(']');
+    await wait(400);
+    expect(second.run.mock.calls[0]![0]).toMatchObject({ box: { x: 0, y: 0, w: 401, h: 300 } }); // floor(401 / (4 / 3))
+    cleanup();
+
+    const third = renderPane(twoFree(), A, ctx);
+    key('[', { shiftKey: true });
+    await wait(400);
+    expect(third.run.mock.calls[0]![0]).toMatchObject({ box: { x: 0, y: 0, w: 390, h: 292 } }); // floor(390 / (4 / 3))
+  });
+
+  test('a blocked nudge sends nothing and says why', async () => {
+    const touching = renderPane(twoFree(B(200, 0, 400, 300)), A, ctx);
+    key('ArrowRight');
+    await wait(400);
+    expect(touching.run).not.toHaveBeenCalled();
+    expect(said()).toBe('옆 사진에 닿아 멈췄습니다.');
+    cleanup();
+
+    const atEdge = renderPane(twoFree(), A, ctx);
+    key('ArrowLeft');
+    await wait(400);
+    expect(atEdge.run).not.toHaveBeenCalled();
+    expect(said()).toBe('묶음 가장자리입니다.');
+    cleanup();
+
+    const small = renderPane(storyOf(freeBundle('p', { a: B(0, 0, 80, 80), b: B(600, 0, 400, 300) }), text), A, ctx);
+    key('ArrowLeft', { ctrlKey: true });
+    await wait(400);
+    expect(small.run).not.toHaveBeenCalled();
+    expect(said()).toBe('더 줄일 수 없습니다.');
+  });
+
+  test('after a move the place and size are announced', async () => {
+    renderPane(twoFree(), A, ctx);
+    const live = document.querySelector('[data-announce]') as HTMLElement;
+    expect(live.tagName).toBe('P');
+    expect(live.classList.contains('sr-only')).toBe(true);
+    expect(live.getAttribute('aria-live')).toBe('polite');
+    key('ArrowRight');
+    key('ArrowRight');
+    key('ArrowDown', { shiftKey: true });
+    expect(said()).toBe('왼쪽에서 2, 위에서 10. 폭 400, 높이 300.');
+  });
+
+  test('the first arrow in a template bundle freezes it with aspects', async () => {
+    const story = storyOf(bundle('p', [photoItem('a'), photoItem('b')], 'row'), text);
+    const { run } = renderPane(story, A, ctx);
+    key('ArrowDown');
+    await wait(400);
+    expect(run).toHaveBeenCalledTimes(1);
+    const cmd = run.mock.calls[0]![0];
+    expect(cmd).toMatchObject({ type: 'setItemBox', blockId: 'p', itemId: 'a', box: { x: 0, y: 1 }, aspects: { a: 4 / 3, b: 4 / 3 } });
+  });
+
+  test('Alt+ArrowDown still moves the block; a selected label still takes the arrows and [ ]', async () => {
+    const label: Label = { id: 'L1', text: '예스~', x: 0.5, y: 0.5, rotate: 0, color: '#F2792B', size: 34 };
+    const story = storyOf(freeBundle('p', { a: B(0, 0, 400, 300), b: B(600, 0, 400, 300) }), text);
+    const withLabel: Story = {
+      ...story,
+      blocks: story.blocks.map((b) => (b.type === 'photos' ? { ...b, items: b.items.map((it: PhotoItem) => (it.id === 'a' ? { ...it, labels: [label] } : it)) } : b)),
+    };
+    const { run } = renderPane(withLabel, { ...A, labelId: 'L1' }, ctx);
+    key('ArrowRight');
+    key(']');
+    await wait(400);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0]![0]).toMatchObject({ type: 'updateLabel', labelId: 'L1' });
+    cleanup();
+
+    const moved = renderPane(story, A, ctx);
+    key('ArrowDown', { altKey: true });
+    await wait(0);
+    expect(moved.run).toHaveBeenCalledWith({ type: 'moveBlock', blockId: 'p', to: 1 });
+    await wait(1000);
+    expect(moved.run).toHaveBeenCalledTimes(1);
+  });
+
+  test('keys do nothing while cropping or while a text field has focus', async () => {
+    const { run } = renderPane(twoFree(), A, ctx);
+    const input = document.body.appendChild(document.createElement('input'));
+    input.focus();
+    key('ArrowRight', {}, input);
+    key('ArrowRight', { ctrlKey: true }, input);
+    await wait(400);
+    expect(run).not.toHaveBeenCalled();
+    input.remove();
+
+    key('Enter', {}, picks()[0]!);
+    expect(screen.queryByRole('toolbar', { name: '자르기 도구' })).not.toBeNull();
+    key('ArrowRight', { ctrlKey: true });
+    key(']');
+    key('ArrowDown', { ctrlKey: true });
+    await wait(400);
+    expect(run.mock.calls.filter(([c]) => c.type === 'setItemBox')).toEqual([]);
+    expect(fig('a').style.width).toBe('400px');
+  });
+
+  test('a value waiting to be sent goes out when another photo is picked, and the timer is gone', async () => {
+    const { run, show } = renderPane(twoFree(), A, ctx);
+    key('ArrowRight');
+    show(twoFree(), { blockId: 'p', itemId: 'b' });
+    await wait(0);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0]![0]).toMatchObject({ itemId: 'a', box: { x: 1 } });
+    await wait(1000);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  test('unmounting sends the waiting value once and leaves no timer behind', async () => {
+    const { run } = renderPane(twoFree(), A, ctx);
+    key('ArrowRight');
+    cleanup();
+    await wait(0);
+    expect(run).toHaveBeenCalledTimes(1);
+    await wait(1000);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('the photo pick buttons', () => {
+  test('each photo has a pick button in visible order; Enter on it selects, and on the already selected photo enters crop', async () => {
+    // bigTop: 가로 사진이 위에 크게, 세로 둘은 아래에. items 순서는 P1, L2, P3
+    const story = storyOf(bundle('p', [
+      photoItem('p1', { src: ref('세로.jpg') }), photoItem('l2', { src: ref('가로.jpg') }), photoItem('p3', { src: ref('세로.jpg') }),
+    ], 'bigTop'), text);
+    const { onSelect } = renderPane(story, { blockId: 'p' }, ctx);
+    expect(picks().map((b) => b.getAttribute('aria-label'))).toEqual(['사진 1 / 3 고르기', '사진 2 / 3 고르기', '사진 3 / 3 고르기']);
+    expect(picks().map((b) => b.getAttribute('data-item-id'))).toEqual(['l2', 'p1', 'p3']);
+    expect(picks().every((b) => b.classList.contains('photo-pick'))).toBe(true);
+
+    picks()[1]!.focus();
+    key('Enter', {}, picks()[1]!);
+    expect(onSelect).toHaveBeenLastCalledWith({ blockId: 'p', itemId: 'p1' });
+    expect(screen.queryByRole('toolbar', { name: '자르기 도구' })).toBeNull();
+  });
+
+  test('Enter on the pick button of the selected photo enters crop; Enter on other buttons is unchanged', async () => {
+    const story = storyOf(bundle('p', [photoItem('a'), photoItem('b')], 'row'), text);
+    const { onSelect } = renderPane(story, A, ctx);
+    key('Enter', {}, picks()[0]!);
+    expect(screen.queryByRole('toolbar', { name: '자르기 도구' })).not.toBeNull();
+    expect(onSelect).not.toHaveBeenCalled();
+    key('Enter', {}, picks()[0]!); // 자르기 중의 Enter는 나가기
+    expect(screen.queryByRole('toolbar', { name: '자르기 도구' })).toBeNull();
+    cleanup();
+
+    renderPane(story, A, ctx);
+    const other = screen.getByRole('toolbar').querySelector('button')!; // 도구 띠의 단추: 그 Enter는 단추의 일이다
+    key('Enter', {}, other);
+    expect(screen.queryByRole('toolbar', { name: '자르기 도구' })).toBeNull();
+  });
+
+  test('the buttons stand only for a photo bundle or one of its photos, and let the mouse through', () => {
+    const story = storyOf(bundle('p', [photoItem('a'), photoItem('b')], 'row'), text);
+    const { show } = renderPane(story, null, ctx);
+    expect(picks()).toHaveLength(0);
+    show(story, { blockId: 't1' });
+    expect(picks()).toHaveLength(0);
+    show(story, { blockId: 'p' });
+    expect(picks()).toHaveLength(2);
+    show(story, A);
+    expect(picks()).toHaveLength(2);
+    expect(picks()[0]!.getAttribute('tabindex')).toBeNull();
+  });
+});
+
+describe('Ctrl+Z right after a key move', () => {
+  const ACTIVITY = '20260524 베르힐 영종 CC';
+  const asset = (name: string): AssetInfo => ({ ref: ref(name), aliases: [], kind: 'photo', name, bytes: 10, width: 1600, height: 1200, takenAt: 1, topLuma: 0.5 });
+  const doc = (rev: number, x = 0): Story => ({
+    version: 2, rev, title: ACTIVITY, width: 1200, exports: [],
+    blocks: [bundle('p', [
+      photoItem('a', { src: ref('사진 1.jpg'), box: B(x, 0, 400, 300) }), photoItem('b', { src: ref('사진 1.jpg'), box: B(600, 0, 400, 300) }),
+    ])],
+  });
+
+  test('Ctrl+Z inside the 0.4 s sends the move first, then undo, and nothing is sent later', async () => {
+    vi.spyOn(api, 'assets').mockResolvedValue([asset('사진 1.jpg')]);
+    vi.spyOn(api, 'story').mockResolvedValue(doc(3));
+    vi.spyOn(api, 'onRev').mockImplementation(() => vi.fn());
+    const command = vi.spyOn(api, 'command').mockResolvedValue(doc(4, 3));
+    const undo = vi.spyOn(api, 'undo').mockResolvedValue(doc(5));
+    vi.spyOn(api, 'history').mockResolvedValue({ undo: [], redo: [] });
+    render(<Editor activity={ACTIVITY} hasLogo={false} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    await wait(0);
+    fireEvent.click(fig('a'));
+    for (let i = 0; i < 3; i++) key('ArrowRight');
+    await wait(100);
+    expect(command).not.toHaveBeenCalled();
+    key('z', { ctrlKey: true });
+    await wait(0);
+    expect(command).toHaveBeenCalledTimes(1);
+    expect(command.mock.calls[0]![1]).toMatchObject({ type: 'setItemBox', itemId: 'a', box: { x: 3, y: 0, w: 400, h: 300 } });
+    expect(undo).toHaveBeenCalledTimes(1);
+    expect(command.mock.invocationCallOrder[0]!).toBeLessThan(undo.mock.invocationCallOrder[0]!);
+    await wait(1000);
+    expect(command).toHaveBeenCalledTimes(1);
+  });
+});

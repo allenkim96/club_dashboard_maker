@@ -598,3 +598,16 @@ export function snapResize(
   return { box: out, guides: { x: gx?.line ?? null, y: gy?.line ?? null } };
 }
 
+
+/** 키 한 걸음이 칸을 바꾸지 못한 까닭: 이웃에 닿음, 묶음 가장자리(폭 밖·위·아래 한계), 더 줄일 수 없음. */
+export type Stuck = 'neighbour' | 'edge' | 'min';
+
+/**
+ * 키가 바란 칸(want, 지금 칸에서 한 걸음)이 받아들여지지 않았을 때 그 까닭(설계 9.9 알림). 바란 칸의 변이 min보다 짧으면 'min',
+ * 폭 밖이나 위 0·아래 maxBottom 밖이면 'edge', 그 밖에는 이웃에 막힌 것이다(걸음이 칸을 바꾸지 못했다는 것을 부르는 쪽이 안다).
+ */
+export function stuckReason(want: Box, width: number, opts: { min: { w: number; h: number }; maxBottom: number }): Stuck {
+  if (want.w < opts.min.w || want.h < opts.min.h) return 'min';
+  if (want.x < 0 || want.y < 0 || want.x + want.w > width || want.y + want.h > opts.maxBottom) return 'edge';
+  return 'neighbour';
+}

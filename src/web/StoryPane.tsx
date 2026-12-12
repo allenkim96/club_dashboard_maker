@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { PhotoInput } from '../core/arrange';
 import { applyCommand, type Aspects, type Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
-import { bundleBottom, bundleBoxes, cleanZoom, cropNudge, cropZoom, guidesOn, moveStep, snapMove, swapChangesOrder, zoomOf, type Guides } from '../core/place';
+import { bundleBottom, bundleBoxes, bundleGeometry, cleanZoom, cropNudge, cropZoom, guidesOn, isFree, moveStep, readingOrder, snapMove, stuckReason, swapChangesOrder, zoomOf, type Guides } from '../core/place';
 import { pullEdges, resizeLead, resizeLimits, resizeStep, snapResize, type Handle } from '../core/place';
 import type { AssetRef, Block, GifBlock, Label, PhotoItem, PhotosBlock, SequenceBlock, Story, Turn } from '../core/types';
 import { assetAspect, assetKey, StoryView, type RenderCtx } from '../render/StoryView';
@@ -55,6 +55,9 @@ const SETTLE_FORGET_MS = 500; // 명령이 답한 뒤 이만큼 지나도 새 �
 const NEAR_PX = 14; // 화면 px: 블록 경계에서 이만큼 안을 가리키면 넣기 자리를 드러낸다
 const NUDGE = 0.01;
 const NUDGE_BIG = 0.05;
+const NUDGE_PX_BIG = 10; // 사진을 키로 옮길 때 Shift와 함께면 걸음(이야기 px)
+type PhotoKey = { move: [number, number] } | { edge: 'e' | 's'; by: number } | { ratio: number };
+const STUCK_SAYS = { neighbour: '옆 사진에 닿아 멈췄습니다.', edge: '묶음 가장자리입니다.', min: '더 줄일 수 없습니다.' } as const;
 const NUDGE_SETTLE_MS = 400; // 화살표를 이만큼 쉬면 한 번의 명령으로 보낸다
 const ZOOM_STEP = 0.1; // 자르기의 `+` `−`와 띠의 축소·확대 단추 한 번
 const WHEEL_IDLE_MS = 200; // 휠을 이만큼 쉬면 그림이 다시 부드럽게 움직인다(휠이 도는 동안은 바로 따라온다)
@@ -316,6 +319,10 @@ export function StoryPane(props: {
   const settle = useRef<{ before: Set<string>; also: string | null; items: Set<string> } | null>(null);
   /** 미리 보기로 얹어 두고 아직 보내지 않은 값 하나. holdPreview가 두고 flushPending이 보낸다. */
   const nudge = useRef<{ cmd: Command; timer: ReturnType<typeof setTimeout> } | null>(null);
+  /** 키로 사진을 옮기는 한 묶음(0.4초 안의 키들)의 시작: 그때의 칸과 크기·아래 끝의 한계. 손잡이의 시작 값과 같은 규칙이다. */
+  const keyBurst = useRef<{ blockId: string; itemId: string; start: Box; min: { w: number; h: number }; maxBottom: number } | null>(null);
+  /** 읽어 주는 알림 줄의 글(설계 9.9) */
+  const [announce, setAnnounce] = useState('');
   /** 묶음 안에서 끄는 사진: 화면에 그릴 것(4px을 넘어 움직인 뒤에만)과 끌기의 값 */
   const [moving, setMoving] = useState<MoveView | null>(null);
   const photoDrag = useRef<PhotoDrag | null>(null);
@@ -717,7 +724,8 @@ export function StoryPane(props: {
   }, [enqueue, flushPending]);
 
   // 다른 것을 고르거나 칸이 닫히면 기다리던 값을 바로 보낸다.
-  useEffect(() => () => void flushPending().catch(() => {}), [selected?.labelId, flushPending]);
+  // (고른 사진이 바뀔 때도: 키로 옮기던 값이 다른 사진의 키에 덮이지 않게)
+  useEffect(() => () => void flushPending().catch(() => {}), [selected?.blockId, selected?.itemId, selected?.labelId, flushPending]);
 
   // 바깥(되돌리기, 다시 하기, 작업 내역)이 먼저 보내라고 부를 수 있게 건다.
   // 떠날 때 가는 중인 값이 있으면 슬롯은 그 답이 올 때까지 그것을 기다리게 둔다.
@@ -962,15 +970,86 @@ export function StoryPane(props: {
     holdPreview(cmd);
   }
 
-  const keyState = useRef({ selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, crop: cropKeys, enterCrop });
-  keyState.current = { selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, crop: cropKeys, enterCrop };
+  /**
+   * 고른 사진을 키로 옮기거나(move) 오른쪽·아래 가장자리를 바꾸거나(edge) 위 왼쪽을 두고 비율을 지키며 키운다(ratio). 걸음은 끌기와 같은
+   * moveStep·resizeStep이고(맞춤은 없다), 한계(start, min, maxBottom)는 이 키 묶음을 시작할 때의 칸에서 정한다(손잡이와 같다).
+   * 칸이 바뀌면 holdPreview로 모으고 알린다. 바뀌지 않으면 모으지 않고 까닭을 알린다.
+   */
+  function nudgePhoto(sel: NonNullable<Selection>, k: PhotoKey) {
+    const itemId = sel.itemId;
+    const shownBlock = display.blocks.find((b) => b.id === sel.blockId);
+    const docBlk = story.blocks.find((b) => b.id === sel.blockId);
+    if (!itemId || shownBlock?.type !== 'photos' || docBlk?.type !== 'photos') return;
+    const index = shownBlock.items.findIndex((it) => it.id === itemId);
+    if (index < 0) return;
+    const boxes = bundleBoxes(shownBlock, aspectList(shownBlock, ctx.assets), story.width);
+    const held = nudge.current?.cmd;
+    const mine = held?.type === 'setItemBox' && held.blockId === sel.blockId && held.itemId === itemId ? held : null;
+    // 다른 사진의 값이 기다리고 있으면 먼저 보낸다(holdPreview는 기다리는 값 하나만 둔다)
+    if (nudge.current && !mine) void flushPending().catch(() => {});
+    const cur = mine ? mine.box : boxes[index]!;
+    let burst = keyBurst.current;
+    if (!mine || burst?.blockId !== sel.blockId || burst.itemId !== itemId) {
+      burst = { blockId: sel.blockId, itemId, start: cur, ...resizeLimits(cur, boxes) };
+      keyBurst.current = burst;
+    }
+    const others = boxes.filter((_, i) => i !== index);
+    const width = story.width;
+    const { start, min, maxBottom } = burst;
+    let want: Box;
+    let next: Box;
+    if ('move' in k) {
+      want = { ...cur, x: cur.x + k.move[0], y: cur.y + k.move[1] };
+      next = moveStep(others, cur, want, width);
+    } else if ('edge' in k) {
+      want = k.edge === 'e' ? { ...cur, w: cur.w + k.by } : { ...cur, h: cur.h + k.by };
+      next = resizeStep(others, cur, k.edge, want, width, { min, maxBottom });
+    } else {
+      const ratio = start.w / start.h;
+      const w = cur.w + k.ratio;
+      want = { ...cur, w, h: w / ratio };
+      next = resizeStep(others, cur, 'se', want, width, { min, maxBottom, keepRatio: ratio, start });
+    }
+    if (sameBox(next, cur)) {
+      setAnnounce(STUCK_SAYS[stuckReason(want, width, { min, maxBottom })]);
+      return;
+    }
+    setAnnounce(`왼쪽에서 ${next.x}, 위에서 ${next.y}. 폭 ${next.w}, 높이 ${next.h}.`);
+    const docBox = bundleBoxes(docBlk, aspectList(docBlk, ctx.assets), width)[index]!;
+    if (isFree(docBlk) && sameBox(next, docBox) && !inflight.current) {
+      // 키 묶음이 처음 자리로 돌아왔다: 보낼 것이 없다
+      const n = nudge.current;
+      if (n) {
+        clearTimeout(n.timer);
+        nudge.current = null;
+        setDragPreview((d) => (d === n.cmd ? null : d));
+      }
+      keyBurst.current = null;
+      return;
+    }
+    let labels: { id: string; x: number; y: number }[] = [];
+    if (!('move' in k)) {
+      labels = shownBlock.items[index]!.labels.flatMap((l) => {
+        const at = clampLabelCenter({ x: l.x, y: l.y }, geo.labels[l.id] ?? { w: 0, h: 0 }, l.rotate, { w: next.w, h: next.h });
+        return at.x === l.x && at.y === l.y ? [] : [{ id: l.id, ...at }];
+      });
+    }
+    holdPreview({
+      type: 'setItemBox', blockId: sel.blockId, itemId, box: next,
+      ...(isFree(docBlk) ? {} : { aspects: aspectsOf(docBlk, ctx.assets) }),
+      ...(labels.length > 0 ? { labels } : {}),
+    });
+  }
+
+  const keyState = useRef({ selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, nudgePhoto, crop: cropKeys, enterCrop });
+  keyState.current = { selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, nudgePhoto, crop: cropKeys, enterCrop };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isTextField(e.target)) return;
       // 자료 칸이나 설정 칸의 단추에 초점이 있으면 그쪽 일이다. 이야기 칸 안이거나 아무 데도 없을 때만.
       const active = document.activeElement;
       if (active && active !== document.body && !root.current?.contains(active)) return;
-      const { selected: sel, found: f, selectedIndex: idx, editable: list, run: send, onSelect: select, nudgeLabel: move, crop, enterCrop: enter } = keyState.current;
+      const { selected: sel, found: f, selectedIndex: idx, editable: list, run: send, onSelect: select, nudgeLabel: move, nudgePhoto: movePhoto, crop, enterCrop: enter } = keyState.current;
       if (e.key === 'Escape') {
         // 한 번에 한 단계: 자르기에서 나가기가 고른 것 풀기보다 먼저다
         if (crop) {
@@ -980,6 +1059,16 @@ export function StoryPane(props: {
         return;
       }
       if (!sel) return;
+      // 사진 고르기 단추(Tab으로 간 것)의 Enter: 단추의 일이지만 여기서 맡는다. 고르지 않은 사진이면 고르고, 이미 고른 사진이면 자르기로 든다(설계 17절 11)
+      const pick = e.key === 'Enter' && !e.altKey && !e.ctrlKey && !e.metaKey && e.target instanceof Element ? e.target.closest<HTMLElement>('.photo-pick') : null;
+      if (pick) {
+        e.preventDefault(); // 단추의 click이 한 번 더 고르지 않게
+        const itemId = pick.dataset.itemId;
+        if (crop) crop.leave();
+        else if (itemId && sel.itemId === itemId && sel.labelId === undefined) enter(sel.blockId, itemId, true);
+        else if (itemId) select({ blockId: sel.blockId, itemId });
+        return;
+      }
       if (e.key === 'Enter' && !e.altKey && !e.ctrlKey && !e.metaKey && !isControl(e.target)) {
         if (crop) {
           e.preventDefault();
@@ -1027,6 +1116,20 @@ export function StoryPane(props: {
       if ((e.key === '[' || e.key === ']') && f?.label && !e.altKey && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         move(sel, f.label, 0, 0, e.key === ']' ? 1 : -1);
+        return;
+      }
+      // 사진: 화살표는 옮기고, Ctrl+화살표는 오른쪽·아래 가장자리를, [ ]는 비율을 지키며 키운다(Shift면 10px). 자르는 동안과 슬라이더·목록 위에서는 아니다
+      if (crop || !sel.itemId || sel.labelId !== undefined || f?.block.type !== 'photos' || e.altKey || e.metaKey) return;
+      if (e.target instanceof Element && e.target.closest('input, select, textarea, [role="slider"], [role="listbox"], [role="menu"]')) return;
+      const big = e.shiftKey || e.key === '{' || e.key === '}' ? NUDGE_PX_BIG : 1;
+      if (dir) {
+        e.preventDefault();
+        if (!e.ctrlKey) movePhoto(sel, { move: [dir[0]! * big, dir[1]! * big] });
+        else if (dir[0] !== 0) movePhoto(sel, { edge: 'e', by: dir[0]! * big });
+        else movePhoto(sel, { edge: 's', by: dir[1]! * big });
+      } else if (!e.ctrlKey && (e.key === '[' || e.key === ']' || e.key === '{' || e.key === '}')) {
+        e.preventDefault();
+        movePhoto(sel, { ratio: (e.key === ']' || e.key === '}' ? 1 : -1) * big });
       }
     };
     document.addEventListener('keydown', onKey);
@@ -1697,12 +1800,24 @@ export function StoryPane(props: {
     };
   }, [placeBar, placeOnScroll, anchor]);
 
+  // 사진 고르기 단추의 차례(보이는 순서)와 자리
+  const picks = useMemo(() => {
+    if (!selected || !docBlock || entry !== null) return [];
+    const rects = bundleGeometry(docBlock, aspectList(docBlock, ctx.assets), story.width).rects;
+    return readingOrder(rects).flatMap((i) => {
+      const id = docBlock.items[i]!.id;
+      const at = geo.items[id];
+      return at ? [{ id, at }] : [];
+    });
+  }, [selected, docBlock, entry, ctx.assets, story.width, geo.items]);
+
   // 고른 사진 위의 장치 자리
   const itemStyle = itemBox && { left: itemBox.x * s, top: itemBox.y * s, width: itemBox.w * s, height: itemBox.h * s };
 
   return (
     <div className="story-pane" ref={root} onClick={() => onSelect(null)}>
       <div className="paper-holder" ref={holder} style={{ width: `${paperW}px` }} onPointerLeave={() => setHover(null)}>
+        <p className="sr-only" aria-live="polite" data-announce>{announce}</p>
         <BlockHandles
           blockTops={blockTops}
           end={endY}
@@ -1816,6 +1931,21 @@ export function StoryPane(props: {
           {!cropOn && docBlock && docItem && itemBox && selected?.labelId === undefined && (
             <PhotoHandles key={docItem.id} rect={itemBox} scale={s} blockId={docBlock.id} active={moving?.resize?.handle} onStart={startResize} />
           )}
+          {/* 사진 고르기 단추: 묶음이나 그 안의 사진을 골랐을 때만. Tab으로 가고(보이는 순서), 마우스는 지나간다(초점 테두리만 보인다) */}
+          {picks.map(({ id, at }, n) => (
+            <button
+              key={id}
+              type="button"
+              className="photo-pick"
+              data-item-id={id}
+              aria-label={`사진 ${n + 1} / ${picks.length} 고르기`}
+              style={{ left: at.x * s, top: at.y * s, width: at.w * s, height: at.h * s }}
+              onClick={(e) => {
+                e.stopPropagation(); // Space: 사진을 고른다(Enter는 key 듣기가 맡는다). 종이 밖 누르기로 고른 것이 풀리지 않게
+                if (selected?.itemId !== id || selected.labelId !== undefined) onSelect({ blockId: selected!.blockId, itemId: id });
+              }}
+            />
+          ))}
           {moving?.resize && (
             <span
               className="resize-size num"

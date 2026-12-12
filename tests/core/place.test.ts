@@ -8,6 +8,7 @@ import { cleanZoom, turnedBox } from "../../src/core/place";
 import { cropDrag, cropNudge, cropZoom, focusAfterDrag, focusAfterZoom } from '../../src/core/place';
 import { bundleBottom, bundleBoxes, guidesOn, moveStep, snapMove } from '../../src/core/place';
 import { pullEdges, resizeLead, resizeLimits, resizeStep, snapResize, type Handle } from '../../src/core/place';
+import { stuckReason } from '../../src/core/place';
 import { applyCommand } from '../../src/core/commands';
 import { B, boxesOf, bundle, freeBundle, ids, photoItem, seeded, storyOf } from '../helpers/bundles';
 
@@ -575,5 +576,23 @@ describe('place: the crop arithmetic (설계 7.10)', () => {
     expect(cropNudge({ x: 0.5, y: 0.5 }, 0.01, 0.01, 600, 400, 1.5, 1, 90)).toEqual({ x: 0.5, y: 0.51 });
     // 2배면 두 쪽 다 넘친다. 끝에서 멈춘다
     expect(cropNudge({ x: 0.98, y: 0.02 }, 0.05, -0.05, 600, 633, 4 / 3, 2)).toEqual({ x: 1, y: 0 });
+  });
+});
+
+describe('place: why a key step did not change the box (설계 9.8 알림)', () => {
+  const min = { w: 80, h: 80 };
+  const lim = { min, maxBottom: 20000 };
+  test('a wanted box that touches a neighbour is blocked by it', () => {
+    expect(stuckReason(B(201, 0, 400, 300), 1200, lim)).toBe('neighbour');
+  });
+  test('a wanted box outside the width, above the top or under the bottom limit is the bundle edge', () => {
+    expect(stuckReason(B(-1, 0, 400, 300), 1200, lim)).toBe('edge');
+    expect(stuckReason(B(0, -1, 400, 300), 1200, lim)).toBe('edge');
+    expect(stuckReason(B(800, 0, 401, 300), 1200, lim)).toBe('edge');
+    expect(stuckReason(B(0, 19700, 400, 301), 1200, lim)).toBe('edge');
+  });
+  test('a wanted side shorter than the minimum cannot shrink, and that wins over the edge', () => {
+    expect(stuckReason(B(0, 0, 79, 80), 1200, lim)).toBe('min');
+    expect(stuckReason(B(0, 0, 49, 300), 1200, { min: { w: 50, h: 80 }, maxBottom: 20000 })).toBe('min');
   });
 });

@@ -1738,6 +1738,26 @@ ol {
 }
 
 /*
+ * 사진 고르기 단추(자유 배치 설계 9.9): 고른 묶음의 사진마다 그 위에 서는 투명한 단추. Tab으로 가고 마우스는 지나가므로(누르기는 사진이 받는다)
+ * 눈에 보이는 것은 초점 테두리뿐이다. 테두리는 편집기의 초점(:focus-visible)과 같은 2px --pick이되, 사진을 가리지 않게 안쪽에 두고
+ * 옅은 --pick-wash를 깔아 "고른 사진의 테두리"(.mark-selected, 바깥 2px)와 구별한다: 초점은 안쪽 + 옅은 바탕, 고른 것은 바깥 선.
+ */
+.photo-pick {
+  position: absolute;
+  z-index: 3;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  pointer-events: none;
+}
+.photo-pick:focus-visible {
+  outline: 2px solid var(--pick);
+  outline-offset: -2px;
+  background: var(--pick-wash);
+}
+
+/*
  * 고른 사진의 크기 손잡이(자유 배치 설계 9.3). 글자의 모서리 손잡이(.label-grip)와 한 식구: 종이 바탕, 파란 1.5px 테두리, 12px.
  * 모서리는 동그라미, 변은 그 변을 따라 누운 알약이라 어느 쪽으로 끄는지가 모양에 있다. 손잡이 밖의 층은 포인터를 지나보낸다(사진 끌기).
  * 보이는 크기는 작아도 잡는 곳은 사방 5px 넓다(::before). 고른 것의 테두리처럼 키로 옮기면 따라가고, 끄는 동안은 바로 따라온다.
