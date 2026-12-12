@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import type { Command } from '../../src/core/commands';
 import type { AssetInfo } from '../../src/core/library';
 import type { AssetRef, Block, LayoutKind, PhotoItem, Story } from '../../src/core/types';
@@ -132,3 +133,14 @@ export const SCRIPT: Command[] = [
   { type: 'addLogo' },
   { type: 'setTitleText', title: '기준 문서' },
 ];
+
+const STORY_CSS = fs.readFileSync(new URL('../../src/render/story.css', import.meta.url), 'utf8');
+
+/**
+ * 그린 HTML에서 story.css 글을 고정 표지로 바꾼다(html.ts가 안에 넣는 것과 같은 글). 기준 파일이 재는 것은 문서의 마크업이지
+ * 공용 스타일시트가 아니다. html.ts가 스타일시트를 넣는 방법이 바뀌면 조용히 넘어가지 않고 여기서 실패한다.
+ */
+export function withoutStoryCss(html: string): string {
+  if (!html.includes(STORY_CSS)) throw new Error('the HTML does not contain story.css as html.ts inlines it');
+  return html.replace(STORY_CSS, '/* story.css */');
+}
