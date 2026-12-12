@@ -2,10 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
 import type { GifBlock, Label, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
-import { isFree } from '../core/place';
+import { isFree, resolvedLayout } from '../core/place';
 import { assetKey } from '../render/StoryView';
+import { aspectList } from './bundle';
 import { LABEL_COLORS, LABEL_SIZE, LAYOUTS, NEW_LABEL, useDraft } from './fields';
-import { effectiveLayout } from './FocusDrag';
 import { Icon } from './Icon';
 import { findSelection, type Selection } from './StoryPane';
 import { SizePicker, Swatches, TitlePanel } from './TitlePanel';
@@ -67,6 +67,83 @@ function LabelFields(props: { label: Label; autoSelect: boolean; onAutoSelected(
   );
 }
 
+const ZOOM = { min: 1, max: 4, step: 0.1 } as const;
+
+/**
+ * 자르기 띠(설계 9.5): 축소, 밀대, 확대, 배율 글자, 처음으로, 완료. 밀대는 끄는 동안 미리 보이고 놓을 때 한 번 보낸다.
+ * 밀대의 눈금은 1·2·3·4배 자리다(app.css의 .crop-zoom).
+ */
+function CropBar(props: { zoom: number; onZoom(zoom: number, commit: boolean): void; onReset(): void; onDone(): void }): React.JSX.Element {
+  const slider = useRef<HTMLInputElement>(null);
+  const sliding = useRef(false);
+  const { zoom } = props;
+  const latest = useRef(props);
+  latest.current = props;
+
+  /** 밀대를 놓았다(포인터를 떼거나, 키로 바꾼 뒤 브라우저가 change를 낸다). 끄는 중이 아니었으면 아무것도 하지 않는다. */
+  const release = () => {
+    if (!sliding.current || !slider.current) return;
+    sliding.current = false;
+    latest.current.onZoom(Number(slider.current.value), true);
+  };
+  // React의 onChange는 input마다 온다. 놓을 때의 change는 따로 듣는다.
+  useEffect(() => {
+    const el = slider.current;
+    el?.addEventListener('change', release);
+    return () => el?.removeEventListener('change', release);
+  }, []);
+
+  const step = (sign: 1 | -1) => props.onZoom(Math.round((zoom + sign * ZOOM.step) * 100) / 100, true);
+  const fill = (Math.min(ZOOM.max, Math.max(ZOOM.min, zoom)) - ZOOM.min) / (ZOOM.max - ZOOM.min);
+  return (
+    <>
+      <button type="button" className="icon-btn" aria-label="축소" title="축소 (−)" disabled={zoom <= ZOOM.min} onClick={() => step(-1)}>
+        <Icon name="minus" size={16} />
+      </button>
+      <span className="crop-zoom" style={{ '--fill': fill } as React.CSSProperties}>
+        <input
+          ref={slider}
+          type="range"
+          className="crop-slider"
+          aria-label="확대"
+          aria-valuetext={`${zoom.toFixed(1)}배`}
+          min={ZOOM.min}
+          max={ZOOM.max}
+          step={0.01}
+          value={zoom}
+          onChange={(e) => {
+            sliding.current = true;
+            props.onZoom(Number(e.currentTarget.value), false);
+          }}
+          onPointerUp={release}
+          onKeyUp={release}
+          onKeyDown={(e) => {
+            // 밀대에 초점이 있어도 Esc·Enter는 자르기에서 나간다
+            if (e.key !== 'Escape' && e.key !== 'Enter') return;
+            e.preventDefault();
+            e.stopPropagation();
+            release();
+            props.onDone();
+          }}
+        />
+      </span>
+      <button type="button" className="icon-btn" aria-label="확대" title="확대 (+)" disabled={zoom >= ZOOM.max} onClick={() => step(1)}>
+        <Icon name="plus" size={16} />
+      </button>
+      <output className="crop-value num">{`${zoom.toFixed(1)}배`}</output>
+      <Sep />
+      <button type="button" className="bar-btn" title="1배, 가운데 (0)" onClick={props.onReset}>
+        처음으로
+      </button>
+      <Sep />
+      <button type="button" className="bar-btn is-done" title="완료 (Enter)" onClick={props.onDone}>
+        <Icon name="check" size={16} />
+        완료
+      </button>
+    </>
+  );
+}
+
 /**
  * 고른 것 위에 뜨는 도구 띠. 고른 것(사진 묶음, 사진 한 장, 자유 글자, 글, 연속 컷, 움짤)에 따라 내용이 달라진다.
  * 바꾸는 일은 모두 명령 하나(되돌리기 한 번)다. 자리는 부르는 쪽(StoryPane)이 정한다.
@@ -94,6 +171,14 @@ export function Toolbar(props: {
   gifErrors?: ReadonlyMap<string, string>;
   /** 이 블록(id)을 고른 채로 띠가 열리면 `제목` 판도 연다(연속 컷을 막 넣었을 때) */
   openTitleFor?: string | null;
+  /** 자르기 상태인 사진과 지금 보이는 확대. 그 사진이 골라져 있으면 띠가 자르기 도구가 된다 */
+  crop?: { itemId: string; zoom: number } | null;
+  /** 사진 띠의 `자르기`(그 사진 id), 자르기 띠의 `완료`(null) */
+  onCrop?(itemId: string | null): void;
+  /** 자르기 띠의 밀대(끄는 동안 commit false, 놓을 때 true)와 축소·확대 단추(true) */
+  onZoom?(zoom: number, commit: boolean): void;
+  /** 자르기 띠의 `처음으로`: 1배, 가운데 */
+  onResetCrop?(): void;
 }): React.JSX.Element | null {
   const { story, selected, onSelect } = props;
   const run = (cmd: Command) => void props.run(cmd);
@@ -218,6 +303,9 @@ export function Toolbar(props: {
         <Trash name="글자 지우기" onClick={() => run({ type: 'removeLabel', ...ids })} />
       </>
     );
+  } else if (item && props.crop?.itemId === item.id) {
+    name = '자르기 도구';
+    body = <CropBar zoom={props.crop.zoom} onZoom={(z, commit) => props.onZoom?.(z, commit)} onReset={() => props.onResetCrop?.()} onDone={() => props.onCrop?.(null)} />;
   } else if (item) {
     const photos = block as PhotosBlock;
     const it: PhotoItem = item;
@@ -236,6 +324,23 @@ export function Toolbar(props: {
           <Icon name="type" size={16} />
           글자 추가
         </button>
+        <Sep />
+        {props.onCrop && (
+          <button type="button" className="bar-btn" onClick={() => props.onCrop!(it.id)}>
+            <Icon name="crop" size={16} />
+            자르기
+          </button>
+        )}
+        <button
+          type="button"
+          className="icon-btn turn-btn"
+          aria-label="돌리기"
+          title="돌리기"
+          onClick={() => run({ type: 'turnPhoto', blockId: photos.id, itemId: it.id })}
+        >
+          <Icon name="rotate" size={17} />
+        </button>
+        <Sep />
         <button type="button" className="bar-btn" title="이 사진이 든 묶음의 배치와 제목" onClick={() => onSelect?.({ blockId: photos.id })}>
           <Icon name="layout-grid" size={16} />
           묶음
@@ -347,7 +452,7 @@ export function Toolbar(props: {
     );
   } else {
     const photos = block as PhotosBlock;
-    const resolved = photos.layout === 'auto' && props.assets ? effectiveLayout(photos, props.assets) : null;
+    const resolved = photos.layout === 'auto' && props.assets ? resolvedLayout(photos, aspectList(photos, props.assets)) : null;
     name = '사진 묶음 도구';
     body = (
       <>

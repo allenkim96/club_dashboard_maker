@@ -5,6 +5,7 @@ import {
   orderAfter, placeBelow, readingOrder, repairBoxes, resolvedLayout, round4, safeAspect, tidyBoxes, turnFrame, turnedAspect, turnedFocus, zoomOf,
 } from '../../src/core/place';
 import { cleanZoom, turnedBox } from "../../src/core/place";
+import { cropDrag, cropNudge, cropZoom, focusAfterDrag, focusAfterZoom } from '../../src/core/place';
 import { B, bundle, freeBundle, photoItem, seeded } from '../helpers/bundles';
 
 describe('place: reading a bundle', () => {
@@ -252,4 +253,54 @@ describe('place: zoom and turn of a box', () => {
   test('cleanZoom drops a value that is not a number', () => expect([NaN, Infinity].map(cleanZoom)).toEqual([undefined, 4]));
   test('turnedBox (설계 6.9)', () => expect(turnedBox(B(400,100,300,500))).toEqual(B(300,200,500,300)));
   test('turnedBox rounds a half pixel', () => expect(turnedBox(B(10,10,101,100))).toEqual(B(11,10,100,101)));
+});
+
+describe('place: the crop arithmetic (설계 7.10)', () => {
+  test('focusAfterDrag with zoom: the overflow grows with the zoom', () => {
+    expect(focusAfterDrag({ x: 0.5, y: 0.5 }, -61, 40, 600, 633, 4 / 3)).toEqual({ x: 0.75, y: 0.5 });       // 지금의 값 그대로(zoom 1)
+    expect(focusAfterDrag({ x: 0.5, y: 0.5 }, -120, -60, 600, 600, 1.5, 2)).toEqual({ x: 0.6, y: 0.6 });    // 넘침 1200, 600
+  });
+
+  test('focusAfterZoom keeps the point under the pointer', () => {
+    // 칸 600×600, 비율 1.5, focus 0.5/0.5, zoom 1 → 2, p (0, 300): 그림의 왼쪽 1/6 지점이 x = 0에 남는다
+    expect(focusAfterZoom({ x: 0.5, y: 0.5 }, 1, 2, { x: 0, y: 300 }, 600, 600, 1.5)).toEqual({ x: 0.25, y: 0.5 });
+    // 1배로 돌아가면 넘치지 않는 세로는 그대로 둔다
+    expect(focusAfterZoom({ x: 0.25, y: 0.3 }, 2, 1, { x: 300, y: 300 }, 600, 600, 1.5).y).toBe(0.3);
+  });
+
+  test('cropDrag without a turn is focusAfterDrag', () => {
+    expect(cropDrag({ x: 0.5, y: 0.5 }, -120, -60, 600, 600, 1.5, 2)).toEqual({ x: 0.6, y: 0.6 });
+  });
+
+  test('cropDrag on a turned photo moves what is seen the way the pointer goes', () => {
+    // 칸 600×400, 돌리기 전 비율 1.5를 90도: 보이는 그림은 세로(600×900)라 세로로만 500px 넘친다.
+    // 위로 100px 끌면 아래가 더 보인다(focus.y +0.2). 넘치지 않는 가로는 그대로
+    expect(cropDrag({ x: 0.2, y: 0.5 }, -50, -100, 600, 400, 1.5, 1, 90)).toEqual({ x: 0.2, y: 0.7 });
+    expect(cropDrag({ x: 0.2, y: 0.5 }, -50, -100, 600, 400, 1.5, 1, 270)).toEqual({ x: 0.2, y: 0.7 });
+    // 180도: 칸 600×400, 비율 2 → 가로로 200px 넘친다. 왼쪽으로 50px 끌면 오른쪽이 더 보인다
+    expect(cropDrag({ x: 0.3, y: 0.5 }, -50, 30, 600, 400, 2, 1, 180)).toEqual({ x: 0.55, y: 0.5 });
+  });
+
+  test('cropDrag on a turned photo uses the frame the renderer draws (turnFrame), not the exact box', () => {
+    // 칸 601×400(차가 홀수) 90도: 틀은 401×602, 그림은 903×602 → 502px 넘친다(정확한 칸이면 501.5).
+    // 위로 100px: 0.5 + 100/502 = 0.69920… (정확한 칸으로 셈하면 0.6998)
+    expect(cropDrag({ x: 0.5, y: 0.5 }, 0, -100, 601, 400, 1.5, 1, 90)).toEqual({ x: 0.5, y: 0.6992 });
+  });
+
+  test('cropZoom without a turn is focusAfterZoom; on a turned photo it keeps the point under the pointer', () => {
+    expect(cropZoom({ x: 0.5, y: 0.5 }, 1, 2, { x: 0, y: 300 }, 600, 600, 1.5)).toEqual({ x: 0.25, y: 0.5 });
+    // 칸 600×400, 비율 1.5를 90도(보이는 그림 600×900), 칸 위 가운데 (300, 0)을 붙잡고 1 → 2배:
+    // 그 점은 그림 위에서 250/900 지점이다. 2배(1200×1800)에서 그 점이 다시 칸 위 끝에 오려면 그림의 위는 −500,
+    // focus.y = −500 / (400 − 1800) = 0.3571. 가로는 가운데 그대로
+    expect(cropZoom({ x: 0.5, y: 0.5 }, 1, 2, { x: 300, y: 0 }, 600, 400, 1.5, 90)).toEqual({ x: 0.5, y: 0.3571 });
+  });
+
+  test('cropNudge moves only the side that overflows, as the photo is seen, and stops at the ends', () => {
+    // 600×633 칸에 4:3 사진: 가로로만 넘친다
+    expect(cropNudge({ x: 0.5, y: 0.5 }, 0.01, 0.01, 600, 633, 4 / 3, 1)).toEqual({ x: 0.51, y: 0.5 });
+    // 90도 돌린 600×400: 세로로만 넘친다
+    expect(cropNudge({ x: 0.5, y: 0.5 }, 0.01, 0.01, 600, 400, 1.5, 1, 90)).toEqual({ x: 0.5, y: 0.51 });
+    // 2배면 두 쪽 다 넘친다. 끝에서 멈춘다
+    expect(cropNudge({ x: 0.98, y: 0.02 }, 0.05, -0.05, 600, 633, 4 / 3, 2)).toEqual({ x: 1, y: 0 });
+  });
 });

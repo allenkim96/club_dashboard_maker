@@ -2,12 +2,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { PhotoInput } from '../core/arrange';
 import { applyCommand, type Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
-import type { AssetRef, Block, GifBlock, Label, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
-import { assetKey, StoryView, type RenderCtx } from '../render/StoryView';
+import { cleanZoom, cropNudge, cropZoom, zoomOf } from '../core/place';
+import type { AssetRef, Block, GifBlock, Label, PhotoItem, PhotosBlock, SequenceBlock, Story, Turn } from '../core/types';
+import { assetAspect, assetKey, StoryView, type RenderCtx } from '../render/StoryView';
 import { DRAG_TYPE, VIDEO_DRAG_TYPE } from './AssetPane';
 import { BlockHandles, type PieceTag } from './BlockHandles';
+import { CropLayer, type CropValue } from './CropLayer';
 import { DropSlot, TextEntry } from './DropSlot';
-import { effectiveLayout, FocusDrag, itemAspect } from './FocusDrag';
 import { Icon } from './Icon';
 import { clampLabelCenter, LabelLayer } from './LabelLayer';
 import { barPosition, TILT } from './fields';
@@ -51,6 +52,17 @@ const NEAR_PX = 14; // 화면 px: 블록 경계에서 이만큼 안을 가리키
 const NUDGE = 0.01;
 const NUDGE_BIG = 0.05;
 const NUDGE_SETTLE_MS = 400; // 화살표를 이만큼 쉬면 한 번의 명령으로 보낸다
+const ZOOM_STEP = 0.1; // 자르기의 `+` `−`와 띠의 축소·확대 단추 한 번
+const WHEEL_IDLE_MS = 200; // 휠을 이만큼 쉬면 그림이 다시 부드럽게 움직인다(휠이 도는 동안은 바로 따라온다)
+const TURN_MS = 200; // 돌리기: 그림이 도는 시간
+const CROP_TITLE = '두 번 누르면 자르기';
+const CENTRE = { x: 0.5, y: 0.5 };
+
+/** 단추·입력 칸 따위에 초점이 있으면 Enter는 그쪽의 일이다. */
+const isControl = (t: EventTarget | null) =>
+  t instanceof Element && t.closest('button, a[href], input, select, textarea, [role="button"], [role="slider"], [role="menuitem"], [role="option"]') !== null;
+
+const sameCrop = (a: CropValue, b: CropValue) => a.zoom === b.zoom && a.focus.x === b.focus.x && a.focus.y === b.focus.y;
 /** 움짤 위·아래에서 종이가 갈라진 틈(화면 px, 배율과 상관없이). */
 export const SPLIT_GAP = 28;
 const SPLIT_MS = 280;
@@ -145,7 +157,7 @@ export function withEndLogo(story: Story, ctx: RenderCtx): Story {
 
 /**
  * 작업 면의 종이: 저장될 이미지 그대로의 이야기(story.width로 그려 scale만큼 통째로 줄인다),
- * 그 위에 겹친 편집 장치(넣기 자리, 고른 것 테두리, 입력 칸, 글자 손잡이, 보이는 부분 끌기), 왼쪽 바깥의 블록 손잡이.
+ * 그 위에 겹친 편집 장치(넣기 자리, 고른 것 테두리, 입력 칸, 글자 손잡이, 자르기 층), 왼쪽 바깥의 블록 손잡이.
  * 편집 장치는 이야기의 높이나 블록의 자리를 바꾸지 않는다.
  */
 export function StoryPane(props: {
@@ -200,6 +212,8 @@ export function StoryPane(props: {
   const [near, setNear] = useState<number | null>(null);
   const [dragPreview, setDragPreview] = useState<Command | null>(null);
   const [live, setLive] = useState(false); // 손으로 끄는 중: 종이의 글자와 사진이 늦지 않고 바로 따라온다
+  const [cropping, setCropping] = useState<string | null>(null); // 자르는 사진의 itemId
+  const [wheeling, setWheeling] = useState(false); // 자르기에서 휠이 도는 중: 그림이 바로 따라온다
   const settle = useRef<{ before: Set<string>; also: string | null; items: Set<string> } | null>(null);
   /** 미리 보기로 얹어 두고 아직 보내지 않은 값 하나. holdPreview가 두고 flushPending이 보낸다. */
   const nudge = useRef<{ cmd: Command; timer: ReturnType<typeof setTimeout> } | null>(null);
@@ -258,6 +272,28 @@ export function StoryPane(props: {
   const found = findSelection(story, props.selected);
   const selected = found ? props.selected : null;
   const selectedIndex = selected ? editable.findIndex((b) => b.id === selected.blockId) : -1;
+
+  // 고른 사진: 문서의 사진(끌기의 시작점)과 지금 보이는 사진(손잡이 자리, 얹어 둔 값까지)
+  const docItem = found?.item;
+  const docBlock = found?.block.type === 'photos' ? (found.block as PhotosBlock) : undefined;
+  const shownItem = docItem ? findSelection(display, { blockId: selected!.blockId, itemId: docItem.id })?.item : undefined;
+  const itemBox = docItem ? geo.items[docItem.id] : undefined;
+  /** 자르기 상태: 자르기로 들어간 사진이 (글자가 아니라) 사진째 골라져 있는 동안. */
+  const cropOn = cropping !== null && docBlock !== undefined && docItem?.id === cropping && selected?.labelId === undefined;
+  /** 자르기의 셈에 쓰는 값. 키·휠·띠가 늘 지금 값을 읽도록 ref에 둔다. */
+  const cropState = useRef<{ blockId: string; itemId: string; doc: CropValue; shown: CropValue; w: number; h: number; aspect: number; turn?: Turn } | null>(null);
+  cropState.current = cropOn && docBlock && docItem && itemBox
+    ? {
+        blockId: docBlock.id,
+        itemId: docItem.id,
+        doc: { zoom: zoomOf(docItem), focus: docItem.focus },
+        shown: { zoom: zoomOf(shownItem ?? docItem), focus: (shownItem ?? docItem).focus },
+        w: itemBox.w,
+        h: itemBox.h,
+        aspect: assetAspect(docItem.src, ctx.assets),
+        turn: docItem.turn,
+      }
+    : null;
 
   /**
    * 블록이 작업 면의 빈 곳에서 보이지 않으면(조금이라도 잘리거나, 아래에 띄운 배율 띠에 블록이나 그 ⊕가 가리면) 그리로 굴린다:
@@ -567,6 +603,128 @@ export function StoryPane(props: {
     };
   }, [flushSlot, flushPending]);
 
+  // ---------- 자르기(설계 9.5): 칸은 그대로이고 안의 그림만 움직인다 ----------
+  /** 지금 보이는 자르기 값: 모아 둔 값이 있으면 그것, 아니면 종이에 얹힌 값(보내고 답을 기다리는 값까지). */
+  function cropNow(): CropValue {
+    const c = cropState.current;
+    if (!c) return { zoom: 1, focus: CENTRE };
+    const held = nudge.current?.cmd;
+    if (held && (held.type === 'setZoom' || held.type === 'setFocus') && held.blockId === c.blockId && held.itemId === c.itemId) {
+      return { zoom: held.type === 'setZoom' ? (cleanZoom(held.zoom) ?? 1) : c.doc.zoom, focus: held.focus ?? c.doc.focus };
+    }
+    return c.shown;
+  }
+
+  /** 확대가 문서 그대로면 setFocus, 바뀌었으면 setZoom에 focus를 함께. */
+  function cropCmd(v: CropValue): Command | null {
+    const c = cropState.current;
+    if (!c) return null;
+    return v.zoom === c.doc.zoom
+      ? { type: 'setFocus', blockId: c.blockId, itemId: c.itemId, focus: v.focus }
+      : { type: 'setZoom', blockId: c.blockId, itemId: c.itemId, zoom: v.zoom, focus: v.focus };
+  }
+
+  /** 휠·키의 값: 얹어 두고 0.4초 쉬면 명령 하나. 문서 그대로로 돌아왔으면(가는 값도 없으면) 모아 둔 것을 버린다. */
+  function holdCrop(v: CropValue) {
+    const c = cropState.current;
+    const cmd = cropCmd(v);
+    if (!c || !cmd) return;
+    if (sameCrop(v, c.doc) && !inflight.current) {
+      const n = nudge.current;
+      if (n && (n.cmd.type === 'setZoom' || n.cmd.type === 'setFocus') && n.cmd.itemId === c.itemId) {
+        clearTimeout(n.timer);
+        nudge.current = null;
+        setDragPreview((d) => (d === n.cmd ? null : d));
+      }
+      return;
+    }
+    holdPreview(cmd);
+  }
+
+  const wheelIdle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(wheelIdle.current), []);
+  function cropWheel(v: CropValue) {
+    setWheeling(true);
+    clearTimeout(wheelIdle.current);
+    wheelIdle.current = setTimeout(() => setWheeling(false), WHEEL_IDLE_MS);
+    holdCrop(v);
+  }
+
+  /** 자르기로 들어간다. 고르지 않은 사진이면 고른다. */
+  function enterCrop(blockId: string, itemId: string) {
+    if (selected?.blockId !== blockId || selected.itemId !== itemId || selected.labelId !== undefined) onSelect({ blockId, itemId });
+    setCropping(itemId);
+  }
+
+  /** 밀대로 끄는 중의 시작 값(끄는 동안 이 값에서 셈한다). */
+  const slider = useRef<CropValue | null>(null);
+
+  /** 나가기(완료, Enter, Esc, 밖 누르기, 고른 것 바뀜): 모아 둔 값을 먼저 보낸다. 사진은 고른 채로 남는다. */
+  const leaveCrop = useCallback(() => {
+    void flushPending().catch(() => {});
+    if (slider.current) {
+      slider.current = null;
+      setLive(false);
+      setDragPreview(null);
+    }
+    setCropping(null);
+  }, [flushPending]);
+
+  /** 띠의 밀대(commit은 놓을 때)와 축소·확대 단추(누를 때마다 commit): 칸의 가운데를 붙잡는다. */
+  function zoomTo(z: number, commit: boolean) {
+    const c = cropState.current;
+    if (!c) return;
+    const target = cleanZoom(z) ?? 1;
+    const at = (base: CropValue) => cropZoom(base.focus, base.zoom, target, { x: c.w / 2, y: c.h / 2 }, c.w, c.h, c.aspect, c.turn);
+    if (!commit) {
+      if (!slider.current) {
+        slider.current = cropNow();
+        if (nudge.current) void flushPending().catch(() => {});
+      }
+      setLive(true);
+      setDragPreview(cropCmd({ zoom: target, focus: at(slider.current) }));
+      return;
+    }
+    const sliding = slider.current !== null;
+    const base = slider.current ?? cropNow();
+    slider.current = null;
+    if (sliding) setLive(false);
+    if (target === base.zoom) {
+      if (sliding) setDragPreview(null);
+      return;
+    }
+    commitAfterPending(cropCmd({ zoom: target, focus: at(base) })!);
+  }
+
+  /** 처음으로: 1배, 가운데. 단추 한 번이 명령 하나다. */
+  function resetCrop() {
+    const c = cropState.current;
+    if (!c || sameCrop(cropNow(), { zoom: 1, focus: CENTRE })) return;
+    commitAfterPending({ type: 'setZoom', blockId: c.blockId, itemId: c.itemId, zoom: 1, focus: CENTRE });
+  }
+
+  /** 자르기 상태의 키(설계 9.8): 화살표는 보이는 부분을 1%(Shift 5%), `+` `−`는 0.1배, `0`은 처음으로. 모두 0.4초 모은다. */
+  const cropKeys = cropOn
+    ? {
+        leave: leaveCrop,
+        nudge(dx: number, dy: number) {
+          const c = cropState.current;
+          if (!c) return;
+          const n = cropNow();
+          holdCrop({ zoom: n.zoom, focus: cropNudge(n.focus, dx, dy, c.w, c.h, c.aspect, n.zoom, c.turn) });
+        },
+        zoomBy(step: number) {
+          const c = cropState.current;
+          if (!c) return;
+          const n = cropNow();
+          const next = cleanZoom(n.zoom + step) ?? 1;
+          if (next === n.zoom) return;
+          holdCrop({ zoom: next, focus: cropZoom(n.focus, n.zoom, next, { x: c.w / 2, y: c.h / 2 }, c.w, c.h, c.aspect, c.turn) });
+        },
+        reset: () => holdCrop({ zoom: 1, focus: CENTRE }),
+      }
+    : null;
+
   const placePhotos = useCallback((target: DropTarget, refs: AssetRef[]) => {
     const photos = toPhotoInputs(refs, ctx.assets);
     if (photos.length === 0) return;
@@ -642,20 +800,36 @@ export function StoryPane(props: {
     holdPreview(cmd);
   }
 
-  const keyState = useRef({ selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel });
-  keyState.current = { selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel };
+  const keyState = useRef({ selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, crop: cropKeys, enterCrop });
+  keyState.current = { selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, crop: cropKeys, enterCrop };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isTextField(e.target)) return;
       // 자료 칸이나 설정 칸의 단추에 초점이 있으면 그쪽 일이다. 이야기 칸 안이거나 아무 데도 없을 때만.
       const active = document.activeElement;
       if (active && active !== document.body && !root.current?.contains(active)) return;
-      const { selected: sel, found: f, selectedIndex: idx, editable: list, run: send, onSelect: select, nudgeLabel: move } = keyState.current;
+      const { selected: sel, found: f, selectedIndex: idx, editable: list, run: send, onSelect: select, nudgeLabel: move, crop, enterCrop: enter } = keyState.current;
       if (e.key === 'Escape') {
-        if (sel) select(null);
+        // 한 번에 한 단계: 자르기에서 나가기가 고른 것 풀기보다 먼저다
+        if (crop) {
+          e.preventDefault();
+          crop.leave();
+        } else if (sel) select(null);
         return;
       }
       if (!sel) return;
+      if (e.key === 'Enter' && !e.altKey && !e.ctrlKey && !e.metaKey && !isControl(e.target)) {
+        if (crop) {
+          e.preventDefault();
+          crop.leave();
+          return;
+        }
+        if (sel.itemId && sel.labelId === undefined) {
+          e.preventDefault();
+          enter(sel.blockId, sel.itemId);
+          return;
+        }
+      }
       if (e.key === 'Delete') {
         e.preventDefault();
         if (sel.itemId && sel.labelId) void send({ type: 'removeLabel', blockId: sel.blockId, itemId: sel.itemId, labelId: sel.labelId });
@@ -670,6 +844,18 @@ export function StoryPane(props: {
         return;
       }
       const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      // 자르기: Ctrl과 함께인 키(종이 배율)와 Alt와 함께인 키(블록 옮기기)는 그대로 둔다
+      if (crop && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        const zoomKey = e.key === '+' || e.key === '=' ? 1 : e.key === '-' || e.key === '_' ? -1 : 0;
+        const step = e.shiftKey ? NUDGE_BIG : NUDGE;
+        if (dir) crop.nudge(dir[0]! * step, dir[1]! * step);
+        else if (zoomKey !== 0) crop.zoomBy(zoomKey * ZOOM_STEP);
+        else if (e.key === '0') crop.reset();
+        if (dir || zoomKey !== 0 || e.key === '0') {
+          e.preventDefault();
+          return;
+        }
+      }
       if (dir && f?.label && !e.altKey && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         const step = e.shiftKey ? NUDGE_BIG : NUDGE;
@@ -691,7 +877,7 @@ export function StoryPane(props: {
     const t = e.target as Element;
     let section = t.closest?.('section[data-block-id]') as HTMLElement | null;
     if (!section) {
-      // 사진 위에 덮은 편집 장치(글자 손잡이, 보이는 부분 끌기)는 그 묶음으로 본다.
+      // 사진 위에 덮은 편집 장치(글자 손잡이, 자르기 층)는 그 묶음으로 본다.
       const overlay = (t.closest?.('[data-overlay-block]') as HTMLElement | null)?.dataset.overlayBlock;
       if (overlay) section = paper.current?.querySelector<HTMLElement>(`section[data-block-id="${CSS.escape(overlay)}"]`) ?? null;
     }
@@ -802,7 +988,15 @@ export function StoryPane(props: {
   }
 
   function onPaperDoubleClick(e: MouseEvent) {
-    const section = (e.target as Element).closest('section[data-block-type="text"]') as HTMLElement | null;
+    const t = e.target as Element;
+    // 사진을 두 번 누르면 자르기(고르지 않은 사진도). 사진 위의 자유 글자는 글자의 일이다.
+    const figure = t.closest('section[data-block-type="photos"] > .photos > figure[data-item-id]') as HTMLElement | null;
+    const photosId = (figure?.closest('section[data-block-id]') as HTMLElement | null)?.dataset.blockId;
+    if (figure && photosId && !t.closest('.label') && editable.some((b) => b.id === photosId)) {
+      enterCrop(photosId, figure.dataset.itemId!);
+      return;
+    }
+    const section = t.closest('section[data-block-type="text"]') as HTMLElement | null;
     const blockId = section?.dataset.blockId;
     if (blockId && editable.some((b) => b.id === blockId)) setEntry({ kind: 'edit', blockId });
   }
@@ -871,6 +1065,43 @@ export function StoryPane(props: {
       return false;
     });
   }, [selKey]);
+  // 고른 것이 자르는 사진에서 바뀌면(다른 것을 누름, 글자를 고름, 풀림, 사진이 사라짐) 자르기에서 나간다.
+  // 고르지 않은 사진을 두 번 눌렀을 때는 고른 것이 그 사진으로 바뀌어 온다: 그때는 그대로 둔다.
+  useLayoutEffect(() => {
+    if (cropping === null || (selected?.itemId === cropping && selected.labelId === undefined)) return;
+    leaveCrop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selKey]);
+
+  // 고른 사진(자르기 밖)에 올리면 자르기로 드는 길을 알린다. 종이의 그림은 StoryView가 그리므로 그 figure에 단다.
+  useLayoutEffect(() => {
+    const id = selected?.labelId === undefined ? selected?.itemId : undefined;
+    if (id === undefined || cropOn) return;
+    const figure = Array.from(paper.current?.querySelectorAll<HTMLElement>('section[data-block-type="photos"] figure[data-item-id]') ?? [])
+      .find((f) => f.dataset.itemId === id);
+    if (!figure) return;
+    figure.title = CROP_TITLE;
+    return () => figure.removeAttribute('title');
+  }, [selKey, cropOn, shown]);
+
+  // 돌리기: 돌린 사진의 그림이 옛 방향에서 200ms 동안 돈다(템플릿 묶음의 자리 바뀜은 위의 미끄러짐이 맡는다).
+  const lastTurns = useRef<Map<string, number> | null>(null);
+  useLayoutEffect(() => {
+    const now = new Map<string, number>();
+    for (const b of story.blocks) if (b.type === 'photos') for (const it of b.items) now.set(it.id, it.turn ?? 0);
+    const before = lastTurns.current;
+    lastTurns.current = now;
+    if (!before || !paper.current || reducedMotion()) return;
+    for (const f of paper.current.querySelectorAll<HTMLElement>('section[data-block-type="photos"] figure[data-item-id]:not(.missing)')) {
+      const was = before.get(f.dataset.itemId!);
+      const turn = now.get(f.dataset.itemId!);
+      const picture = f.firstElementChild as HTMLElement | null; // img 또는 그것을 감싼 span.turn
+      if (was === undefined || turn === undefined || was === turn || !picture || typeof picture.animate !== 'function') continue;
+      const delta = (turn - was + 360) % 360; // 돌리기는 90씩 더한다. 되돌리기는 거꾸로
+      picture.animate([{ rotate: `${delta === 270 ? 90 : -delta}deg` }, { rotate: '0deg' }], { duration: TURN_MS, easing: EASE_OUT });
+    }
+  }, [story]);
+
   useLayoutEffect(placeBar, [placeBar, selKey, s]);
   useEffect(() => {
     const stage = holder.current?.closest('.stage');
@@ -883,13 +1114,8 @@ export function StoryPane(props: {
     };
   }, [placeBar, placeOnScroll, anchor]);
 
-  // 고른 사진 위의 장치: 문서의 사진(끌기의 시작점)과 지금 보이는 사진(손잡이 자리)
-  const docItem = found?.item;
-  const docBlock = found?.block.type === 'photos' ? (found.block as PhotosBlock) : undefined;
-  const shownItem = docItem ? findSelection(display, { blockId: selected!.blockId, itemId: docItem.id })?.item : undefined;
-  const itemBox = docItem ? geo.items[docItem.id] : undefined;
+  // 고른 사진 위의 장치 자리
   const itemStyle = itemBox && { left: itemBox.x * s, top: itemBox.y * s, width: itemBox.w * s, height: itemBox.h * s };
-  const showFocus = docBlock && docItem && itemBox && effectiveLayout(docBlock, ctx.assets) === 'grid';
 
   return (
     <div className="story-pane" ref={root} onClick={() => onSelect(null)}>
@@ -906,7 +1132,7 @@ export function StoryPane(props: {
           tags={split ? tags : undefined}
         />
         <div
-          className={`paper-box${drop !== null ? ' is-dragging' : ''}${live ? ' is-live' : ''}${split ? ' is-split' : ''}`}
+          className={`paper-box${drop !== null ? ' is-dragging' : ''}${live || wheeling ? ' is-live' : ''}${split ? ' is-split' : ''}`}
           style={{ width: `${paperW}px`, height: `${geo.total * s}px` }}
           onDragOver={(e) => over(e, targetAt(e))}
           onDragLeave={leave}
@@ -952,26 +1178,30 @@ export function StoryPane(props: {
             </div>
           )}
 
-          {showFocus && (
-            <FocusDrag
-              style={itemStyle!}
+          {cropOn && docBlock && docItem && itemBox && itemStyle && (
+            <CropLayer
+              key={docItem.id}
+              style={itemStyle}
               blockId={docBlock.id}
               width={itemBox.w}
               height={itemBox.h}
               scale={s}
-              aspect={itemAspect(docItem, ctx.assets)}
-              focus={docItem.focus}
-              onPreview={(focus) => {
-                setLive(focus !== null);
-                setDragPreview(focus && { type: 'setFocus', blockId: docBlock.id, itemId: docItem.id, focus });
+              aspect={assetAspect(docItem.src, ctx.assets)}
+              turn={docItem.turn}
+              now={cropNow}
+              onPreview={(v) => {
+                setLive(v !== null);
+                // 그만두면 모아 둔 값(휠)이 있던 모습으로 돌아간다
+                setDragPreview(v ? cropCmd(v) : (nudge.current?.cmd ?? null));
               }}
-              onCommit={(focus) => {
+              onCommit={(v) => {
                 setLive(false);
-                commitAfterPending({ type: 'setFocus', blockId: docBlock.id, itemId: docItem.id, focus });
+                commitAfterPending(cropCmd(v)!);
               }}
+              onWheel={cropWheel}
             />
           )}
-          {docBlock && docItem && shownItem && itemStyle && (
+          {!cropOn && docBlock && docItem && shownItem && itemStyle && (
             <LabelLayer
               style={itemStyle}
               blockId={docBlock.id}
@@ -1088,6 +1318,13 @@ export function StoryPane(props: {
               remakingGifs={props.remakingGifs}
               gifErrors={props.gifErrors}
               openTitleFor={props.openTitleFor}
+              crop={cropOn ? { itemId: cropping!, zoom: cropState.current?.shown.zoom ?? zoomOf(shownItem ?? docItem!) } : null}
+              onCrop={(itemId) => {
+                if (itemId === null) leaveCrop();
+                else enterCrop(selected.blockId, itemId);
+              }}
+              onZoom={zoomTo}
+              onResetCrop={resetCrop}
             />
           </div>
         )}

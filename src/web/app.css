@@ -1533,14 +1533,36 @@ ol {
 
 /* ---------- 고른 사진 위의 장치: 보이는 부분 끌기, 자유 글자 손잡이 ---------- */
 
-.focus-drag {
+/* 자르기 상태(설계 9.5): 고른 사진 칸을 덮는 층. 칸은 그대로이고 그림만 움직인다. 손잡이는 없다.
+   삼등분 선은 카메라 뷰파인더의 격자처럼 그린다: 종이 빛의 가는 선에 어두운 테를 둘러 밝은 사진 위에서도 보인다. */
+.crop-layer {
   position: absolute;
   z-index: 3;
   cursor: grab;
   touch-action: none;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--paper) 55%, transparent);
 }
-.focus-drag:active {
+.crop-layer:active {
   cursor: grabbing;
+}
+.crop-third {
+  position: absolute;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--paper) 72%, transparent);
+  box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--chrome) 32%, transparent);
+  animation: fade-in var(--t-fast) ease-out both;
+}
+.crop-third.is-v {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  margin-left: -0.5px;
+}
+.crop-third.is-h {
+  left: 0;
+  right: 0;
+  height: 1px;
+  margin-top: -0.5px;
 }
 .label-layer {
   position: absolute;
@@ -1639,7 +1661,7 @@ ol {
   transition: left 160ms var(--ease-out), top 160ms var(--ease-out), font-size 160ms var(--ease-out), transform 160ms var(--ease-out), color var(--t-fast) ease;
 }
 .paper figure img {
-  transition: object-position 160ms var(--ease-out);
+  transition: object-position 160ms var(--ease-out), transform 160ms var(--ease-out), transform-origin 160ms var(--ease-out);
 }
 .paper-box.is-live .paper .label,
 .paper-box.is-live .paper figure img,
@@ -1736,6 +1758,89 @@ ol {
 }
 .bar-status.is-error {
   color: var(--danger);
+}
+/* 자르기 띠: 밀대는 렌즈의 배율 고리처럼 1·2·3·4배 자리에 눈금이 있다. 브라우저 기본 모양을 걷고 변수로 입힌다.
+   --fill(0~1)은 지금 배율의 자리: 1배에서 거기까지 선이 파랗다. 손잡이 지름 14px만큼 양 끝을 비워 눈금과 맞춘다. */
+.crop-zoom {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 136px;
+  height: 34px;
+  padding: 0 6px;
+}
+.crop-zoom::before {
+  content: '';
+  position: absolute;
+  left: 13px;
+  right: 13px;
+  top: calc(50% + 5px);
+  height: 4px;
+  background: linear-gradient(to right, var(--text-dim) 1px, transparent 1px) 0 0 / calc((100% - 1px) / 3) 100% repeat-x;
+  opacity: 0.7;
+  pointer-events: none;
+}
+.crop-slider {
+  width: 100%;
+  height: 22px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.crop-slider::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--pick) 0 calc(7px + (100% - 14px) * var(--fill)), var(--edge) 0);
+}
+.crop-slider::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  margin-top: -5.5px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 0 0 2px var(--panel);
+  transition: transform 90ms ease, background-color var(--t-fast) ease;
+  -webkit-appearance: none;
+}
+.crop-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.12);
+}
+.crop-slider:active::-webkit-slider-thumb {
+  background: var(--pick);
+  transform: scale(1.18);
+}
+.crop-slider::-moz-range-track {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--edge);
+}
+.crop-slider::-moz-range-progress {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--pick);
+}
+.crop-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 0 0 2px var(--panel);
+}
+.crop-value {
+  min-width: 40px;
+  color: var(--text);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  text-align: center;
+}
+/* 완료: 자르기를 마치는 일. 저장됨과 같은 초록 글자 */
+.bar-btn.is-done {
+  color: var(--go);
+  font-weight: 600;
 }
 .layout-picker {
   display: flex;

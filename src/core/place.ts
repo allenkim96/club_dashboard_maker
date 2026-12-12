@@ -129,6 +129,89 @@ export function turnedFocus(focus: { x: number; y: number }, turn: Turn): { x: n
   return { x: round4(x), y: round4(y) };
 }
 
+// ---------- 자르기의 셈(설계 7.10): 칸은 그대로이고 그 안의 그림만 움직인다 ----------
+
+type Point = { x: number; y: number };
+
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+/** 넘침이 이보다 작은 쪽(반 px)은 움직이지 않는다: 나눌 것이 없다. */
+const NO_OVERFLOW = 0.5;
+
+/**
+ * object-fit: cover로 w×h 칸에 그리고 zoom배로 키운 사진을 (dx, dy) 이야기 px만큼 끌었을 때의 새 focus.
+ * 사진을 왼쪽으로 끌면 오른쪽이 더 보인다(focus.x가 커진다). 넘치지 않는 쪽은 그대로 둔다. aspect는 칸에 그려지는 비율.
+ */
+export function focusAfterDrag(start: Point, dx: number, dy: number, w: number, h: number, aspect: number, zoom = 1): Point {
+  const cover = coverSize(aspect, { w, h }, zoom);
+  const overX = cover.w - w;
+  const overY = cover.h - h;
+  return {
+    x: overX > NO_OVERFLOW ? round4(clamp01(start.x - dx / overX)) : start.x,
+    y: overY > NO_OVERFLOW ? round4(clamp01(start.y - dy / overY)) : start.y,
+  };
+}
+
+/** 칸 안의 점 p(칸의 왼쪽 위에서 잰 px)를 붙잡고 zoom을 next로 바꿀 때의 새 focus (설계 7.10). 값은 소수 넷째 자리로 */
+export function focusAfterZoom(focus: Point, zoom: number, next: number, p: Point, w: number, h: number, aspect: number): Point {
+  const from = coverSize(aspect, { w, h }, zoom);
+  const to = coverSize(aspect, { w, h }, next);
+  // 그 점의 그림 안 비율 t를 지킨다. 넘치지 않는 쪽(box − cover' = 0)은 나누지 않고 그대로 둔다.
+  const axis = (f: number, at: number, box: number, c0: number, c1: number) => {
+    if (c1 - box <= NO_OVERFLOW) return f;
+    const t = (at - (box - c0) * f) / c0;
+    return round4(clamp01((at - t * c1) / (box - c1)));
+  };
+  return { x: axis(focus.x, p.x, w, from.w, to.w), y: axis(focus.y, p.y, h, from.h, to.h) };
+}
+
+/** 보이는 칸에서 잰 벡터를 돌리기 전 틀의 벡터로(그리기의 rotate(turn)을 거꾸로). */
+function unturn(dx: number, dy: number, turn: Turn): [number, number] {
+  return turn === 90 ? [dy, -dx] : turn === 180 ? [-dx, -dy] : [-dy, dx];
+}
+
+/** turnedFocus의 역: 네 번 돌리면 처음이므로 (360 − turn)만큼 더 돌린다. */
+const backTurn = (turn: Turn): Turn => ((360 - turn) % 360) as Turn;
+
+/**
+ * 자르기에서 끌기(설계 9.5): 보이는 칸 w×h에서 (dx, dy) 이야기 px. aspect는 돌리기 전 비율이다.
+ * 돌린 사진은 그리기가 그림을 놓는 틀(turnFrame, 차가 홀수면 반 px씩 넓다)의 좌표로 옮겨 셈하고 보이는 모습 기준 focus로 돌려준다.
+ */
+export function cropDrag(focus: Point, dx: number, dy: number, w: number, h: number, aspect: number, zoom: number, turn?: Turn): Point {
+  if (turn === undefined) return focusAfterDrag(focus, dx, dy, w, h, aspect, zoom);
+  const frame = turnFrame(w, h, turn);
+  const [u, v] = unturn(dx, dy, turn);
+  return turnedFocus(focusAfterDrag(turnedFocus(focus, turn), u, v, frame.width, frame.height, aspect, zoom), backTurn(turn));
+}
+
+/** 자르기에서 점 p(보이는 칸의 왼쪽 위에서 잰 px)를 붙잡고 확대를 바꾼다. 돌린 사진은 cropDrag처럼 틀의 좌표로 셈한다. */
+export function cropZoom(focus: Point, zoom: number, next: number, p: Point, w: number, h: number, aspect: number, turn?: Turn): Point {
+  if (turn === undefined) return focusAfterZoom(focus, zoom, next, p, w, h, aspect);
+  const frame = turnFrame(w, h, turn);
+  // 틀의 가운데는 칸의 가운데다(turnFrame): 가운데에서 잰 자리를 거꾸로 돌린다.
+  const [u, v] = unturn(p.x - w / 2, p.y - h / 2, turn);
+  const at = { x: frame.width / 2 + u, y: frame.height / 2 + v };
+  return turnedFocus(focusAfterZoom(turnedFocus(focus, turn), zoom, next, at, frame.width, frame.height, aspect), backTurn(turn));
+}
+
+/** 자르기의 화살표: 보이는 모습에서 넘치는 쪽만 (dx, dy)만큼(focus의 0~1 값) 옮기고 끝에서 멈춘다. */
+export function cropNudge(focus: Point, dx: number, dy: number, w: number, h: number, aspect: number, zoom: number, turn?: Turn): Point {
+  let over: { x: boolean; y: boolean };
+  if (turn === undefined) {
+    const c = coverSize(aspect, { w, h }, zoom);
+    over = { x: c.w - w > NO_OVERFLOW, y: c.h - h > NO_OVERFLOW };
+  } else {
+    const frame = turnFrame(w, h, turn);
+    const c = coverSize(aspect, { w: frame.width, h: frame.height }, zoom);
+    const u = c.w - frame.width > NO_OVERFLOW;
+    const v = c.h - frame.height > NO_OVERFLOW;
+    over = turn === 180 ? { x: u, y: v } : { x: v, y: u }; // 90·270도는 보이는 가로가 틀의 세로다
+  }
+  return {
+    x: over.x ? round4(clamp01(focus.x + dx)) : focus.x,
+    y: over.y ? round4(clamp01(focus.y + dy)) : focus.y,
+  };
+}
+
 /**
  * 새 사진들을 있는 칸들 아래에 놓는다: 새 사진끼리 computeLayout(aspects, 'auto', width)로 놓고(freezeRects),
  * existing의 가장 아래 끝만큼 내린 뒤 repairBoxes([...existing, ...새 칸])을 지난 새 칸들만 돌려준다.
