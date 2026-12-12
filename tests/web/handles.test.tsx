@@ -4,11 +4,11 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Handle } from '../../src/core/place';
 import type { Block, Box, Label, Story } from '../../src/core/types';
 import { HANDLE_NAMES } from '../../src/web/PhotoHandles';
-import { B, bundle, photoItem, storyOf } from '../helpers/bundles';
+import { B, bundle, photoItem, ref, storyOf } from '../helpers/bundles';
 import { ctxOf, fakeLayout, fig, photoAsset, pull, renderPane } from '../helpers/weblayout';
 
 // 직접 놓은 묶음 p: a B(0,0,400,300)(글자 L1이 x 0.9, y 0.5, rotate 0), b B(600,0,600,800). 아래에 글 t1. 고른 것은 a
-const ctx = ctxOf([photoAsset('a.jpg', 400, 300), photoAsset('b.jpg', 600, 800)]);
+const ctx = ctxOf([photoAsset('a.jpg', 400, 300), photoAsset('b.jpg', 600, 800), photoAsset('세로반.jpg', 800, 1600)]);
 const L1: Label = { id: 'L1', text: '예스~', x: 0.9, y: 0.5, rotate: 0, color: '#F2792B', size: 34 };
 const text = (id: string): Block => ({ id, type: 'text', paragraphs: ['베르힐 첫 홀'] });
 function freeStory(a: Box = B(0, 0, 400, 300)): Story {
@@ -291,6 +291,38 @@ describe('resize handles on a selected photo (설계 9.3)', () => {
     expect(document.querySelector('.guide')).toBeNull();
     up(handle('e'), 596, 150, { altKey: true });
     expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ box: { x: 0, y: 0, w: 596, h: 300 } }));
+    await settle();
+  });
+
+  test('after a mouse resize Enter still enters crop: a handle never takes focus (설계 9.8)', async () => {
+    renderPane(freeStory(), A_SELECTED, ctx);
+    const h = handle('e');
+    // 브라우저(Chrome)는 누른 단추에 초점을 준다(tabIndex −1이어도). 기본 동작을 막지 않은 mousedown이면 그렇게 한다.
+    // jsdom은 초점을 옮기지 않으므로 그 기본 동작을 여기서 흉내 낸다
+    if (fireEvent.mouseDown(h, { button: 0 })) h.focus();
+    pull(h, [400, 150], [[500, 150]]);
+    await settle();
+    expect(document.activeElement).toBe(document.body);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Enter' });
+    expect(document.querySelector('.crop-layer')).not.toBeNull();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    await settle();
+  });
+
+  test('the first resize in a template bundle freezes it: the other photos keep their places', async () => {
+    // '한 줄' 묶음 p: a, b, c (모두 800×1600 → 칸 (0,0,400,800), (400,0,400,800), (800,0,400,800)). b를 골랐다
+    const half = (id: string) => photoItem(id, { src: ref('세로반.jpg') });
+    const story = storyOf(bundle('p', [half('a'), half('b'), half('c')], 'row'), text('t1'));
+    const { run } = renderPane(story, { blockId: 'p', itemId: 'b' }, ctx);
+    pull(handle('e'), [800, 400], [[700, 400]], { up: false });
+    expect(boxOf(fig('a'))).toEqual(['0px', '0px', '400px', '800px']);
+    expect(boxOf(fig('b'))).toEqual(['400px', '0px', '300px', '800px']);
+    expect(boxOf(fig('c'))).toEqual(['800px', '0px', '400px', '800px']);
+    up(handle('e'), 700, 400);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith({
+      type: 'setItemBox', blockId: 'p', itemId: 'b', box: { x: 400, y: 0, w: 300, h: 800 }, aspects: { a: 0.5, b: 0.5, c: 0.5 },
+    });
     await settle();
   });
 

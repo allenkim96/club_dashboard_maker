@@ -25,6 +25,11 @@ const SIDE_MIN_PX = 40;
 const CORNER_TITLE = '끌어서 크기 바꾸기. Shift를 누르면 비율을 지킵니다';
 const SIDE_TITLE = '끌어서 크기 바꾸기';
 const stop = (e: { stopPropagation(): void }) => e.stopPropagation();
+/**
+ * 브라우저는 누른 단추에 초점을 준다(tabIndex −1이어도). 손잡이가 초점을 가지면 놓은 뒤의 Enter가 단추의 일로 보여 자르기로 들지
+ * 않는다(설계 9.8). mousedown의 기본 동작(초점 옮기기)을 막는다: 끌기는 pointer 사건이 맡으므로 다른 것은 바뀌지 않는다.
+ */
+const keepFocus = (e: { preventDefault(): void }) => e.preventDefault();
 
 /**
  * 고른 사진의 크기 손잡이 여덟 개(설계 9.3). rect: 종이 위 사진의 칸(이야기 px), scale: 종이의 배율.
@@ -56,6 +61,7 @@ export function PhotoHandles(props: {
           tabIndex={-1}
           style={{ '--cursor': HANDLE_CURSOR[hd] } as CSSProperties}
           onPointerDown={(e) => props.onStart(hd, e)}
+          onMouseDown={keepFocus}
           onClick={stop}
           onDoubleClick={stop}
         />

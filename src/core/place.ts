@@ -500,6 +500,14 @@ function slideEdge(others: Box[], e: Edges, side: Side, to: number): Edges {
   return best === null ? e : at(best);
 }
 
+/**
+ * 크기 바꾸기를 시작할 때 정하는 한계(설계 7.4): 변마다 min(80, 시작 길이)(이미 짧은 변은 더 줄지 않지만 늘 수는 있다),
+ * 아래 끝은 max(20000, 시작할 때 묶음 높이). start: 바꿀 사진의 칸, boxes: 그 묶음의 칸 모두(start 포함). 손잡이와 키가 함께 쓴다.
+ */
+export function resizeLimits(start: Box, boxes: Box[]): { min: { w: number; h: number }; maxBottom: number } {
+  return { min: { w: Math.min(MIN_SIDE, start.w), h: Math.min(MIN_SIDE, start.h) }, maxBottom: Math.max(MAX_BUNDLE_HEIGHT, bundleBottom(boxes)) };
+}
+
 type ResizeOpts = { min: { w: number; h: number }; maxBottom: number; keepRatio?: number; start?: Box };
 
 /**

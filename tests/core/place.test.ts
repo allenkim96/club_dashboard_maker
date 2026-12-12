@@ -7,7 +7,7 @@ import {
 import { cleanZoom, turnedBox } from "../../src/core/place";
 import { cropDrag, cropNudge, cropZoom, focusAfterDrag, focusAfterZoom } from '../../src/core/place';
 import { bundleBottom, bundleBoxes, guidesOn, moveStep, snapMove } from '../../src/core/place';
-import { pullEdges, resizeLead, resizeStep, snapResize, type Handle } from '../../src/core/place';
+import { pullEdges, resizeLead, resizeLimits, resizeStep, snapResize, type Handle } from '../../src/core/place';
 import { applyCommand } from '../../src/core/commands';
 import { B, boxesOf, bundle, freeBundle, ids, photoItem, seeded, storyOf } from '../helpers/bundles';
 
@@ -367,6 +367,15 @@ describe('place: snapping while moving (설계 7.5)', () => {
 
 describe('place: resizing a photo (설계 7.4, 7.5)', () => {
   const M = { min: { w: 80, h: 80 }, maxBottom: 20000 };
+  test('resizeLimits: a side may not go under min(80, its start), the bottom under max(20000, the bundle bottom) (설계 7.4)', () => {
+    expect(resizeLimits(B(0, 0, 400, 300), [B(0, 0, 400, 300), B(600, 0, 600, 800)])).toEqual({ min: { w: 80, h: 80 }, maxBottom: MAX_BUNDLE_HEIGHT });
+    // 이미 80보다 작은 변은 그 길이가 한계다(줄일 수는 없고 늘릴 수는 있다)
+    expect(resizeLimits(B(0, 0, 50, 300), [B(0, 0, 50, 300)])).toEqual({ min: { w: 50, h: 80 }, maxBottom: MAX_BUNDLE_HEIGHT });
+    expect(resizeLimits(B(0, 0, 400, 60), [B(0, 0, 400, 60)]).min).toEqual({ w: 80, h: 60 });
+    // 20,000px보다 긴 묶음은 지금 높이까지
+    expect(resizeLimits(B(0, 0, 400, 300), [B(0, 0, 400, 300), B(0, 25000, 100, 300)]).maxBottom).toBe(25300);
+    expect(MIN_SIDE).toBe(80);
+  });
   test('resizeStep: an edge handle stops flush at a neighbour (예 5)', () =>
     expect(resizeStep([B(600,0,600,800)], B(0,0,400,800), 'e', B(0,0,650,800), 1200, M)).toEqual(B(0,0,600,800)));
   test('resizeStep: the smallest side (예 6)', () => expect(resizeStep([], B(0,0,400,300), 'e', B(0,0,30,300), 1200, M)).toEqual(B(0,0,80,300)));

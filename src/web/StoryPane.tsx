@@ -3,7 +3,7 @@ import type { PhotoInput } from '../core/arrange';
 import { applyCommand, type Aspects, type Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
 import { bundleBottom, bundleBoxes, cleanZoom, cropNudge, cropZoom, guidesOn, moveStep, snapMove, swapChangesOrder, zoomOf, type Guides } from '../core/place';
-import { MAX_BUNDLE_HEIGHT, MIN_SIDE, pullEdges, resizeLead, resizeStep, snapResize, type Handle } from '../core/place';
+import { pullEdges, resizeLead, resizeLimits, resizeStep, snapResize, type Handle } from '../core/place';
 import type { AssetRef, Block, GifBlock, Label, PhotoItem, PhotosBlock, SequenceBlock, Story, Turn } from '../core/types';
 import { assetAspect, assetKey, StoryView, type RenderCtx } from '../render/StoryView';
 import { DRAG_TYPE, VIDEO_DRAG_TYPE } from './AssetPane';
@@ -1339,13 +1339,7 @@ export function StoryPane(props: {
     const photosEl = paper.current.querySelector<HTMLElement>(`section[data-block-id="${CSS.escape(sel.blockId)}"] > .photos`);
     const d = photosEl ? prepareDrag(sel.blockId, sel.itemId, photosEl, e) : null;
     if (!d) return;
-    d.resize = {
-      handle,
-      min: { w: Math.min(MIN_SIDE, d.start.w), h: Math.min(MIN_SIDE, d.start.h) },
-      maxBottom: Math.max(MAX_BUNDLE_HEIGHT, bundleBottom(d.boxes)),
-      labels: d.block.items[d.index]!.labels,
-      sizes: geo.labels,
-    };
+    d.resize = { handle, ...resizeLimits(d.start, d.boxes), labels: d.block.items[d.index]!.labels, sizes: geo.labels };
     beginDrag(d, e.currentTarget);
   }
 
@@ -1834,7 +1828,7 @@ export function StoryPane(props: {
               {`${moving.resize.box.w} × ${moving.resize.box.h}`}
             </span>
           )}
-          {lines.x &&<i className="guide guide-x" style={{ left: lines.x.left, top: lines.x.top, height: lines.x.height }} aria-hidden="true" />}
+          {lines.x && <i className="guide guide-x" style={{ left: lines.x.left, top: lines.x.top, height: lines.x.height }} aria-hidden="true" />}
           {lines.y && <i className="guide guide-y" style={{ left: lines.y.left, top: lines.y.top, width: lines.y.width }} aria-hidden="true" />}
 
           {editable.map((b, i) => (
