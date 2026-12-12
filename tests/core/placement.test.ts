@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { applyCommand, CommandError, CommandSchema, storyFault, type Aspects, type Command } from '../../src/core/commands';
 import { bundleGeometry, isFree, repairBoxes } from '../../src/core/place';
-import { StorySchema, type Box, type Label, type LayoutKind, type PhotoItem, type PhotosBlock, type Story } from '../../src/core/types';
+import { StorySchema, type Box, type Label, type LayoutKind, type PhotoItem, type PhotosBlock, type Story, type TextBlock } from '../../src/core/types';
 import { B, boxesOf, bundle, freeBundle, ids, photoItem, ref, storyOf } from '../helpers/bundles';
 
 const tpl = storyOf(bundle('p', [photoItem('a'), photoItem('b'), photoItem('c')], 'row'));
@@ -376,5 +376,113 @@ describe('reorderPhoto and tidyBlock', () => {
     const tidy = (st: Story) => () => applyCommand(st, { type: 'tidyBlock', blockId: 'p' }, ids());
     refuse(tidy(out), '정리할 빈틈이 없습니다');
     refuse(tidy(tpl), '정리할 빈틈이 없습니다');
+  });
+});
+
+describe('movePhoto', () => {
+  const txt = (id: string): TextBlock => ({ id, type: 'text', paragraphs: ['글'] });
+  const four = (n: 1 | 2) => storyOf(txt('t0'), bundle('p1', n === 1 ? [photoItem('x')] : [photoItem('x'), photoItem('y')]), txt('t2'), bundle('p3', [photoItem('z')]));
+  const order = (s: Story) => s.blocks.map((b) => (['t0', 'p1', 't2', 'p3'].includes(b.id) ? b.id : 'new'));
+  const mv = (s: Story, to: { blockId: string } | { at: number }, itemId = 'x', blockId = 'p1', aspect = 1.5) =>
+    applyCommand(s, { type: 'movePhoto', blockId, itemId, to, aspect }, ids());
+  const refusal = (fn: () => unknown, message: string) => {
+    try { fn(); } catch (e) { expect(e).toBeInstanceOf(CommandError); expect((e as Error).message).toBe(message); return; }
+    throw new Error(`expected refusal: ${message}`);
+  };
+  const items = (s: Story, id: string) => (s.blocks.find((b) => b.id === id) as PhotosBlock).items;
+
+  test.each([
+    [2, 0, ['new', 't0', 'p1', 't2', 'p3']], [2, 1, ['t0', 'new', 'p1', 't2', 'p3']], [2, 3, ['t0', 'p1', 't2', 'new', 'p3']],
+    [1, 0, ['new', 't0', 't2', 'p3']], [1, 3, ['t0', 't2', 'new', 'p3']],
+  ] as const)('a bundle of %i, boundary %i (설계 6.6의 표)', (n, at, want) =>
+    expect(order(mv(four(n), { at }))).toEqual(want));
+
+  test.each([1, 2])('the only photo of a bundle to boundary %i is refused', (at) =>
+    refusal(() => mv(four(1), { at }), '사진이 이미 그 자리에 있습니다'));
+
+  test('the new bundle is one photo, layout auto, no box, and lands before the logo', () => {
+    const s = storyOf(bundle('p1', [photoItem('x', { box: B(0, 0, 400, 300) }), photoItem('y', { box: B(400, 0, 400, 300) })]), { id: 'logo', type: 'logo' });
+    const out = mv(s, { at: 99 });
+    expect(out.blocks.map((b) => b.type)).toEqual(['photos', 'photos', 'logo']);
+    const made = out.blocks[1] as PhotosBlock;
+    expect(made.layout).toBe('auto');
+    expect(made.items.map((i) => i.id)).toEqual(['x']);
+    expect(made.items[0]!.box).toBeUndefined();
+    expect(items(out, 'p1').map((i) => i.id)).toEqual(['y']);
+    expect(storyFault(out)).toBeNull();
+  });
+
+  test('a newly created bundle that did not exist before and an emptied bundle do not crash the tail', () => {
+    const out = mv(four(1), { at: 3 });
+    expect(out.blocks.some((b) => b.id === 'p1')).toBe(false);
+    expect(out.blocks.filter((b) => b.type === 'photos').length).toBe(2);
+    expect(storyFault(out)).toBeNull();
+  });
+
+  test('into a template bundle: appended, no box; id, focus, zoom, turn, title and labels come along', () => {
+    const label: Label = { id: 'l1', text: 'hi', x: 0.2, y: 0.3, rotate: 0, color: '#fff', size: 20 };
+    const x = photoItem('x', { box: B(0, 0, 400, 300), focus: { x: 0.2, y: 0.8 }, zoom: 2, turn: 90, title: { text: 'T', color: 'auto', size: 30 }, labels: [label] });
+    const s = storyOf(bundle('p1', [x, photoItem('y')]), bundle('q', [photoItem('z')]));
+    const out = mv(s, { blockId: 'q' });
+    const moved = items(out, 'q');
+    expect(moved.map((i) => i.id)).toEqual(['z', 'x']);
+    expect(moved[1]).toEqual({ ...x, box: undefined });
+    expect('box' in moved[1]!).toBe(false);
+    expect(items(out, 'p1').map((i) => i.id)).toEqual(['y']);
+    expect(boxesOf(out, 'p1')).toEqual({ y: undefined }); // 섞인 묶음에 남은 칸은 지운다
+  });
+
+  test('into a free bundle: placed below with its turned aspect; nothing else moves', () => {
+    const s = storyOf(
+      freeBundle('a', { a1: B(0, 0, 400, 600) }),
+      bundle('p1', [photoItem('x', { turn: 90 }), photoItem('y')]),
+    );
+    const out = applyCommand(s, { type: 'movePhoto', blockId: 'p1', itemId: 'x', to: { blockId: 'a' }, aspect: 1.5 }, ids());
+    expect(boxesOf(out, 'a')).toEqual({ a1: B(0, 0, 400, 600), x: B(0, 600, 600, 900) });
+    expect(isFree(out.blocks[0] as PhotosBlock)).toBe(true);
+    expect(storyFault(out)).toBeNull();
+  });
+
+  test('leaving a free bundle keeps the other boxes; leaving it empty removes the block', () => {
+    const s = storyOf(
+      freeBundle('a', { a1: B(0, 0, 400, 300), a2: B(400, 0, 400, 300), a3: B(0, 300, 400, 300) }),
+      bundle('q', [photoItem('z')]),
+    );
+    const out = applyCommand(s, { type: 'movePhoto', blockId: 'a', itemId: 'a2', to: { blockId: 'q' }, aspect: 1 }, ids());
+    expect(boxesOf(out, 'a')).toEqual({ a1: B(0, 0, 400, 300), a3: B(0, 300, 400, 300) });
+    expect(items(out, 'q').map((i) => i.box)).toEqual([undefined, undefined]);
+    const solo = storyOf(freeBundle('a', { a1: B(0, 0, 400, 300) }), bundle('q', [photoItem('z')]));
+    const gone = applyCommand(solo, { type: 'movePhoto', blockId: 'a', itemId: 'a1', to: { blockId: 'q' }, aspect: 1 }, ids());
+    expect(gone.blocks.map((b) => b.id)).toEqual(['q']);
+    expect(storyFault(gone)).toBeNull();
+  });
+
+  test('leaving a mixed bundle leaves no boxes', () => {
+    const s = storyOf(
+      bundle('a', [photoItem('a1', { box: B(0, 0, 400, 300) }), photoItem('a2'), photoItem('a3')]),
+      bundle('q', [photoItem('z')]),
+    );
+    const out = applyCommand(s, { type: 'movePhoto', blockId: 'a', itemId: 'a2', to: { blockId: 'q' }, aspect: 1 }, ids());
+    expect(boxesOf(out, 'a')).toEqual({ a1: undefined, a3: undefined });
+  });
+
+  test('refusals', () => {
+    refusal(() => mv(four(2), { blockId: 'p1' }), '같은 묶음입니다');
+    const full = storyOf(bundle('p1', [photoItem('x'), photoItem('y')]), bundle('q', ['1', '2', '3', '4'].map((i) => photoItem(i))));
+    refusal(() => mv(full, { blockId: 'q' }), '한 묶음에는 사진을 4장까지 넣을 수 있습니다');
+    refusal(() => mv(four(2), { blockId: 't0' }), '사진 블록이 아닙니다');
+    refusal(() => mv(four(2), { blockId: 'nope' }), '블록을 찾을 수 없습니다');
+    refusal(() => mv(four(2), { blockId: 'p3' }, 'zzz'), '사진을 찾을 수 없습니다');
+  });
+
+  test('never mutates its input; the schema takes both shapes and nothing else', () => {
+    const s = four(2);
+    const copy = structuredClone(s);
+    mv(s, { at: 0 });
+    expect(s).toEqual(copy);
+    const base = { type: 'movePhoto', blockId: 'p1', itemId: 'x', aspect: 1 };
+    expect(CommandSchema.safeParse({ ...base, to: { blockId: 'q' } }).success).toBe(true);
+    expect(CommandSchema.safeParse({ ...base, to: { at: 2 } }).success).toBe(true);
+    expect(CommandSchema.safeParse({ ...base, to: { at: 2, blockId: 'q' } }).success).toBe(false);
   });
 });

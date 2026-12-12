@@ -45,7 +45,12 @@ export type Command =
   /** 직접 놓은 묶음의 칸을 위로, 왼쪽으로 당겨 빈틈을 없앤다. */
   | { type: 'tidyBlock'; blockId: string }
   /** to: 보이는 순서에서의 새 자리. 템플릿 묶음은 aspects가 필요하다. */
-  | { type: 'reorderPhoto'; blockId: string; itemId: string; to: number; aspects?: Aspects };
+  | { type: 'reorderPhoto'; blockId: string; itemId: string; to: number; aspects?: Aspects }
+  /**
+   * 사진 하나를 다른 묶음의 끝으로(to.blockId), 또는 한 장짜리 새 묶음으로(to.at) 옮긴다. box는 따라가지 않는다.
+   * at: 명령을 하기 전 블록 목록의 경계 번호(경계 i는 blocks[i]의 바로 앞, n은 맨 끝). aspect: 그 사진의 돌리기 전 비율.
+   */
+  | { type: 'movePhoto'; blockId: string; itemId: string; to: { blockId: string } | { at: number }; aspect: number };
 
 const AssetRefSchema = z.object({ root: z.enum(['activity', 'club']), path: z.string() });
 const PhotoInputSchema = z.object({
@@ -106,6 +111,10 @@ export const CommandSchema: z.ZodType<Command> = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('reorderPhoto'), blockId: id, itemId: id, to: z.number(),
     aspects: z.record(z.string(), z.number()).optional(),
+  }),
+  z.object({
+    type: z.literal('movePhoto'), blockId: id, itemId: id, aspect: z.number(),
+    to: z.union([z.object({ blockId: id }).strict(), z.object({ at: z.number() }).strict()]),
   }),
 ]);
 
@@ -343,6 +352,8 @@ function touchedBundles(before: Story, cmd: Command): string[] {
     case 'setItemBox': case 'setLayout': case 'addPhotosToBlock': case 'removePhoto': case 'setFocus': case 'setTitle':
     case 'addLabel': case 'updateLabel': case 'removeLabel': case 'titleToText': case 'tidyBlock': case 'reorderPhoto':
       return [cmd.blockId];
+    case 'movePhoto': // 떠나는 묶음과 가는 묶음 둘 다(새 묶음이나 지워진 묶음은 끝에서 건너뛴다)
+      return 'blockId' in cmd.to ? [cmd.blockId, cmd.to.blockId] : [cmd.blockId];
     case 'textToTitle': {
       const i = before.blocks.findIndex(b => b.id === cmd.blockId);
       return i > 0 ? [before.blocks[i - 1]!.id] : [];
@@ -557,6 +568,36 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
         order.forEach((id, k) => { byId.get(id)!.box = slots[k]!; });
       }
       block.items = order.map((id) => byId.get(id)!);
+      break;
+    }
+    case 'movePhoto': {
+      const from = photosBlock(s, cmd.blockId);
+      const fromIndex = blockIndex(s, cmd.blockId);
+      const item = photoItem(s, cmd.blockId, cmd.itemId);
+      if ('blockId' in cmd.to) {
+        if (cmd.to.blockId === cmd.blockId) throw new CommandError('같은 묶음입니다');
+        const dest = photosBlock(s, cmd.to.blockId);
+        if (dest.items.length >= MAX_PER_BLOCK) throw new CommandError(`한 묶음에는 사진을 ${MAX_PER_BLOCK}장까지 넣을 수 있습니다`);
+        delete item.box;
+        if (isFree(dest)) {
+          item.box = placeBelow(dest.items.map(it => it.box!), [turnedAspect(safeAspect(cmd.aspect), item.turn)], s.width)[0]!;
+        }
+        from.items = from.items.filter(it => it.id !== cmd.itemId);
+        if (from.items.length === 0) blocks.splice(fromIndex, 1);
+        dest.items.push(item);
+      } else {
+        const at = clampInt(cmd.to.at, 0, insertLimit(blocks));
+        const emptied = from.items.length === 1;
+        if (emptied && (at === fromIndex || at === fromIndex + 1)) throw new CommandError('사진이 이미 그 자리에 있습니다');
+        delete item.box;
+        from.items = from.items.filter(it => it.id !== cmd.itemId);
+        let target = at;
+        if (emptied) {
+          blocks.splice(fromIndex, 1);
+          if (fromIndex < at) target = at - 1;
+        }
+        blocks.splice(target, 0, { id: newId(), type: 'photos', layout: 'auto', items: [item] });
+      }
       break;
     }
   }

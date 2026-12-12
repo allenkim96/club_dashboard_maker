@@ -60,6 +60,8 @@ test.each<[Command, string]>([
   [{ type: 'setItemBox', blockId: 'p', itemId: 'i', box: { x: 0, y: 0, w: 100, h: 100 } }, '사진 자리·크기 바꿈'],
   [{ type: 'tidyBlock', blockId: 'p' }, '빈틈 정리함'],
   [{ type: 'reorderPhoto', blockId: 'p', itemId: 'i', to: 1 }, '사진 순서 바꿈'],
+  [{ type: 'movePhoto', blockId: 'p', itemId: 'i', to: { blockId: 'q' }, aspect: 1 }, '사진을 다른 묶음으로 옮김'],
+  [{ type: 'movePhoto', blockId: 'p', itemId: 'i', to: { at: 0 }, aspect: 1 }, '사진을 새 묶음으로 옮김'],
 ])('%j → %s', (cmd, label) => {
   expect(commandLabel(story, cmd)).toBe(label);
 });
