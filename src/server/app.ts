@@ -5,6 +5,7 @@ import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { CommandError, CommandSchema } from '../core/commands';
+import { RefusedError } from '../core/errors';
 import { readClub, readUserConfig, saveLogo, writeClub, writeUserConfig, type ClubData } from '../core/config';
 import { composeParts, ExportError, saveExport, shootStory, staleExports, type ExportPart } from '../core/export';
 import { FFMPEG_MISSING, stopAllFfmpeg, VideoError } from '../core/ffmpeg';
@@ -12,9 +13,12 @@ import { gifFilePath, makeGif } from '../core/gif';
 import { thumbnail } from '../core/images';
 import { listActivities, listAssets, listedVideoPath } from '../core/library';
 import { clubToolDir, outputDir, PathError, resolveAsset, type Roots } from '../core/paths';
-import { StoryStore, StoryVersionError } from '../core/store';
-import type { AssetRef } from '../core/types';
+import { HISTORY_LIMIT, StoryStore, StoryVersionError } from '../core/store';
+import type { AssetRef, Story } from '../core/types';
 import { extractCuts, openVideo, previewFrame, videoPoster, videoSheet } from '../core/video';
+import {
+  checkWorkFile, listWorkFiles, parseWorkFile, readWorkFileByName, WORK_CONTENT_LIMIT, writeWorkFile,
+} from '../core/workfiles';
 
 const LOGO_LIMIT = 10 * 1024 * 1024;
 const PHOTO_EXT = new Set(['.jpg', '.jpeg', '.png', '.gif']);
@@ -67,7 +71,8 @@ function isLocalDrivePath(p: string): boolean {
 
 const isDir = (p: string) => fs.stat(p).then((s) => s.isDirectory(), () => false);
 
-type Prepared = { activityDir: string; width: number; title: string; parts: ExportPart[]; expires: number };
+/** story: 준비한 때의 문서. 저장에 성공하면 이 문서를 'export' 버전으로 남긴다. */
+type Prepared = { activityDir: string; story: Story; width: number; title: string; parts: ExportPart[]; expires: number };
 
 const PutConfigBody = z.object({ clubRoot: z.string() });
 const PutClubBody = z.object({ members: z.array(z.string()) });
@@ -98,6 +103,15 @@ const GIF_REQUEST = '움짤 요청이 올바르지 않습니다. 화면을 새�
 const GIF_NOT_FOUND = '움짤을 찾을 수 없습니다.';
 const GifBody = z.object({ from: z.number().int(), to: z.number().int(), speed: z.union([z.literal(1), z.literal(0.5)]) });
 const GifQuery = z.object({ path: z.string().min(1) });
+const HISTORY_REQUEST = '기록 요청이 올바르지 않습니다';
+const STEPS = z.number().int().min(1).max(HISTORY_LIMIT);
+const JumpBody = z.union([z.object({ undo: STEPS }).strict(), z.object({ redo: STEPS }).strict()]);
+const WORK_REQUEST = '작업 파일 요청이 올바르지 않습니다';
+const WorkSaveBody = z.object({ name: z.string(), overwrite: z.boolean().optional() });
+/** { name }(작업 폴더의 파일) 또는 { content }(화면이 고른 파일의 글자) 가운데 하나만. */
+const WorkSourceBody = z.union([z.object({ name: z.string() }).strict(), z.object({ content: z.string() }).strict()]);
+/** content는 WORK_CONTENT_LIMIT 글자까지 받는다. JSON 문자열로 감싸면 늘어나므로(따옴표, 줄바꿈 등) 본문은 넉넉히 받고 글자 수는 따로 센다. */
+const WORK_BODY_LIMIT = 6 * WORK_CONTENT_LIMIT + 64 * 1024;
 
 function parse<T>(schema: z.ZodType<T>, value: unknown, message: string): T {
   const r = schema.safeParse(value);
@@ -113,7 +127,8 @@ function safeBaseName(title: string, fallback: string): string {
   return name;
 }
 
-export type BuildOptions = { webRoot?: string; pollMs?: number; heartbeatMs?: number };
+/** now: 지금 시각(작업 기록·버전·작업 파일의 시각). 테스트가 기다리지 않고 시간을 옮기려고 바꾼다. */
+export type BuildOptions = { webRoot?: string; pollMs?: number; heartbeatMs?: number; now?: () => Date };
 
 export async function buildApp(options: BuildOptions = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: 'error' }, forceCloseConnections: true });
@@ -123,6 +138,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   const videoJobs = new Set<Promise<unknown>>();
   const pollMs = options.pollMs ?? DEFAULT_POLL_MS;
   const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
+  const now = options.now ?? (() => new Date());
 
   app.addHook('onClose', async () => {
     for (const close of [...closers]) close();
@@ -155,6 +171,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
 
   app.setErrorHandler((err: Error & { statusCode?: number }, req, reply) => {
     if (err instanceof HttpError) return reply.code(err.status).send({ error: err.message });
+    if (err instanceof RefusedError) return reply.code(err.status).send({ error: err.message });
     if (err instanceof StoryVersionError) return reply.code(409).send({ error: err.message });
     if (err instanceof ExportError || err instanceof CommandError || err instanceof PathError) {
       return reply.code(400).send({ error: err.message });
@@ -201,7 +218,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
     let s = stores.get(key);
     if (!s) {
-      s = new StoryStore(roots);
+      s = new StoryStore(roots, { now, log: (e) => app.log.error(e) });
       stores.set(key, s);
     }
     return s;
@@ -423,6 +440,49 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   app.post('/api/activities/:a/undo', stepRoute('undo'));
   app.post('/api/activities/:a/redo', stepRoute('redo'));
 
+  // ---------- 작업 기록 ----------
+  app.get('/api/activities/:a/history', async (req) => storeFor(await activityRoots(req)).history());
+
+  // 여러 단계를 한 번에(rev 한 번) 간다. 남은 단계보다 많으면 400.
+  app.post('/api/activities/:a/history/jump', async (req) => {
+    const store = storeFor(await activityRoots(req));
+    const body = parse(JumpBody, req.body, HISTORY_REQUEST);
+    return 'undo' in body ? store.jump('undo', body.undo) : store.jump('redo', body.redo);
+  });
+
+  // ---------- 버전 기록 ----------
+  const versionId = (req: FastifyRequest) => (req.params as { id: string }).id;
+  app.get('/api/activities/:a/versions', async (req) => storeFor(await activityRoots(req)).versions());
+  app.get('/api/activities/:a/versions/:id', async (req) => storeFor(await activityRoots(req)).version(versionId(req)));
+  app.post('/api/activities/:a/versions/:id/restore', async (req) => storeFor(await activityRoots(req)).restoreVersion(versionId(req)));
+
+  // ---------- 작업 파일 ----------
+  app.get('/api/activities/:a/workfiles', async (req) => listWorkFiles(await activityRoots(req)));
+
+  app.post('/api/activities/:a/workfiles', async (req) => {
+    const roots = await activityRoots(req);
+    const body = parse(WorkSaveBody, req.body, WORK_REQUEST);
+    return { path: await writeWorkFile(roots, storeFor(roots), body.name, body.overwrite === true, now) };
+  });
+
+  /** 본문이 가리키는 작업 파일을 읽어 검사한다: 작업 폴더의 이름이면 폴더 목록에서 찾고, 글자면 그대로 쓴다. */
+  async function workSource(req: FastifyRequest) {
+    const roots = await activityRoots(req);
+    const body = parse(WorkSourceBody, req.body, WORK_REQUEST);
+    const text = 'name' in body ? await readWorkFileByName(roots, body.name) : body.content;
+    return { roots, parsed: parseWorkFile(text, roots) };
+  }
+
+  app.post('/api/activities/:a/workfiles/check', { bodyLimit: WORK_BODY_LIMIT }, async (req) => {
+    const { roots, parsed } = await workSource(req);
+    return checkWorkFile(roots, parsed);
+  });
+
+  app.post('/api/activities/:a/workfiles/load', { bodyLimit: WORK_BODY_LIMIT }, async (req) => {
+    const { roots, parsed } = await workSource(req);
+    return storeFor(roots).importStory(parsed.story);
+  });
+
   // ---------- 변경 알림 (SSE) ----------
   app.get('/api/activities/:a/events', async (req, reply) => {
     let closed = false;
@@ -485,7 +545,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
       files.filter((f) => !f.name.toLowerCase().endsWith('.gif')).reduce((n, f) => n + f.buffer.length, 0);
     const token = randomBytes(16).toString('hex');
     prepared.set(token, {
-      activityDir: roots.activityDir, width: story.width, title: story.title, parts, expires: Date.now() + TOKEN_TTL_MS,
+      activityDir: roots.activityDir, story, width: story.width, title: story.title, parts, expires: Date.now() + TOKEN_TTL_MS,
     });
     pruneTokens();
     const fileName = (r: AssetRef) => r.path.split('/').pop() ?? r.path;
@@ -521,6 +581,8 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     const names = await saveExport(files, roots, store);
     // 예전에 저장한 도구의 파일이 남아 있으면 이름을 알린다(지우지 않는다): 올릴 때 섞이지 않게.
     const stale = await staleExports(roots, store, names).catch(() => [] as string[]);
+    // 올린 판을 찾기 쉽게 내보낸 문서를 버전으로 남긴다. 파일은 이미 저장했으므로 실패해도 저장은 성공으로 답한다.
+    await store.saveVersion('export', job.story).catch((e: unknown) => req.log.error(e));
     return { files: names.map((n) => path.join(outputDir(roots.activityDir), n)), stale };
   });
 
