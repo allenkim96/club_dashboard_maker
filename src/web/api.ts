@@ -52,10 +52,15 @@ export class ApiError extends Error {
   }
 }
 
-/** 화면에 띄울 한 문장: 무엇이 잘못됐는지(서버 문장) + 어떻게 하면 되는지(todo). */
+/**
+ * 화면에 띄울 한 문장: 무엇이 잘못됐는지(서버 문장) + 어떻게 하면 되는지(todo).
+ * 서버 문장이 이미 두 문장이면(할 일까지 말한다, 예: 503 "작업 기록을 읽지 못했습니다. 잠시 뒤 다시 시도하세요.") 그대로 두고,
+ * 한 문장이 마침표로 끝나면 마침표를 떼고 todo를 잇는다.
+ */
 export function explain(e: unknown, todo: string): string {
-  if (e instanceof ApiError) return e.status === 0 ? e.message : `${e.message}. ${todo}`;
-  return `${UNKNOWN_MESSAGE}. ${todo}`;
+  if (!(e instanceof ApiError)) return `${UNKNOWN_MESSAGE}. ${todo}`;
+  if (e.status === 0 || /\.\s/.test(e.message)) return e.message;
+  return `${e.message.replace(/\.$/, '')}. ${todo}`;
 }
 
 const activityPath =(a: string) => `/api/activities/${encodeURIComponent(a)}`;

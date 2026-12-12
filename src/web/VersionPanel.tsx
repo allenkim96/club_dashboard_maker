@@ -41,12 +41,14 @@ export function VersionPanel(props: {
   activity: string;
   /** 문서가 바뀌면(새 버전이 남았을 수 있다) 목록을 다시 읽는다. */
   rev: number;
+  /** 문서는 그대로인데 목록이 바뀌었을 수 있을 때(긴 이미지로 저장한 뒤: 딱지가 붙는다) 올린다. */
+  refresh?: number;
   selected: string | null;
   onSelect(v: VersionInfo | null): void;
   onClose(): void;
   now?: () => Date;
 }): React.JSX.Element {
-  const { activity, rev } = props;
+  const { activity, rev, refresh } = props;
   const [list, setList] = useState<VersionInfo[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [tries, setTries] = useState(0);
@@ -65,7 +67,7 @@ export function VersionPanel(props: {
     return () => {
       alive = false;
     };
-  }, [activity, rev, tries]);
+  }, [activity, rev, refresh, tries]);
 
   const retry = useCallback(() => {
     setFailed(false);

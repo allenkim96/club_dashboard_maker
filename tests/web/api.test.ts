@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { Story } from '../../src/core/types';
-import { api, ApiError, gifUrl, makeGif, NETWORK_MESSAGE } from '../../src/web/api';
+import { api, ApiError, explain, gifUrl, makeGif, NETWORK_MESSAGE } from '../../src/web/api';
 
 const ACTIVITY = '20260524 베르힐 영종 CC';
 const ENCODED = encodeURIComponent(ACTIVITY);
@@ -199,6 +199,15 @@ describe('history, versions and work files (contract: docs/superpowers/specs/202
       [`${base}/workfiles/check`, 'POST', { content: '{}' }],
       [`${base}/workfiles/load`, 'POST', { name: '1차 정리' }],
     ]);
+  });
+
+  test('a server sentence that already says what to do is shown as it is, without a second todo', () => {
+    expect(explain(new ApiError(503, '작업 기록을 읽지 못했습니다. 잠시 뒤 다시 시도하세요.'), '다시 해 보세요')).toBe('작업 기록을 읽지 못했습니다. 잠시 뒤 다시 시도하세요.');
+    expect(explain(new ApiError(409, '같은 이름의 다른 파일이 있어 덮어쓰지 않았습니다. 다른 이름을 적어 주세요'), '다시 해 보세요'))
+      .toBe('같은 이름의 다른 파일이 있어 덮어쓰지 않았습니다. 다른 이름을 적어 주세요');
+    expect(explain(new ApiError(404, '버전을 찾을 수 없습니다'), '다른 버전을 골라 보세요')).toBe('버전을 찾을 수 없습니다. 다른 버전을 골라 보세요');
+    expect(explain(new ApiError(400, 'IMG_0001.jpg 파일이 없습니다'), '다시 해 보세요')).toBe('IMG_0001.jpg 파일이 없습니다. 다시 해 보세요');
+    expect(explain(new ApiError(400, '연속 컷은 4~6컷이어야 합니다.'), '다시 해 보세요')).toBe('연속 컷은 4~6컷이어야 합니다. 다시 해 보세요');
   });
 
   test('a 409 on export keeps its status so the screen can offer to overwrite', async () => {

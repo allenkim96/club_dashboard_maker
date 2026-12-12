@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Story } from '../../src/core/types';
 import { Editor } from '../../src/web/App';
-import { api, type VersionInfo } from '../../src/web/api';
+import { api, ApiError, type VersionInfo } from '../../src/web/api';
 import { VersionPanel } from '../../src/web/VersionPanel';
 
 const ACTIVITY = '20260524 베르힐 영종 CC';
@@ -17,6 +17,18 @@ const VERSIONS: VersionInfo[] = [
   { id: 'v2', at: iso(11, 21, 40), reason: 'import', blocks: 6, photos: 15 },
   { id: 'v1', at: iso(10, 9, 0), reason: 'restore', blocks: 2, photos: 3 },
 ];
+
+// jsdom에는 showModal이 없다: 브라우저처럼 open을 켜고 끄고, 닫을 때 close 이벤트를 보낸다.
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+    this.setAttribute('open', '');
+  };
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    if (!this.hasAttribute('open')) return;
+    this.removeAttribute('open');
+    this.dispatchEvent(new Event('close'));
+  };
+});
 
 afterEach(() => {
   cleanup();
@@ -149,6 +161,26 @@ describe('Editor and the 버전 기록', () => {
     await waitFor(() => expect(screen.getByText('되돌린 글')).toBeTruthy());
     expect(screen.queryByRole('region', { name: '버전 보기' })).toBeNull();
     expect(screen.getByText('14:05 버전으로 되돌렸습니다. Ctrl+Z로 취소할 수 있습니다.')).toBeTruthy();
+  });
+
+  test('when the long image save closes, the open list is read again (the version it left may be newly tagged)', async () => {
+    stub();
+    vi.spyOn(api, 'exportPrepare').mockRejectedValue(new ApiError(500, '준비하지 못했습니다'));
+    await show();
+    await userEvent.click(screen.getByRole('button', { name: '버전 기록' }));
+    await waitFor(() => expect(api.versions).toHaveBeenCalledTimes(1));
+    await userEvent.click(screen.getByRole('button', { name: '긴 이미지로 저장' }));
+    await userEvent.click(await screen.findByRole('button', { name: '닫기' }));
+    await waitFor(() => expect(api.versions).toHaveBeenCalledTimes(2));
+  });
+
+  test('a restore the server refuses (503) shows its sentence once, without a second todo', async () => {
+    stub();
+    vi.spyOn(api, 'restoreVersion').mockRejectedValue(new ApiError(503, '작업 기록을 읽지 못했습니다. 잠시 뒤 다시 시도하세요.'));
+    await show();
+    await openVersion();
+    await userEvent.click(screen.getByRole('button', { name: '이 버전으로 되돌리기' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('작업 기록을 읽지 못했습니다. 잠시 뒤 다시 시도하세요.');
   });
 
   test('closing the panel goes back to the current document', async () => {

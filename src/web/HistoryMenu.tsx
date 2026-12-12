@@ -38,13 +38,20 @@ export function HistoryMenu(props: {
     if (refocus) toggle.current?.focus();
   };
 
+  // 읽지 못한 채였으면(기록 파일이 잠깐 잠겼을 수 있다) 열 때 다시 읽는다.
+  const openList = () => {
+    if (failed !== null) props.history.reload();
+    setOpen(true);
+  };
+  const ready = view !== null;
+
   // 열리면 가장 최근 일(되돌릴 것이 없으면 가장 가까운 다시 할 일)에 초점을 둔다.
   useEffect(() => {
     if (!open) return;
     const rows = pop.current?.querySelectorAll<HTMLButtonElement>('.history-row');
     const first = pop.current?.querySelector<HTMLButtonElement>('.history-row.is-done') ?? rows?.[rows.length - 1];
     first?.focus();
-  }, [open]);
+  }, [open, ready]);
 
   // 바깥을 누르면 닫는다(초점은 누른 곳에 둔다).
   useEffect(() => {
@@ -103,7 +110,7 @@ export function HistoryMenu(props: {
         aria-haspopup="dialog"
         aria-expanded={open}
         disabled={props.disabled}
-        onClick={() => (open ? close(false) : setOpen(true))}
+        onClick={() => (open ? close(false) : openList())}
       >
         <Icon name="steps" />
       </button>
@@ -113,8 +120,8 @@ export function HistoryMenu(props: {
             <span className="history-title">작업 내역</span>
             <span className="history-limit">{`${HISTORY_STEPS}단계까지`}</span>
           </p>
-          {failed ? (
-            <p className="history-note">작업 내역을 읽지 못했습니다</p>
+          {failed !== null ? (
+            <p className="history-note">{failed}</p>
           ) : view === null ? (
             <p className="history-note">읽는 중입니다</p>
           ) : empty ? (

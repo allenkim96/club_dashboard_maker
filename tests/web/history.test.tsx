@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { Story } from '../../src/core/types';
 import { Editor } from '../../src/web/App';
-import { api, type HistoryView } from '../../src/web/api';
+import { api, ApiError, type HistoryView } from '../../src/web/api';
 import { HistoryMenu } from '../../src/web/HistoryMenu';
 
 const ACTIVITY = '20260524 베르힐 영종 CC';
@@ -28,9 +28,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function menu(view: HistoryView | null = VIEW, failed = false) {
+const LOCKED = '작업 기록을 읽지 못했습니다. 잠시 뒤 다시 시도하세요.';
+
+function menu(view: HistoryView | null = VIEW, failed: string | null = null, reload = vi.fn()) {
   const onJump = vi.fn();
-  render(<HistoryMenu history={{ view, failed }} disabled={false} onJump={onJump} now={() => NOW} />);
+  render(<HistoryMenu history={{ view, failed, reload }} disabled={false} onJump={onJump} now={() => NOW} />);
   return onJump;
 }
 
@@ -90,9 +92,22 @@ describe('HistoryMenu', () => {
     await userEvent.click(screen.getByRole('button', { name: '작업 내역' }));
     expect(screen.getByText('아직 한 일이 없습니다')).toBeTruthy();
     cleanup();
-    menu(null, true);
+    menu(null, '작업 내역을 읽지 못했습니다');
     await userEvent.click(screen.getByRole('button', { name: '작업 내역' }));
     expect(screen.getByText('작업 내역을 읽지 못했습니다')).toBeTruthy();
+  });
+
+  test('opening the list after a failed read asks again; a full list is not asked again', async () => {
+    const reload = vi.fn();
+    menu(null, LOCKED, reload);
+    await userEvent.click(screen.getByRole('button', { name: '작업 내역' }));
+    expect(screen.getByText(LOCKED)).toBeTruthy();
+    expect(reload).toHaveBeenCalledTimes(1);
+    cleanup();
+    const fine = vi.fn();
+    menu(VIEW, null, fine);
+    await userEvent.click(screen.getByRole('button', { name: '작업 내역' }));
+    expect(fine).not.toHaveBeenCalled();
   });
 });
 
@@ -128,6 +143,26 @@ describe('Editor and the 작업 내역', () => {
     await waitFor(() => expect(api.history).toHaveBeenCalled());
     expect((screen.getByRole('button', { name: '되돌리기' }) as HTMLButtonElement).disabled).toBe(false);
     expect((screen.getByRole('button', { name: '다시 하기' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  test('a locked history file (503) is said in the server sentence, and opening the list again reads it again', async () => {
+    const history = stub();
+    history.mockReset().mockRejectedValueOnce(new ApiError(503, LOCKED)).mockResolvedValue(VIEW);
+    await show();
+    await waitFor(() => expect(history).toHaveBeenCalledTimes(1));
+    await userEvent.click(screen.getByRole('button', { name: '작업 내역' }));
+    expect(await screen.findByRole('button', { name: /^여기까지 되돌리기: 배치를 격자로 바꿈/ })).toBeTruthy();
+    expect(history).toHaveBeenCalledTimes(2);
+  });
+
+  test('an old server (no history route) gets the screen sentence, not the server one', async () => {
+    stub(new ApiError(404, 'Not Found'));
+    await show();
+    await waitFor(() => expect(api.history).toHaveBeenCalled());
+    vi.mocked(api.history).mockRejectedValue(new ApiError(404, 'Not Found'));
+    await userEvent.click(screen.getByRole('button', { name: '작업 내역' }));
+    expect(await screen.findByText('작업 내역을 읽지 못했습니다')).toBeTruthy();
+    expect(screen.queryByText(/Not Found/)).toBeNull();
   });
 
   test('a row in the list jumps there and the history is read again for the new rev', async () => {

@@ -1,24 +1,33 @@
-import { useEffect, useState } from 'react';
-import { api, type HistoryView } from './api';
+import { useCallback, useEffect, useState } from 'react';
+import { api, ApiError, type HistoryView } from './api';
 
-/** view: 서버가 준 작업 내역(아직 모르면 null). failed: 읽지 못했다(옛 서버 등). */
-export type HistoryState = { view: HistoryView | null; failed: boolean };
+/** 작업 내역을 읽지 못했을 때(옛 서버 등)의 화면 문장. 기록 파일이 잠겨 있으면(503) 서버 문장을 그대로 쓴다. */
+export const HISTORY_UNREADABLE = '작업 내역을 읽지 못했습니다';
 
-/** 문서의 rev가 바뀔 때마다(명령, 되돌리기, 다른 창) 작업 내역을 다시 읽는다. 늦게 온 옛 답은 버린다. */
+/** view: 서버가 준 작업 내역(아직 모르면 null). failed: 읽지 못했을 때 보여 줄 문장. reload: 다시 읽는다. */
+export type HistoryState = { view: HistoryView | null; failed: string | null; reload(): void };
+
+/** 문서의 rev가 바뀔 때마다(명령, 되돌리기, 다른 창), 그리고 reload를 부르면 작업 내역을 다시 읽는다. 늦게 온 옛 답은 버린다. */
 export function useHistory(activity: string, rev: number | null): HistoryState {
-  const [state, setState] = useState<HistoryState>({ view: null, failed: false });
+  const [state, setState] = useState<{ view: HistoryView | null; failed: string | null }>({ view: null, failed: null });
+  const [tries, setTries] = useState(0);
 
   useEffect(() => {
     if (rev === null) return;
     let alive = true;
     api.history(activity).then(
-      (view) => alive && setState({ view, failed: false }),
-      () => alive && setState({ view: null, failed: true }),
+      (view) => alive && setState({ view, failed: null }),
+      (e: unknown) => alive && setState({ view: null, failed: e instanceof ApiError && e.status === 503 ? e.message : HISTORY_UNREADABLE }),
     );
     return () => {
       alive = false;
     };
-  }, [activity, rev]);
+  }, [activity, rev, tries]);
 
-  return state;
+  const reload = useCallback(() => {
+    setState((s) => ({ ...s, failed: null }));
+    setTries((n) => n + 1);
+  }, []);
+
+  return { ...state, reload };
 }

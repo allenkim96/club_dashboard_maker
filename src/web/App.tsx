@@ -193,6 +193,8 @@ export function Editor(props: {
   const [clearPick, setClearPick] = useState(0);
   const logoVersion = useRef(Date.now());
   const [exporting, setExporting] = useState(false);
+  // 긴 이미지로 저장하면 버전이 남거나 딱지가 붙는다(문서의 rev는 그대로): 저장 창이 닫힐 때마다 버전 목록을 다시 읽게 한다.
+  const [exportsClosed, setExportsClosed] = useState(0);
   const saveButton = useRef<HTMLButtonElement>(null);
   // 필름 띠: 연 영상, 넣을 자리(null이면 맨 끝, 로고 앞), 컷을 바꿀 연속 컷 블록(있으면 넣지 않고 바꾼다).
   const [film, setFilm] = useState<Film | null>(null);
@@ -540,6 +542,7 @@ export function Editor(props: {
           ctx={ctx}
           onClose={() => {
             setExporting(false);
+            setExportsClosed((n) => n + 1);
             saveButton.current?.focus();
           }}
         />
@@ -615,7 +618,7 @@ export function Editor(props: {
               />
             )}
             {versionsOpen && story !== null && (
-              <VersionPanel activity={activity} rev={story.rev} selected={viewing?.info.id ?? null} onSelect={pickVersion} onClose={closeVersions} />
+              <VersionPanel activity={activity} rev={story.rev} refresh={exportsClosed} selected={viewing?.info.id ?? null} onSelect={pickVersion} onClose={closeVersions} />
             )}
             {notice && <p className="stage-notice float" role="status">{notice}</p>}
           </div>
