@@ -1,24 +1,16 @@
-import { execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { afterAll, expect, test, vi } from 'vitest';
 import { runFfmpeg, stopAllFfmpeg, VideoError } from '../../src/core/ffmpeg';
 import { buildApp } from '../../src/server/app';
 import { STOP_SIGNALS, stopOnSignals } from '../../src/server/main';
 import { makeVideo } from '../helpers/video';
+import { ffmpegProcessesUsing } from '../helpers/processes';
 
 // 이 파일은 ffmpeg을 "영영 닫는다": 같은 모듈을 쓰는 다른 테스트 파일과 섞이지 않게 따로 둔다(vitest는 파일마다 모듈을 새로 읽는다).
-const execFileP = promisify(execFile);
 let tmp: string | undefined;
-
-async function ffmpegProcessesUsing(marker: string): Promise<string[]> {
-  const { stdout } = await execFileP('powershell.exe', ['-NoProfile', '-Command',
-    `Get-CimInstance Win32_Process -Filter "Name='ffmpeg.exe'" | ForEach-Object { $_.CommandLine }`], { encoding: 'utf8' });
-  return stdout.split(/\r?\n/).filter((l) => l.includes(marker));
-}
 
 /** process 대신 받는 것: 신호를 듣고 exit을 부른다. */
 function fakeProcess() {
