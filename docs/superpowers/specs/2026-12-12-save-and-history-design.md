@@ -48,7 +48,7 @@
 | setGifRange | 움짤 구간 바꿈 |
 | insertText | 글 넣음 |
 | updateText | 글 고침 |
-| removeBlock | 사진 묶음 지움 / 글 지움 / 연속 컷 지움 / 움짤 지움 / 로고 지움 |
+| removeBlock | 사진 묶음 지움 / 글 지움 / 연속 컷 지움 / 움짤 지움 / 로고 지움(로고는 옛 문서에만 있다. 로고를 넣는 기능은 없어졌다) |
 | moveBlock | 순서 바꿈 |
 | removePhoto | 사진 뺌 |
 | setLayout | 배치를 {배치}로 바꿈 / 으로 바꿈(조사는 서버가 맞춘다: "배치를 한 줄로 바꿈", "배치를 격자로 바꿈") |
@@ -59,7 +59,7 @@
 | addLabel | 사진 위 글자 넣음 |
 | updateLabel | 사진 위 글자 고침 |
 | removeLabel | 사진 위 글자 지움 |
-| addLogo | 로고 넣음 |
+| addLogo | 로고 넣음(옛 문서에만 있다. 로고를 넣는 기능은 없어졌고 도구는 더 이상 addLogo를 보내지 않는다) |
 | setTitleText | 활동 제목 고침 |
 | (자유 배치) setItemBox 등 | 사진 자리·크기 바꿈 |
 | 버전으로 되돌리기 | {M월 D일 HH:mm} 버전으로 되돌림 |
