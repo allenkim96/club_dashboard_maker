@@ -106,7 +106,7 @@ describe('ExportDialog', () => {
 
   test('warns when jpg exceeds 65535 height', async () => {
     const user = userEvent.setup();
-    vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan({ height: 70_000 }));
+    vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan({ height: 70_000, parts: [{ kind: 'image', height: 70_000, blockIds: ['t1'] }] }));
     open();
     const jpg = await screen.findByRole('button', { name: /^JPG/ });
     const notice = 'JPG는 자동으로 여러 장으로 나뉩니다';
@@ -122,7 +122,7 @@ describe('ExportDialog', () => {
 
   test('no jpg notice when the image fits in one jpg', async () => {
     const user = userEvent.setup();
-    vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan({ height: 65_535 }));
+    vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan({ height: 65_535, parts: [{ kind: 'image', height: 65_535, blockIds: ['t1'] }] }));
     open();
     await user.click(await screen.findByRole('button', { name: /^JPG/ }));
     expect(screen.queryByText('JPG는 자동으로 여러 장으로 나뉩니다')).toBeNull();
@@ -381,6 +381,27 @@ describe('ExportDialog with gifs', () => {
     expect(rows('저장한 파일')).toEqual([['1', '이미지', `${ACTIVITY}-1.png`], ['2', '움짤', `${ACTIVITY}-2.gif`], ['3', '이미지', `${ACTIVITY}-3.png`]]);
     expect(screen.queryByText(/화면의 조각은/)).toBeNull(); // 화면과 같은 수
     expect(screen.queryByText(/예전에 저장한 파일/)).toBeNull();
+  });
+
+  test('the JPG notice looks at each image file, not at all images together', async () => {
+    const user = userEvent.setup();
+    const tallParts = (a: number, b: number) => plan({
+      height: a + b,
+      parts: [
+        { kind: 'image', height: a, blockIds: ['t1'] },
+        { kind: 'gif', blockId: 'g1', width: 360, height: 640, bytes: Math.round(3.2 * MB) },
+        { kind: 'image', height: b, blockIds: ['t2'] },
+      ],
+    });
+    vi.spyOn(api, 'exportPrepare').mockResolvedValue(tallParts(40_000, 40_000));
+    openGif();
+    await user.click(await screen.findByRole('button', { name: /^JPG/ }));
+    expect(screen.queryByText('JPG는 자동으로 여러 장으로 나뉩니다')).toBeNull(); // 합은 80,000이지만 파일마다 65,535 아래
+    cleanup();
+    vi.spyOn(api, 'exportPrepare').mockResolvedValue(tallParts(1_000, 70_000));
+    openGif();
+    await user.click(await screen.findByRole('button', { name: /^JPG/ }));
+    expect(screen.getByText('JPG는 자동으로 여러 장으로 나뉩니다')).toBeTruthy();
   });
 
   test('a gif save names the single image saved earlier that is still in the folder', async () => {

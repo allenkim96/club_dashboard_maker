@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { applyCommand, CommandError, CommandSchema, type Command } from '../../src/core/commands';
 import {
   emptyStory, StorySchema, type GifBlock, type PhotoItem, type PhotosBlock, type SequenceBlock, type Story, type TextBlock,
@@ -281,6 +281,15 @@ describe('sequence block', () => {
       const s = applyCommand(withLogo, { type: 'insertSequence', at: 1, video: vid, cuts: Array.from({ length: ok }, (_, i) => cut(i * 0.1)) }, ids());
       expect(sq(s, 1).cuts).toHaveLength(ok);
     }
+  });
+
+  test('setSequenceCuts with the same cuts in another order keeps every id and makes none', () => {
+    const base = withSequence();
+    const before = sq(base, 1);
+    const newId = vi.fn(() => 'never');
+    const s = applyCommand(base, { type: 'setSequenceCuts', blockId: before.id, cuts: [...before.cuts].reverse().map((c) => ({ src: c.src, t: c.t })) }, newId);
+    expect(sq(s, 1).cuts).toEqual(before.cuts);
+    expect(newId).not.toHaveBeenCalled();
   });
 
   test('setSequenceCuts keeps ids of cuts that stay, and the title', () => {

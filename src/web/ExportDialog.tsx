@@ -146,7 +146,8 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
 
   const close = () => dialog.current?.close();
   const staleNote = staleSentence(stale);
-  const jpgSplits = plan !== null && format === 'jpg' && !split && plan.height > JPG_MAX_HEIGHT;
+  // JPG 한계는 파일 하나의 높이다: 움짤로 나뉜 이미지 파일마다 본다.
+  const jpgSplits = plan !== null && format === 'jpg' && !split && plan.parts.some((p) => p.kind === 'image' && p.height > JPG_MAX_HEIGHT);
   const showOptions = plan !== null && phase !== 'preparing' && phase !== 'saved';
   // 화면의 조각 수와 저장할(저장한) 파일 수가 다르면 까닭을 말한다.
   const fileCount = phase === 'saved' ? files.length : plan?.parts.length ?? 0;

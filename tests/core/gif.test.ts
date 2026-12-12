@@ -13,7 +13,7 @@ import {
 } from '../../src/core/gif';
 import { gifsDir, resolveAsset, type Roots } from '../../src/core/paths';
 import type { AssetRef } from '../../src/core/types';
-import { openVideo } from '../../src/core/video';
+import { openVideo, previewFrame } from '../../src/core/video';
 import { frameIndexOf, makeVideo, type FixtureVideo } from '../helpers/video';
 
 const execFileP = promisify(execFile);
@@ -407,3 +407,30 @@ test('a gif run removes temp entries an earlier run left more than an hour ago, 
   expect(await fs.readdir(path.dirname(elsewhere))).toContain('.tmp-999-elsewhere');
   for (const p of [fresh, oldOther, elsewhere]) await fs.rm(p, { force: true });
 });
+
+test('gifs over [0, n] and ending on the last frame start and end on the picked frames', async () => {
+  const s = await openVideo(resolveAsset(markedRef, roots));
+  const last = s.frameCount - 1; // 89
+  const fromStart = await inspect(resolveAsset((await makeGif(roots, markedRef, 0, 30, 1)).src, roots));
+  expect(fromStart.frames).toEqual(range(0, 30, 2));
+  const toEnd = await inspect(resolveAsset((await makeGif(roots, markedRef, last - 30, last, 1)).src, roots));
+  expect(toEnd.frames).toEqual(range(last - 30, last, 2));
+  const slowEnd = await inspect(resolveAsset((await makeGif(roots, markedRef, last - 14, last, 0.5)).src, roots));
+  expect(slowEnd.frames).toEqual(range(last - 14, last, 1));
+}, 60_000);
+
+test('a 60 fps source gives a gif whose frames are the preview frames of the range, first and last included', async () => {
+  const v: FixtureVideo = { name: '표식 60fps.mp4', width: 180, height: 320, frames: 120, fps: 60, mark: true, draw: (i) => ({ box: { x: 10 + i, y: 100, w: 40, h: 40 } }) };
+  await makeVideo(clips(), v);
+  const r = ref(v.name);
+  const abs = resolveAsset(r, roots);
+  const last = (await openVideo(abs)).frameCount - 1;
+  expect(last).toBe(59);
+  for (const [from, to] of [[0, 20], [last - 20, last]] as const) {
+    const info = await inspect(resolveAsset((await makeGif(roots, r, from, to, 1)).src, roots));
+    const preview = await Promise.all(range(from, to, 2).map(async (f) => frameIndexOf(await previewFrame(abs, f))));
+    expect(info.frames, `${from}-${to}`).toEqual(preview);
+    expect(info.frames[0], `${from}-${to} starts on the picked frame`).toBe(await frameIndexOf(await previewFrame(abs, from)));
+    expect(info.frames.at(-1), `${from}-${to} ends on the picked frame`).toBe(await frameIndexOf(await previewFrame(abs, to)));
+  }
+}, 120_000);

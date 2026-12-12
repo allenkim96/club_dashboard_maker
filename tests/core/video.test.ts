@@ -530,3 +530,28 @@ test('a cut run removes temp entries an earlier run left more than an hour ago, 
   await fs.rm(fresh, { recursive: true, force: true });
   await fs.rm(oldOther, { force: true });
 });
+
+test('cuts at the first and the last frame are the frames the preview shows, for 60 and 25 fps sources too', async () => {
+  for (const fps of [60, 25]) {
+    const v: FixtureVideo = { name: `표식 ${fps}fps.mp4`, width: 180, height: 320, frames: 2 * fps, fps, mark: true, draw: () => ({}) };
+    await makeVideo(path.join(roots.activityDir, CLIPS), v);
+    const r: AssetRef = { root: 'activity', path: `${CLIPS}/${v.name}` };
+    const abs = resolveAsset(r, roots);
+    const sheet = await openVideo(abs);
+    expect(sheet.frameCount, `${fps} fps`).toBe(60); // 2초는 미리보기 기준(초당 30장) 60프레임
+    const last = sheet.frameCount - 1;
+    const cuts = await extractCuts(roots, r, [0, last]);
+    const shown = [await frameIndexOf(await previewFrame(abs, 0)), await frameIndexOf(await previewFrame(abs, last))];
+    const saved = await Promise.all(cuts.map(async (c) => frameIndexOf(await fs.readFile(resolveAsset(c.src, roots)))));
+    expect(saved, `${fps} fps`).toEqual(shown);
+    expect(shown[0], `${fps} fps`).toBe(0);
+    expect(shown[1]! / fps, `${fps} fps: the last cut is at the end of the clip`).toBeGreaterThan(1.9);
+    expect(cuts.map((c) => c.t)).toEqual([0, 1.967]);
+  }
+}, 120_000);
+
+test('a 30 fps source: cuts at frame 0 and at the last frame hold exactly those frames', async () => {
+  const s = await openVideo(markedFile);
+  const cuts = await extractCuts(roots, markedRef, [0, s.frameCount - 1]);
+  expect(await Promise.all(cuts.map(async (c) => frameIndexOf(await fs.readFile(resolveAsset(c.src, roots)))))).toEqual([0, 89]);
+});

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { GIF_FPS, estimateGifBytes, gifFrames, gifSize, type GifFile, type GifSpeed } from '../core/gifRules';
+import { GIF_FPS, GIF_MIN_SECONDS, estimateGifBytes, gifFrames, gifSize, type GifFile, type GifSpeed } from '../core/gifRules';
 import type { AssetInfo } from '../core/library';
 import type { CutFile, VideoSheet } from '../core/video';
 import { api, ApiError } from './api';
@@ -13,6 +13,10 @@ import { reducedMotion } from './motion';
 
 const MIN_CUTS = 4;
 const CUT_RULE = '연속 컷은 4~6컷입니다.';
+/** 영상이 너무 짧아 그 쪽을 만들 수 없을 때(서버의 규칙과 같다: 연속 컷 4프레임, 움짤 0.5초). */
+const CUTS_TOO_SHORT = '이 영상은 너무 짧아 연속 컷 4컷을 고를 수 없습니다. 더 긴 영상을 고르세요.';
+const GIF_TOO_SHORT = '이 영상은 0.5초보다 짧아 움짤을 만들 수 없습니다. 0.5초보다 긴 영상을 고르세요.';
+const MODE_NOTE_ID = { cuts: 'film-cuts-off', gif: 'film-gif-off' } as const;
 /** 필름 띠 한 칸의 높이(app.css의 .film-frames와 같다). 칸의 폭은 영상 비율을 따른다. */
 const FRAME_HEIGHT = 72;
 /** 띠 위 컷 번호표(끌 손잡이)의 폭. 가까운 컷의 번호표는 이만큼씩 벌려 놓고 가는 선으로 제자리를 가리킨다. */
@@ -33,10 +37,14 @@ type Drag = { pointerId: number; startFrame: number } & ({ kind: 'marker'; index
 
 const sentence = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 
-/** 후보가 없으면(움직임이 없는 영상) 영상 전체에 다섯 개를 고르게 놓는다. */
+/**
+ * 처음 컷 표시. 받은 컷(컷 바꾸기)이 영상 안에 모두 있으면 그것, 하나라도 영상 끝을 넘으면(더 짧은 영상으로 바뀌었다) 후보.
+ * 후보가 없으면(움직임이 없는 영상) 영상 전체에 다섯 개를 고르게 놓는다.
+ */
 function firstMarkers(sheet: VideoSheet, initial?: number[]): number[] {
-  const inside = (list: number[]) => [...new Set(list.filter((f) => Number.isInteger(f) && f >= 0 && f < sheet.frameCount))].sort((a, b) => a - b);
-  const given = inside(initial ?? sheet.candidates);
+  const fits = (f: number) => Number.isInteger(f) && f >= 0 && f < sheet.frameCount;
+  const inside = (list: number[]) => [...new Set(list.filter(fits))].sort((a, b) => a - b);
+  const given = inside(initial !== undefined && initial.every(fits) ? initial : sheet.candidates);
   if (given.length > 0) return given.slice(0, MAX_MARKERS);
   const n = Math.min(5, sheet.frameCount);
   return inside(Array.from({ length: n }, (_, k) => Math.floor(((k + 0.5) * sheet.frameCount) / n)));
@@ -109,7 +117,9 @@ export function FilmStrip(props: {
         setSheet(s);
         setMarkers(firstMarkers(s, start.frames));
         setChosen(0);
-        setRange(start.range ? { from: start.range.from, to: start.range.to } : startRange(s.candidates, s.frameCount, s.fps));
+        // 받은 구간(구간 바꾸기)이 영상 끝을 넘으면(더 짧은 영상으로 바뀌었다) 처음 제안하는 구간으로 연다.
+        const kept = start.range !== undefined && start.range.from >= 0 && start.range.from < start.range.to && start.range.to <= s.frameCount - 1;
+        setRange(kept ? { from: start.range!.from, to: start.range!.to } : startRange(s.candidates, s.frameCount, s.fps));
         start.onSheet?.(s);
       },
       (e: unknown) => alive.current && setLoadError(sentence(e, '영상을 펼치지 못했습니다. 닫고 다시 열어 보세요.')),
@@ -134,6 +144,11 @@ export function FilmStrip(props: {
   const fc = sheet?.frameCount ?? 0;
   const fps = sheet?.fps ?? 30;
   const loop = useMemo(() => gifFrames(range.from, range.to, speed), [range.from, range.to, speed]);
+  // 영상이 너무 짧으면 그 쪽은 고를 수 없다(서버가 받지 않는 것을 내밀지 않는다).
+  const possible = { cuts: fc >= MIN_CUTS, gif: fc >= Math.ceil(GIF_MIN_SECONDS * fps) };
+  const tooShort = { cuts: CUTS_TOO_SHORT, gif: GIF_TOO_SHORT };
+  // 움직임 선은 시트가 바뀔 때만 다시 만든다(손을 움직일 때마다 프레임 수만큼 잇지 않는다).
+  const motionLine = useMemo(() => sheet?.motion.map((m, i) => `${i + 0.5},${(100 - m * 92).toFixed(1)}`).join(' ') ?? '', [sheet]);
 
   // 되풀이 미리 보기: 움짤 파일과 같은 프레임을 같은 빠르기(초당 15장)로. 구간이나 속도가 바뀌면 처음부터.
   useEffect(() => {
@@ -290,7 +305,7 @@ export function FilmStrip(props: {
   }
 
   async function submit() {
-    if (working || sheet === null) return;
+    if (working || sheet === null || !possible[mode]) return;
     if (mode === 'cuts') {
       if (markers.length < MIN_CUTS) return;
       begin('cuts');
@@ -358,6 +373,10 @@ export function FilmStrip(props: {
   const estimate = size ? estimateGifBytes(size.width, size.height, loop.length) : 0;
   const label = props.submitLabel ?? (mode === 'cuts' ? '연속 컷으로 넣기' : '움짤로 넣기');
   const tooFew = mode === 'cuts' && markers.length < MIN_CUTS;
+  const blocked = !possible[mode];
+  // 지금 쪽을 만들 수 없으면 그 까닭, 아니면(규칙 다음으로) 다른 쪽을 끈 까닭을 아래 줄에 적는다.
+  const other: Mode = mode === 'cuts' ? 'gif' : 'cuts';
+  const offNote: Mode | null = blocked ? mode : !possible[other] && !props.lockMode ? other : null;
   const step = sheet ? rulerStep(sheet.duration) : 1;
   const status = busy === 'gif' ? '움짤을 만드는 중입니다' : busy !== null ? '컷을 뽑는 중입니다' : null;
 
@@ -391,8 +410,19 @@ export function FilmStrip(props: {
         </h2>
         {sheet && !props.lockMode && (
           <div className="seg film-modes" role="group" aria-label="만들 것">
-            <button type="button" aria-pressed={mode === 'cuts'} disabled={working} onClick={() => setMode('cuts')}>연속 컷</button>
-            <button type="button" aria-pressed={mode === 'gif'} disabled={working} onClick={() => setMode('gif')}>움짤</button>
+            {(['cuts', 'gif'] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                aria-pressed={mode === m}
+                disabled={working || !possible[m]}
+                aria-describedby={offNote === m ? MODE_NOTE_ID[m] : undefined}
+                title={possible[m] ? undefined : tooShort[m]}
+                onClick={() => setMode(m)}
+              >
+                {m === 'cuts' ? '연속 컷' : '움짤'}
+              </button>
+            ))}
           </div>
         )}
         <button type="button" className="btn btn-ghost film-close" disabled={working} onClick={close}>
@@ -560,8 +590,8 @@ export function FilmStrip(props: {
 
             <div className="film-ruler" aria-hidden="true">
               <svg className="film-motion" viewBox={`0 0 ${Math.max(1, fc)} 100`} preserveAspectRatio="none">
-                <polygon points={`0,100 ${sheet.motion.map((m, i) => `${i + 0.5},${(100 - m * 92).toFixed(1)}`).join(' ')} ${fc},100`} />
-                <polyline points={sheet.motion.map((m, i) => `${i + 0.5},${(100 - m * 92).toFixed(1)}`).join(' ')} />
+                <polygon points={`0,100 ${motionLine} ${fc},100`} />
+                <polyline points={motionLine} />
               </svg>
               {Array.from({ length: Math.floor(sheet.duration) + 1 }, (_, s) => (
                 <span key={s} className={`film-tick${s % step === 0 ? ' is-major' : ''}`} style={{ left: pct(s * fps) }}>
@@ -595,11 +625,15 @@ export function FilmStrip(props: {
                 <p className="error-line" role="alert">{error}</p>
               ) : status !== null ? (
                 <p className="film-status" role="status">{status}</p>
+              ) : blocked && offNote !== null ? (
+                <p className="film-rule" id={MODE_NOTE_ID[offNote]}>{tooShort[offNote]}</p>
               ) : tooFew ? (
                 <p className="film-rule">{CUT_RULE}</p>
+              ) : offNote !== null ? (
+                <p className="film-rule" id={MODE_NOTE_ID[offNote]}>{tooShort[offNote]}</p>
               ) : null}
             </div>
-            <button type="button" className="btn btn-go film-submit" disabled={working || tooFew} onClick={() => void submit()}>
+            <button type="button" className="btn btn-go film-submit" disabled={working || tooFew || blocked} onClick={() => void submit()}>
               {label}
             </button>
           </footer>

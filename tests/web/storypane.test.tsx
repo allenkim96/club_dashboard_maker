@@ -527,6 +527,74 @@ describe('around the gap of a split paper', () => {
     });
   });
 
+  test('rejoining twice in quick succession keeps one set of temporary sheets, each moved once, and cleans up on time and on unmount', async () => {
+    vi.useFakeTimers();
+    // 블록의 자리(offset): 움짤이 있으면 아래 글이 움짤 아래(456), 없으면 위 글 바로 아래(128)
+    const realTop = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetTop')!;
+    const realHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
+    const hasGif = () => document.querySelector('.story > section[data-block-id="g1"]') !== null;
+    Object.defineProperty(HTMLElement.prototype, 'offsetTop', {
+      configurable: true,
+      get(this: HTMLElement) {
+        const id = this.matches('.story > section') ? this.dataset.blockId : undefined;
+        return id === 'g1' ? 128 : id === 't2' ? (hasGif() ? 456 : 128) : 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        const id = this.matches('.story > section') ? this.dataset.blockId : undefined;
+        return id === 'g1' ? 300 : id ? 100 : 0;
+      },
+    });
+    const moved: Element[] = [];
+    (HTMLElement.prototype as { animate?: unknown }).animate = function (this: HTMLElement) {
+      moved.push(this);
+      return { cancel: () => {}, finished: Promise.resolve() };
+    };
+    try {
+      const joined: Story = { ...split, rev: 4, blocks: split.blocks.filter((b) => b.type !== 'gif') };
+      const props = { ctx: gifCtx, selected: null, onSelect: vi.fn(), run: vi.fn(async () => {}) };
+      const { rerender, unmount } = render(<StoryPane story={split} {...props} />);
+      const box = () => document.querySelector('.paper-box')!;
+      const temps = () => [...document.querySelectorAll('.paper-sheet.is-joining')];
+
+      rerender(<StoryPane story={joined} {...props} />); // 움짤을 지웠다: 두 조각이 다시 붙는다
+      expect(temps()).toHaveLength(2);
+      expect(box().classList.contains('is-split')).toBe(true);
+      // 임시 종이는 붙는 움직임 한 번만 한다(같은 효과가 조각 움직임으로 또 돌지 않는다)
+      for (const t of temps()) expect(moved.filter((m) => m === t), 'first rejoin').toHaveLength(1);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      rerender(<StoryPane story={{ ...split, rev: 5 }} {...props} />); // 되돌리기: 다시 갈라졌다
+      rerender(<StoryPane story={{ ...joined, rev: 6 }} {...props} />); // 다시 지웠다: 두 번째로 붙는다
+      expect(temps()).toHaveLength(2); // 먼저 것은 치웠다
+      for (const t of temps()) expect(moved.filter((m) => m === t), 'second rejoin').toHaveLength(1);
+
+      // 첫 번째가 끝났을 시각: 두 번째가 아직 도는 중이므로 갈라진 모양을 그대로 둔다
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(box().classList.contains('is-split')).toBe(true);
+      expect(temps()).toHaveLength(2);
+      // 두 번째가 끝났다
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(box().classList.contains('is-split')).toBe(false);
+      expect(temps()).toHaveLength(0);
+
+      // 붙는 중에 화면을 닫으면 기다리던 정리를 함께 거둔다
+      rerender(<StoryPane story={{ ...split, rev: 7 }} {...props} />);
+      rerender(<StoryPane story={{ ...joined, rev: 8 }} {...props} />);
+      expect(temps()).toHaveLength(2);
+      const pending = vi.getTimerCount();
+      unmount();
+      expect(vi.getTimerCount()).toBe(pending - 1);
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, 'offsetTop', realTop);
+      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', realHeight);
+      delete (HTMLElement.prototype as { animate?: unknown }).animate;
+      vi.useRealTimers();
+    }
+  });
+
   test('a block under the floating zoom bar is brought into the free part of the stage', async () => {
     const wrap = document.createElement('div');
     wrap.className = 'stage-wrap';

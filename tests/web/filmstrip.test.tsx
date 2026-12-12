@@ -444,6 +444,78 @@ describe('FilmStrip', () => {
     expect(markers()).toEqual([10, 20, 30, 40]);
   });
 
+  test('a stored range past the end of a shorter replacement video falls back to the proposed range', async () => {
+    const short: VideoSheet = { ...SHEET, frameCount: 120, duration: 4, motion: new Array<number>(120).fill(0), candidates: [30, 45, 60, 75, 90] };
+    vi.spyOn(api, 'videoSheet').mockResolvedValue(short);
+    render(<FilmStrip activity={ACTIVITY} video={VIDEO} mode="gif" lockMode initialRange={{ from: 150, to: 250, speed: 0.5 }} submitLabel="구간 바꾸기" onSequence={vi.fn()} onGif={vi.fn()} onClose={vi.fn()} />);
+    await screen.findAllByRole('slider');
+    const proposed = initialRange(short.candidates, 120, 30);
+    expect(Number(marker(/^시작/).getAttribute('aria-valuenow'))).toBe(proposed.from);
+    expect(Number(marker(/^끝/).getAttribute('aria-valuenow'))).toBe(proposed.to);
+    expect(proposed.to).toBeLessThan(120);
+    expect(mainButton('느리게').getAttribute('aria-pressed')).toBe('true'); // 속도는 그대로
+    expect(mainButton('구간 바꾸기').disabled).toBe(false);
+  });
+
+  test('stored cuts past the end of a shorter replacement video fall back to the proposed cuts', async () => {
+    const short: VideoSheet = { ...SHEET, frameCount: 120, duration: 4, motion: new Array<number>(120).fill(0), candidates: [30, 45, 60, 75, 90] };
+    vi.spyOn(api, 'videoSheet').mockResolvedValue(short);
+    render(<FilmStrip activity={ACTIVITY} video={VIDEO} lockMode initialFrames={[10, 20, 200, 250]} submitLabel="컷 바꾸기" onSequence={vi.fn()} onGif={vi.fn()} onClose={vi.fn()} />);
+    await screen.findAllByRole('slider');
+    expect(markers()).toEqual([30, 45, 60, 75, 90]);
+    expect(mainButton('컷 바꾸기').disabled).toBe(false);
+  });
+
+  const GIF_TOO_SHORT = '이 영상은 0.5초보다 짧아 움짤을 만들 수 없습니다. 0.5초보다 긴 영상을 고르세요.';
+  const CUTS_TOO_SHORT = '이 영상은 너무 짧아 연속 컷 4컷을 고를 수 없습니다. 더 긴 영상을 고르세요.';
+  const tiny = (frameCount: number): VideoSheet => ({
+    ...SHEET, frameCount, duration: frameCount / 30, motion: new Array<number>(frameCount).fill(0), candidates: [],
+  });
+
+  test('a clip shorter than half a second offers 움짤 switched off, with the reason', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'videoSheet').mockResolvedValue(tiny(14));
+    render(<FilmStrip activity={ACTIVITY} video={VIDEO} onSequence={vi.fn()} onGif={vi.fn()} onClose={vi.fn()} />);
+    await screen.findAllByRole('slider');
+    const gifMode = mainButton('움짤');
+    expect(gifMode.disabled).toBe(true);
+    const note = screen.getByText(GIF_TOO_SHORT);
+    expect(gifMode.getAttribute('aria-describedby')).toBe(note.id);
+    await user.click(gifMode);
+    expect(mainButton('연속 컷').getAttribute('aria-pressed')).toBe('true');
+    expect(mainButton('연속 컷으로 넣기').disabled).toBe(false); // 연속 컷은 된다
+    cleanup();
+    vi.spyOn(api, 'videoSheet').mockResolvedValue(tiny(15)); // 꼭 0.5초면 된다
+    render(<FilmStrip activity={ACTIVITY} video={VIDEO} onSequence={vi.fn()} onGif={vi.fn()} onClose={vi.fn()} />);
+    await screen.findAllByRole('slider');
+    expect(mainButton('움짤').disabled).toBe(false);
+    expect(screen.queryByText(GIF_TOO_SHORT)).toBeNull();
+  });
+
+  test('a clip of fewer than four frames offers neither 연속 컷 nor 움짤, and says why', async () => {
+    vi.spyOn(api, 'videoSheet').mockResolvedValue(tiny(3));
+    render(<FilmStrip activity={ACTIVITY} video={VIDEO} onSequence={vi.fn()} onGif={vi.fn()} onClose={vi.fn()} />);
+    await screen.findAllByRole('slider');
+    expect(mainButton('연속 컷').disabled).toBe(true);
+    expect(mainButton('움짤').disabled).toBe(true);
+    expect(mainButton('연속 컷').getAttribute('aria-describedby')).toBe(screen.getByText(CUTS_TOO_SHORT).id);
+    expect(mainButton('연속 컷으로 넣기').disabled).toBe(true);
+    expect(screen.queryByText('연속 컷은 4~6컷입니다.')).toBeNull(); // 따를 수 없는 규칙 대신 까닭을 말한다
+  });
+
+  test('구간 바꾸기 on a clip too short for a gif keeps the button off and says why', async () => {
+    const onGif = vi.fn();
+    const make = vi.spyOn(api, 'makeGif');
+    vi.spyOn(api, 'videoSheet').mockResolvedValue(tiny(10));
+    render(<FilmStrip activity={ACTIVITY} video={VIDEO} mode="gif" lockMode initialRange={{ from: 20, to: 49, speed: 1 }} submitLabel="구간 바꾸기" onSequence={vi.fn()} onGif={onGif} onClose={vi.fn()} />);
+    await screen.findAllByRole('slider');
+    expect(screen.getByText(GIF_TOO_SHORT)).toBeTruthy();
+    expect(mainButton('구간 바꾸기').disabled).toBe(true);
+    fireEvent.click(mainButton('구간 바꾸기'));
+    expect(make).not.toHaveBeenCalled();
+    expect(onGif).not.toHaveBeenCalled();
+  });
+
   test('이 컷만 사진으로 넣기 appears only with its handler and extracts the chosen frame', async () => {
     const user = userEvent.setup();
     await open();

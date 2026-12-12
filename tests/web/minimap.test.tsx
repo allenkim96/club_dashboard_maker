@@ -87,10 +87,8 @@ describe('Minimap', () => {
       { kind: 'image' as const, number: 3, blockIds: ['t2'], top: 888, height: 100 },
     ];
     render(<Minimap story={split} ctx={gifCtx} total={988} view={{ top: 0, height: 600 }} onJump={vi.fn()} pieces={pieces} gap={62} />);
-    const k = 56 / 1200;
     // 조각 번호는 미니맵 칸에서 읽을 크기로 들어가지 않는다: 그리지 않고 틈, 움짤 띠, 개수 줄만 둔다
     expect(document.querySelectorAll('.minimap-piece')).toHaveLength(0);
-    void k;
     // 조각 사이에 틈: 미니맵 그림도 편집 화면과 같은 틈으로 그린다
     const picture = document.querySelector('.minimap-picture') as HTMLElement;
     expect(picture.classList.contains('pieces')).toBe(true);

@@ -14,7 +14,7 @@ import { listActivities, listAssets, listedVideoPath } from '../core/library';
 import { clubToolDir, outputDir, PathError, resolveAsset, type Roots } from '../core/paths';
 import { StoryStore, StoryVersionError } from '../core/store';
 import type { AssetRef } from '../core/types';
-import { extractCuts, openVideo, previewFrame, videoPoster } from '../core/video';
+import { extractCuts, openVideo, previewFrame, videoPoster, videoSheet } from '../core/video';
 
 const LOGO_LIMIT = 10 * 1024 * 1024;
 const PHOTO_EXT = new Set(['.jpg', '.jpeg', '.png', '.gif']);
@@ -365,7 +365,9 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     const q = parse(FrameQuery, req.query, VIDEO_REQUEST);
     const { abs } = await listedVideo(req, q.path);
     const { key, body } = await videoWork(req, abs, async () => {
-      const sheet = await openVideo(abs); // 아직 펼치지 않은 영상에 몰려온 요청은 한 번의 풀기를 함께 기다린다
+      // 이번 실행에서 펼친 영상이면 기억해 둔 시트를 쓴다(프레임마다 시트 파일을 다시 읽지 않는다).
+      // 아직 펼치지 않은 영상에 몰려온 요청은 openVideo의 한 번의 풀기를 함께 기다린다.
+      const sheet = await videoSheet(abs);
       return { key: sheet.key, body: await previewFrame(abs, Number(q.i)) };
     });
     return reply.type('image/jpeg').header('Cache-Control', q.k === key ? IMMUTABLE : 'private, no-cache').send(body);
@@ -478,7 +480,9 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     const { shots, missing, parts } = await shootStory(story, roots);
     const png = await composeParts(parts, story.width, 'preview', { format: 'png', maxHeight: null });
     const jpg = await composeParts(parts, story.width, 'preview', { format: 'jpg', maxHeight: null });
-    const sum = (files: { buffer: Buffer }[]) => files.reduce((n, f) => n + f.buffer.length, 0);
+    // 형식(PNG/JPG)에 따라 달라지는 이미지 파일만 센다: 움짤은 목록에 제 크기로 따로 적힌다.
+    const sum = (files: { name: string; buffer: Buffer }[]) =>
+      files.filter((f) => !f.name.toLowerCase().endsWith('.gif')).reduce((n, f) => n + f.buffer.length, 0);
     const token = randomBytes(16).toString('hex');
     prepared.set(token, {
       activityDir: roots.activityDir, width: story.width, title: story.title, parts, expires: Date.now() + TOKEN_TTL_MS,

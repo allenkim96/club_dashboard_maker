@@ -44,6 +44,7 @@ vi.mock('../../src/core/video', async (importOriginal) => {
   return {
     ...real,
     openVideo: wrap('openVideo', real.openVideo),
+    videoSheet: wrap('videoSheet', real.videoSheet),
     previewFrame: wrap('previewFrame', real.previewFrame),
     videoPoster: wrap('videoPoster', real.videoPoster),
     extractCuts: wrap('extractCuts', real.extractCuts),
@@ -301,6 +302,21 @@ describe('video routes', () => {
       expectNotCached(res, i); // 지금의 key로 불렀어도 오류는 오래 보관되지 않는다
     }
   }, 30_000);
+
+  test('frames of an opened video are served without opening it again for each frame', async () => {
+    const app = await newApp();
+    const sheet = (await app.inject({ url: `${base}/video/sheet?${q({ path: markedRel })}` })).json<VideoSheet>();
+    const calls: string[] = [];
+    videoCalls.before = (name) => { calls.push(name); };
+    for (const i of [0, 1, 2, 44, 89]) {
+      const res = await app.inject({ url: `${base}/video/frame?${q({ path: markedRel, i: String(i), k: sheet.key })}` });
+      expect(res.statusCode).toBe(200);
+      expect(res.headers['cache-control']).toBe(IMMUTABLE);
+      expect(await frameIndexOf(res.rawPayload)).toBe(i);
+    }
+    expect(calls.filter((c) => c === 'openVideo')).toEqual([]);
+    expect(calls.filter((c) => c === 'previewFrame')).toHaveLength(5);
+  });
 
   test('a video that vanishes mid-request is 404; an unexpected failure is a general 500 and logged', async () => {
     const name = '사라짐 vanish.mp4';

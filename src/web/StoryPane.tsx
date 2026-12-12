@@ -309,10 +309,22 @@ export function StoryPane(props: {
    * 갈라진 종이가 한 장으로 돌아갈 때: 잠깐 갈라진 모양(투명한 종이 틀, 투명한 이야기)으로 두고, 옛 이미지 조각마다 임시 종이를
    * 옛 자리에서 새 자리로 옮겨 틈을 닫는다. 끝나면 임시 종이를 치우고 한 장의 종이로 돌아간다.
    */
+  // 지금 도는 다시 붙기의 끝맺음(임시 종이 치우기와 그 타이머). 다음 다시 붙기와 화면을 닫을 때 먼저 거둔다.
+  const joining = useRef<{ timer: number; temps: HTMLElement[] } | null>(null);
+  const dropJoining = () => {
+    const j = joining.current;
+    if (!j) return;
+    window.clearTimeout(j.timer);
+    j.temps.forEach((el) => el.remove());
+    joining.current = null;
+  };
+  useEffect(() => dropJoining, []);
+
   function rejoin(images: { blockIds: string[]; box: Box }[]) {
     const box = root.current?.querySelector<HTMLElement>('.paper-box');
     const paperEl = paper.current;
     if (!box || !paperEl || typeof box.animate !== 'function') return;
+    dropJoining(); // 앞선 다시 붙기가 아직 돌면 그 임시 종이를 치우고, 그 타이머가 이번 모양을 일찍 거두지 않게 한다
     const temps: HTMLElement[] = [];
     for (const sh of images) {
       const now = unionOf(geo, sh.blockIds);
@@ -336,14 +348,16 @@ export function StoryPane(props: {
     }
     box.classList.add('is-split');
     paperEl.classList.add('pieces');
-    window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
       temps.forEach((el) => el.remove());
+      joining.current = null;
       // 그 사이 다시 갈라졌으면(움짤을 되돌렸으면) React가 정한 모양을 그대로 둔다
       if (!lastSheets.current.split) {
         box.classList.remove('is-split');
         paperEl.classList.remove('pieces');
       }
     }, SPLIT_MS);
+    joining.current = { timer, temps };
   }
 
   // ---------- 자리가 바뀐 블록과 사진은 옛 자리에서 새 자리로 미끄러진다(배치 바꾸기, 옮기기, 지우기) ----------
@@ -364,7 +378,8 @@ export function StoryPane(props: {
     // 종이 조각: 옛 블록 자리를 덮던 모양에서 지금 모양으로(움짤을 넣으면 갈라져 벌어지고, 지우면 다시 붙는다).
     // 배율을 바꾼 것은 움직이지 않는다(틈의 크기만 바뀌었다).
     if (!zoomed) {
-      for (const el of root.current?.querySelectorAll<HTMLElement>('.paper-sheet') ?? []) {
+      // 다시 붙기의 임시 종이(.is-joining)는 제 움직임이 있다: 여기서 또 움직이지 않는다.
+      for (const el of root.current?.querySelectorAll<HTMLElement>('.paper-sheet:not(.is-joining)') ?? []) {
         const ids = (el.dataset.blocks ?? '').split(' ');
         const was = unionOf(before, ids);
         const now = unionOf(geo, ids);

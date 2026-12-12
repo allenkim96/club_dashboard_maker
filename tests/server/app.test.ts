@@ -606,7 +606,7 @@ describe('export', () => {
     // 빠진 움짤은 사진과 따로 알린다
     expect(info.missing).toEqual([]);
     expect(info.missingGifs).toEqual(['지워진 움짤.gif']);
-    expect(info.bytes.png).toBeGreaterThan(gif.length);
+    expect(info.bytes.png).toBeGreaterThan(0);
     // 저장될 파일 조각(올릴 순서): 이미지는 높이와 블록, 움짤은 파일 그대로의 크기와 바이트 수. 빠진 움짤은 조각이 아니다
     const story = (await app.inject({ url: `${base}/story` })).json() as { blocks: { id: string }[] };
     const [t1, g1, t2] = story.blocks.map((b) => b.id);
@@ -623,6 +623,9 @@ describe('export', () => {
     expect(files.map((f) => path.basename(f))).toEqual(['베르힐-1.png', '베르힐-2.gif', '베르힐-3.png']);
     expect(files.every((f) => path.dirname(f) === path.join(c.roots.activityDir, '등록'))).toBe(true);
     expect((await fs.readFile(files[1]!)).equals(gif)).toBe(true);
+    // 형식 단추의 크기는 그 형식으로 저장되는 이미지 파일만 센다(움짤은 목록에 제 크기로 따로 적힌다)
+    const imageBytes = (await Promise.all([files[0]!, files[2]!].map((f) => fs.stat(f)))).reduce((n, st) => n + st.size, 0);
+    expect(info.bytes.png).toBe(imageBytes);
     expect((await sharp(files[0]!).metadata()).format).toBe('png');
     expect((await app.inject({ url: `${base}/story` })).json().exports).toEqual(['베르힐-1.png', '베르힐-2.gif', '베르힐-3.png']);
   }, 60_000);
