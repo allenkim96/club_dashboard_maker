@@ -426,3 +426,167 @@ export function guidesOn(box: Box, guides: Guides, width: number): Guides {
   return { x: guides.x !== null && onX(guides.x) ? guides.x : null, y: guides.y !== null && onY(guides.y) ? guides.y : null };
 }
 
+// ---------- 크기 바꾸기(설계 7.4, 7.5) ----------
+
+/** 크기 손잡이: 네 변(n 위, s 아래, e 오른쪽, w 왼쪽)과 네 모서리. 모서리는 두 글자의 두 가장자리를 맡는다. */
+export type Handle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+type Side = 'l' | 'r' | 't' | 'b';
+/** 칸의 네 가장자리 좌표 */
+type Edges = Record<Side, number>;
+
+const edgesOf = (b: Box): Edges => ({ l: b.x, r: b.x + b.w, t: b.y, b: b.y + b.h });
+const boxOf = (e: Edges): Box => ({ x: e.l, y: e.t, w: e.r - e.l, h: e.b - e.t });
+const HANDLE_LETTER: Record<Side, string> = { l: 'w', r: 'e', t: 'n', b: 's' };
+/** 손잡이가 그 가장자리를 맡는가 */
+const owns = (handle: Handle, side: Side) => handle.includes(HANDLE_LETTER[side]);
+
+/** 시작 칸에서 손잡이가 맡은 가장자리만 (dx, dy) 이야기 px 옮긴 칸: 화면의 손잡이 끌기가 resizeStep에 주는 want(설계 7.4). */
+export function pullEdges(start: Box, handle: Handle, dx: number, dy: number): Box {
+  const e = edgesOf(start);
+  if (owns(handle, 'l')) e.l += dx;
+  if (owns(handle, 'r')) e.r += dx;
+  if (owns(handle, 't')) e.t += dy;
+  if (owns(handle, 'b')) e.b += dy;
+  return boxOf(e);
+}
+
+/** 손잡이가 맡은 가장자리는 want의 가장자리 좌표로, 맡지 않은 것은 current의 것으로 읽는다(설계 7.4). */
+function readWant(current: Box, handle: Handle, want: Box): Edges {
+  const c = edgesOf(current);
+  const w = edgesOf(want);
+  return { l: owns(handle, 'l') ? w.l : c.l, r: owns(handle, 'r') ? w.r : c.r, t: owns(handle, 't') ? w.t : c.t, b: owns(handle, 'b') ? w.b : c.b };
+}
+
+/** 읽은 칸의 폭·높이 가운데 start와 견주어 더 많이 달라진 쪽(같으면 폭). */
+function leadOf(start: Box, read: Edges): 'x' | 'y' {
+  const dw = Math.abs(read.r - read.l - start.w) / start.w;
+  const dh = Math.abs(read.b - read.t - start.h) / start.h;
+  return dh > dw ? 'y' : 'x';
+}
+
+/** 비율을 지킬 때 크기를 정하는 쪽(설계 7.4의 1): 포인터가 더 많이 간 쪽. start: 끌기를 시작할 때의 칸. 화면은 이 축만 맞춘다(snapResize의 lead). */
+export function resizeLead(start: Box, handle: Handle, want: Box): 'x' | 'y' {
+  return leadOf(start, readWant(start, handle, want));
+}
+
+/** v를 [lo, hi]로 자른다. 수가 아니거나 범위가 비면 keep(지금 값) 그대로. */
+function clampOr(v: number, lo: number, hi: number, keep: number): number {
+  if (!Number.isFinite(v) || lo > hi) return keep;
+  return Math.min(hi, Math.max(lo, v));
+}
+
+/**
+ * 가장자리 하나를 지금 값에서 to까지 옮겨 본다(moveStep의 slide와 같은 생각): 비어 있으면 to, 막히면 그 사이에서 다른 칸의 가장자리에 딱 붙는
+ * 빈 자리 가운데 to에 가장 가까운 것, 없으면 그대로. 오른쪽·아래 가장자리는 이웃의 왼쪽·위에, 왼쪽·위 가장자리는 이웃의 오른쪽·아래에 붙는다.
+ */
+function slideEdge(others: Box[], e: Edges, side: Side, to: number): Edges {
+  const from = e[side];
+  if (to === from) return e;
+  const at = (v: number): Edges => ({ ...e, [side]: v });
+  const clear = (x: Edges) => {
+    const b = boxOf(x);
+    return !others.some((o) => hits(o, b));
+  };
+  if (clear(at(to))) return at(to);
+  const lo = Math.min(from, to);
+  const hi = Math.max(from, to);
+  let best: number | null = null;
+  for (const o of others) {
+    const oe = edgesOf(o);
+    const v = side === 'r' ? oe.l : side === 'b' ? oe.t : side === 'l' ? oe.r : oe.b;
+    if (v < lo || v > hi || !clear(at(v))) continue;
+    if (best === null || Math.abs(to - v) < Math.abs(to - best)) best = v;
+  }
+  return best === null ? e : at(best);
+}
+
+type ResizeOpts = { min: { w: number; h: number }; maxBottom: number; keepRatio?: number; start?: Box };
+
+/**
+ * 크기 바꾸기 한 걸음(설계 7.4). current는 지금까지 받아들인 칸. want에서는 손잡이가 맡은 가장자리만 가장자리 좌표로 읽는다(왼쪽 want.x,
+ * 오른쪽 want.x + want.w, 위 want.y, 아래 want.y + want.h). 맡지 않은 가장자리(맞은편)는 want에 무엇이 있든 움직이지 않는다.
+ * 한계: 왼쪽 0, 오른쪽 width, 위 0, 아래 opts.maxBottom(= max(20000, 시작할 때 묶음 높이)). 변은 opts.min(= min(80, 시작 크기))보다 짧아지지 않는다.
+ * 비율 없이: 가장자리마다 바라는 값(반올림, 한계와 min 안)으로 옮겨 보고 막히면 이웃의 가장자리에 딱 붙어 멈춘다. 가로, 그 결과에서 세로를
+ * 더 움직이지 않을 때까지 되풀이한다(moveStep처럼: 결과를 current로 다시 넣고 같은 want를 주면 같은 값이다).
+ * keepRatio는 모서리 손잡이에서만 본다(설계 7.4의 비율을 지킬 때. 이끄는 쪽은 opts.start와 견준다. 없으면 current).
+ * others와 current가 겹치지 않고 current가 한계와 min 안이면 결과도 그렇다. 정수 px.
+ */
+export function resizeStep(others: Box[], current: Box, handle: Handle, want: Box, width: number, opts: ResizeOpts): Box {
+  const read = readWant(current, handle, want);
+  const k = opts.keepRatio;
+  if (k !== undefined && k > 0 && Number.isFinite(k) && handle.length === 2) return ratioStep(others, current, handle, read, width, opts, k);
+  const c = edgesOf(current);
+  const { min, maxBottom } = opts;
+  const target: Edges = {
+    l: owns(handle, 'l') ? clampOr(Math.round(read.l), 0, c.r - min.w, c.l) : c.l,
+    r: owns(handle, 'r') ? clampOr(Math.round(read.r), c.l + min.w, width, c.r) : c.r,
+    t: owns(handle, 't') ? clampOr(Math.round(read.t), 0, c.b - min.h, c.t) : c.t,
+    b: owns(handle, 'b') ? clampOr(Math.round(read.b), c.t + min.h, maxBottom, c.b) : c.b,
+  };
+  let cur = c;
+  for (;;) {
+    let next = cur;
+    for (const side of ['l', 'r', 't', 'b'] as const) next = slideEdge(others, next, side, target[side]);
+    if (next.l === cur.l && next.r === cur.r && next.t === cur.t && next.b === cur.b) return boxOf(cur);
+    cur = next;
+  }
+}
+
+/**
+ * 비율을 지키는 걸음(설계 7.4): 이끄는 쪽이 바라는 폭 W를 정한다(폭이면 읽은 폭, 높이면 읽은 높이 × k). 맞은편 모서리에 붙은
+ * w = floor(W), h = floor(w / k) 칸 가운데 min 이상·한계 안·겹치지 않는 가장 큰 것(W 이하). 내림이라 한계나 이웃을 1px도 넘지 않는다.
+ * W가 min을 채우는 가장 작은 폭보다 작으면 그 폭에서 멈춘다: 변 손잡이가 min에서 멈추는 것(예 6)과 같다(설계 9.9 "손잡이가 더 가지 않는다").
+ * 그런 칸이 하나도 없으면 current 그대로다.
+ */
+function ratioStep(others: Box[], current: Box, handle: Handle, read: Edges, width: number, opts: ResizeOpts, k: number): Box {
+  const c = edgesOf(current);
+  const W = leadOf(opts.start ?? current, read) === 'x' ? read.r - read.l : (read.b - read.t) * k;
+  // 맞은편 모서리(움직이지 않는다)와 그쪽으로 남은 자리
+  const left = owns(handle, 'l');
+  const up = owns(handle, 't');
+  const ax = left ? c.r : c.l;
+  const ay = up ? c.b : c.t;
+  const roomX = left ? ax : width - ax;
+  const roomY = up ? ay : opts.maxBottom - ay;
+  const hOf = (w: number) => Math.floor(w / k + 1e-9); // 1e-9: 450.00000000000006 같은 나눗셈 끝수를 내림이 깎지 않게
+  let lo = Math.max(opts.min.w, Math.ceil(opts.min.h * k - 1e-9)); // min을 채우는 가장 작은 폭
+  while (hOf(lo) < opts.min.h) lo++;
+  const clear = (b: Box) => !others.some((o) => hits(o, b));
+  for (let w = Math.min(Math.max(Math.floor(W + 1e-9), lo), roomX); w >= lo; w--) {
+    const h = hOf(w);
+    if (h > roomY) continue;
+    const box = { x: left ? ax - w : ax, y: up ? ay - h : ay, w, h };
+    if (clear(box)) return box;
+  }
+  return current;
+}
+
+/**
+ * 크기를 바꿀 때의 맞춤(설계 7.5): 손잡이가 움직이는 가장자리만 붙는다. 가로는 묶음의 0, width, 가운데 round(width / 2)와 다른 사진들의
+ * 왼쪽·오른쪽 가장자리에, 세로는 0과 다른 사진들의 위·아래 가장자리에(snapMove와 같은 붙는 곳). 축마다 tol 안의 가장 가까운 하나(같은 거리면 앞의 것).
+ * 붙어서 변이 min보다 짧아지면 그것에는 붙지 않는다. lead(비율을 지킬 때 이끄는 쪽)가 있으면 그 축만, 없으면 손잡이가 맡은 가장자리 모두.
+ * box는 맞추기 전의 want다: 붙은 가장자리만 바꾸고(정수 px) 나머지는 받은 값 그대로 둔다. tol은 화면 6px에 해당하는 이야기 px(6 / 배율).
+ */
+export function snapResize(
+  others: Box[], box: Box, handle: Handle, width: number, tol: number, min: { w: number; h: number }, lead?: 'x' | 'y',
+): { box: Box; guides: Guides } {
+  const e = edgesOf(box);
+  const xs = [0, width, Math.round(width / 2), ...others.flatMap((o) => [o.x, o.x + o.w])];
+  const ys = [0, ...others.flatMap((o) => [o.y, o.y + o.h])];
+  const line = (l: number) => l;
+  let gx: Snap | null = null;
+  let gy: Snap | null = null;
+  if (lead !== 'y') {
+    if (owns(handle, 'r')) gx = nearest(null, e.r, xs, tol, line, (v) => v - e.l >= min.w);
+    else if (owns(handle, 'l')) gx = nearest(null, e.l, xs, tol, line, (v) => e.r - v >= min.w);
+  }
+  if (lead !== 'x') {
+    if (owns(handle, 'b')) gy = nearest(null, e.b, ys, tol, line, (v) => v - e.t >= min.h);
+    else if (owns(handle, 't')) gy = nearest(null, e.t, ys, tol, line, (v) => e.b - v >= min.h);
+  }
+  let out = box;
+  if (gx) out = owns(handle, 'r') ? { ...out, w: gx.v - e.l } : { ...out, x: gx.v, w: e.r - gx.v };
+  if (gy) out = owns(handle, 'b') ? { ...out, h: gy.v - e.t } : { ...out, y: gy.v, h: e.b - gy.v };
+  return { box: out, guides: { x: gx?.line ?? null, y: gy?.line ?? null } };
+}
+

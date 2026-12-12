@@ -1737,6 +1737,93 @@ ol {
   pointer-events: none;
 }
 
+/*
+ * 고른 사진의 크기 손잡이(자유 배치 설계 9.3). 글자의 모서리 손잡이(.label-grip)와 한 식구: 종이 바탕, 파란 1.5px 테두리, 12px.
+ * 모서리는 동그라미, 변은 그 변을 따라 누운 알약이라 어느 쪽으로 끄는지가 모양에 있다. 손잡이 밖의 층은 포인터를 지나보낸다(사진 끌기).
+ * 보이는 크기는 작아도 잡는 곳은 사방 5px 넓다(::before). 고른 것의 테두리처럼 키로 옮기면 따라가고, 끄는 동안은 바로 따라온다.
+ */
+.photo-handles {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  transition: left 160ms var(--ease-out), top 160ms var(--ease-out), width 160ms var(--ease-out), height 160ms var(--ease-out);
+}
+.paper-box.is-moving .photo-handles {
+  transition: none;
+}
+.photo-handle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin: -6px;
+  padding: 0;
+  border: 1.5px solid var(--pick);
+  border-radius: 50%;
+  background: var(--paper);
+  cursor: var(--cursor);
+  pointer-events: auto;
+  touch-action: none;
+  animation: pop-in 180ms cubic-bezier(0.3, 1.5, 0.5, 1) both;
+}
+.photo-handle::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+}
+.photo-handle.is-n,
+.photo-handle.is-s {
+  width: 26px;
+  margin: -6px -13px;
+  border-radius: 6px;
+}
+.photo-handle.is-e,
+.photo-handle.is-w {
+  height: 26px;
+  margin: -13px -6px;
+  border-radius: 6px;
+}
+.photo-handle.is-nw { left: 0; top: 0; }
+.photo-handle.is-n { left: 50%; top: 0; }
+.photo-handle.is-ne { left: 100%; top: 0; }
+.photo-handle.is-e { left: 100%; top: 50%; }
+.photo-handle.is-se { left: 100%; top: 100%; }
+.photo-handle.is-s { left: 50%; top: 100%; }
+.photo-handle.is-sw { left: 0; top: 100%; }
+.photo-handle.is-w { left: 0; top: 50%; }
+/* 가리키면, 그리고 끄는 동안 그 손잡이는 파랗게 차고 조금 커진다(누르는 동안 줄어드는 단추의 버릇은 쓰지 않는다) */
+.photo-handle:hover,
+.photo-handle.is-active,
+.photo-handle:active:not(:disabled) {
+  transform: scale(1.35);
+  background: var(--pick);
+}
+/* 크기를 바꾸는 동안은 작업 면 어디서든 그 손잡이의 커서(is-moving의 grabbing보다 뒤에 둔다) */
+.paper-box.is-resizing,
+.paper-box.is-resizing * {
+  cursor: var(--resize-cursor);
+}
+.paper-box.is-resizing .paper .label {
+  transition: none; /* 줄어드는 칸이 당기는 글자도 바로 따라온다 */
+}
+/* 끄는 동안 칸 아래 가운데의 크기(이야기 px). ⊕가 있던 자리이고, ⊕처럼 종이 바탕의 테두리로 사진과 떨어져 보인다 */
+.resize-size {
+  position: absolute;
+  z-index: 6;
+  margin-top: 10px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--pick);
+  box-shadow: 0 0 0 1.5px var(--paper);
+  color: var(--paper);
+  font-size: var(--fs-11);
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateX(-50%);
+  animation: fade-in var(--t-fast) ease both;
+}
+
 /* ---------- 도구 띠와 작은 판 ---------- */
 
 .toolbar-anchor {

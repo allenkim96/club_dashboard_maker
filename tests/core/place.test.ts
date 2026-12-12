@@ -7,6 +7,7 @@ import {
 import { cleanZoom, turnedBox } from "../../src/core/place";
 import { cropDrag, cropNudge, cropZoom, focusAfterDrag, focusAfterZoom } from '../../src/core/place';
 import { bundleBottom, bundleBoxes, guidesOn, moveStep, snapMove } from '../../src/core/place';
+import { pullEdges, resizeLead, resizeStep, snapResize, type Handle } from '../../src/core/place';
 import { applyCommand } from '../../src/core/commands';
 import { B, boxesOf, bundle, freeBundle, ids, photoItem, seeded, storyOf } from '../helpers/bundles';
 
@@ -361,6 +362,136 @@ describe('place: snapping while moving (설계 7.5)', () => {
     expect(guidesOn(B(301,401,200,200), g, 1200)).toEqual({ x: null, y: null });  // 막혀 다른 자리에서 멈췄다
     expect(guidesOn(B(500,0,201,100), { x: 600, y: null }, 1200)).toEqual({ x: 600, y: null }); // 홀수 폭의 가운데(600.5)
     expect(guidesOn(B(250,0,100,100), { x: 300, y: null }, 1200)).toEqual({ x: null, y: null }); // 가운데는 묶음 가운데에만
+  });
+});
+
+describe('place: resizing a photo (설계 7.4, 7.5)', () => {
+  const M = { min: { w: 80, h: 80 }, maxBottom: 20000 };
+  test('resizeStep: an edge handle stops flush at a neighbour (예 5)', () =>
+    expect(resizeStep([B(600,0,600,800)], B(0,0,400,800), 'e', B(0,0,650,800), 1200, M)).toEqual(B(0,0,600,800)));
+  test('resizeStep: the smallest side (예 6)', () => expect(resizeStep([], B(0,0,400,300), 'e', B(0,0,30,300), 1200, M)).toEqual(B(0,0,80,300)));
+  test('resizeStep: Shift on a corner keeps the ratio with floor (예 7)', () =>
+    expect(resizeStep([B(600,0,600,800)], B(0,0,400,300), 'se', B(0,0,800,300), 1200, { ...M, keepRatio: 4 / 3 })).toEqual(B(0,0,600,450)));
+  test('resizeStep: the opposite edge never moves; an edge handle ignores the other axis of want', () => {
+    expect(resizeStep([], B(400,300,400,300), 'nw', B(350,250,450,350), 1200, M)).toEqual(B(350,250,450,350));
+    expect(resizeStep([], B(0,0,400,300), 's', B(50,50,900,500), 1200, M)).toEqual(B(0,0,400,550));   // 's'는 want의 아래 가장자리 50 + 500만 읽는다
+  });
+  test('resizeStep: a side that starts under 80 may stay but not shrink', () =>
+    expect(resizeStep([], B(0,0,26,260), 'e', B(0,0,10,260), 1200, { min: { w: 26, h: 80 }, maxBottom: 20000 })).toEqual(B(0,0,26,260)));
+
+  test('resizeStep: the limits are 0, the width and maxBottom', () => {
+    expect(resizeStep([], B(100,100,400,300), 'nw', B(-50,-40,700,500), 1200, M)).toEqual(B(0,0,500,400));
+    expect(resizeStep([], B(1000,0,100,100), 'e', B(1000,0,900,100), 1200, M)).toEqual(B(1000,0,200,100));
+    expect(resizeStep([], B(0,19800,100,100), 's', B(0,19800,100,900), 1200, M)).toEqual(B(0,19800,100,200));
+    // 이미 20000보다 긴 묶음(얼린 템플릿)에서는 시작할 때의 묶음 높이까지(maxBottom을 부르는 쪽이 정한다)
+    expect(resizeStep([], B(0,25000,100,100), 's', B(0,25000,100,900), 1200, { ...M, maxBottom: 25300 })).toEqual(B(0,25000,100,300));
+  });
+
+  test('resizeStep with keepRatio: the axis the pointer went further on leads; the box keeps the opposite corner', () => {
+    // 높이가 이끈다(150 / 300 > 20 / 400): W = 450 × 4/3 = 600
+    expect(resizeStep([], B(0,0,400,300), 'se', B(0,0,420,450), 1200, { ...M, keepRatio: 4 / 3 })).toEqual(B(0,0,600,450));
+    // 왼쪽 위를 끌면 오른쪽 아래 모서리가 그대로다
+    expect(resizeStep([], B(400,300,400,300), 'nw', B(200,300,600,300), 1200, { ...M, keepRatio: 4 / 3 })).toEqual(B(200,150,600,450));
+    // 이끄는 쪽은 start와 견준다(current가 아니라): 시작 400×300에서 폭은 +100(0.25), 높이는 +30(0.1) → 폭이 이끈다
+    expect(resizeStep([], B(0,0,480,360), 'se', B(0,0,500,330), 1200, { ...M, keepRatio: 4 / 3, start: B(0,0,400,300) })).toEqual(B(0,0,500,375));
+    // 위의 한계(0)에 닿으면 그 안의 가장 큰 칸: 534 × 3/4 = 400.5 → 400(내림), 535는 401이라 넘는다
+    expect(resizeStep([], B(400,100,400,300), 'ne', B(400,100,800,300), 1200, { ...M, keepRatio: 4 / 3 })).toEqual(B(400,0,534,400));
+    // Shift는 변 손잡이에서는 아무 일도 하지 않는다
+    expect(resizeStep([], B(0,0,400,300), 'e', B(0,0,600,300), 1200, { ...M, keepRatio: 4 / 3 })).toEqual(B(0,0,600,300));
+  });
+
+  test('resizeStep with keepRatio: shrinking past the smallest side stops at the smallest box that keeps the ratio', () => {
+    // 설계 9.9 "크기를 80px 아래로 줄이려 한다 → 손잡이가 더 가지 않는다"와 7.4의 예 6(가장자리를 80에서 멈춘다)처럼, 바라는 W가 min을 채우는 가장
+    // 작은 W보다 작으면 그 W에서 멈춘다(설계 7.4의 3은 "바라는 W 이하"의 칸만 말한다. 그대로 읽으면 current에 남아 빠르게 끈 손잡이가 min 앞에서 선다)
+    expect(resizeStep([], B(0,0,400,300), 'se', B(0,0,10,10), 1200, { ...M, keepRatio: 4 / 3 })).toEqual(B(0,0,107,80));
+    // 왼쪽 위를 끌어도 같다: 오른쪽 아래 모서리(460, 360)에 붙은 107×80
+    expect(resizeStep([B(0,0,50,50)], B(60,60,400,300), 'nw', B(400,300,60,60), 1200, { ...M, keepRatio: 4 / 3 })).toEqual(B(353,280,107,80));
+    // 그 가장 작은 칸도 놓을 수 없으면(지금 칸보다 넓어 이웃에 겹친다) current 그대로다
+    expect(resizeStep([B(100,0,50,50)], B(0,0,90,300), 'se', B(0,0,10,10), 1200, { ...M, keepRatio: 4 / 3, start: B(0,0,400,300) })).toEqual(B(0,0,90,300));
+  });
+
+  test('pullEdges moves only the edges the handle owns; resizeLead is the axis the pointer went further on (a tie goes to the width)', () => {
+    const s = B(100,100,400,300);
+    expect(pullEdges(s, 'e', 50, 70)).toEqual(B(100,100,450,300));
+    expect(pullEdges(s, 's', 50, 70)).toEqual(B(100,100,400,370));
+    expect(pullEdges(s, 'nw', -20, -10)).toEqual(B(80,90,420,310));
+    expect(pullEdges(s, 'sw', 30, 30)).toEqual(B(130,100,370,330));
+    expect(resizeLead(s, 'se', pullEdges(s, 'se', 40, 20))).toBe('x');
+    expect(resizeLead(s, 'se', pullEdges(s, 'se', 40, 30))).toBe('x'); // 0.1과 0.1: 폭
+    expect(resizeLead(s, 'se', pullEdges(s, 'se', 40, 31))).toBe('y');
+    expect(resizeLead(s, 'nw', pullEdges(s, 'nw', 0, -60))).toBe('y');
+  });
+
+  test('resizeStep on 300 random cases, with and without keepRatio: inside the limits, at least min, no overlap, idempotent', () => {
+    const rnd = seeded(4);
+    const int = (lo: number, hi: number) => lo + Math.floor(rnd() * (hi - lo));
+    const handles: Handle[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
+    let free = 0;
+    let kept = 0;
+    for (let n = 0; n < 300; n++) {
+      const count = int(0, 5);
+      // 마지막 칸이 크기를 바꾸는 사진이다. repairBoxes를 지나 서로 겹치지 않는다. 80보다 작은 변도 나온다
+      const all = repairBoxes(Array.from({ length: count + 1 }, () => B(int(0, 1100), int(0, 1500), int(20, 700), int(20, 700))), 1200);
+      const current = all[count]!;
+      const others = all.slice(0, count);
+      const handle = handles[int(0, 8)]!;
+      const want = pullEdges(current, handle, -800 + rnd() * 1600, -800 + rnd() * 1600);
+      const keepRatio = rnd() < 0.5 ? current.w / current.h : undefined;
+      const opts = { min: { w: Math.min(MIN_SIDE, current.w), h: Math.min(MIN_SIDE, current.h) }, maxBottom: Math.max(MAX_BUNDLE_HEIGHT, bundleBottom(all)), keepRatio, start: current };
+      const out = resizeStep(others, current, handle, want, 1200, opts);
+      const seen = JSON.stringify({ others, current, handle, want, opts, out });
+      for (const k of ['x', 'y', 'w', 'h'] as const) expect(Number.isInteger(out[k]), seen).toBe(true);
+      expect(out.x, seen).toBeGreaterThanOrEqual(0);
+      expect(out.x + out.w, seen).toBeLessThanOrEqual(1200);
+      expect(out.y, seen).toBeGreaterThanOrEqual(0);
+      expect(out.y + out.h, seen).toBeLessThanOrEqual(opts.maxBottom);
+      expect(out.w, seen).toBeGreaterThanOrEqual(opts.min.w);
+      expect(out.h, seen).toBeGreaterThanOrEqual(opts.min.h);
+      for (const o of others) expect(hits(o, out), seen).toBe(false);
+      // 맡지 않은 가장자리(맞은편)는 움직이지 않는다
+      if (!handle.includes('w')) expect(out.x, seen).toBe(current.x);
+      if (!handle.includes('e')) expect(out.x + out.w, seen).toBe(current.x + current.w);
+      if (!handle.includes('n')) expect(out.y, seen).toBe(current.y);
+      if (!handle.includes('s')) expect(out.y + out.h, seen).toBe(current.y + current.h);
+      expect(resizeStep(others, out, handle, want, 1200, opts), seen).toEqual(out);
+      if (keepRatio !== undefined && handle.length === 2) {
+        // 비율: 바뀐 칸은 h = floor(w / keepRatio)
+        if (out.w !== current.w || out.h !== current.h) {
+          kept++;
+          expect(out.h, seen).toBe(Math.floor(out.w / keepRatio + 1e-9));
+        }
+        continue;
+      }
+      // 비율 없이: 가장자리를 한계와 min 안으로 자른 칸과, 가로를 먼저 옮긴 칸이 모두 비어 있으면 그리로 간다(설계 7.4)
+      const r0 = current.x + current.w;
+      const b0 = current.y + current.h;
+      const l = handle.includes('w') ? Math.min(r0 - opts.min.w, Math.max(0, Math.round(want.x))) : current.x;
+      const r = handle.includes('e') ? Math.min(1200, Math.max(current.x + opts.min.w, Math.round(want.x + want.w))) : r0;
+      const t = handle.includes('n') ? Math.min(b0 - opts.min.h, Math.max(0, Math.round(want.y))) : current.y;
+      const b = handle.includes('s') ? Math.min(opts.maxBottom, Math.max(current.y + opts.min.h, Math.round(want.y + want.h))) : b0;
+      const clear = (box: typeof current) => !others.some((o) => hits(o, box));
+      const target = B(l, t, r - l, b - t);
+      if (clear(B(l, current.y, r - l, current.h)) && clear(target)) {
+        free++;
+        expect(out, seen).toEqual(target);
+      }
+    }
+    expect(free).toBeGreaterThan(30); // 빈 자리로 가는 경우도 충분히 보았다
+    expect(kept).toBeGreaterThan(30); // 비율을 지켜 바뀐 경우도
+  });
+
+  test('snapResize: only the moving edge snaps, the bundle centre counts (예 8-2), and never below min', () => {
+    expect(snapResize([], B(0,0,596,300), 'e', 1200, 6, { w: 80, h: 80 })).toEqual({ box: B(0,0,600,300), guides: { x: 600, y: null } });
+    expect(snapResize([B(0,400,82,100)], B(0,0,84,300), 'e', 1200, 6, { w: 84, h: 80 }).box.w).toBe(84);     // 82에 붙으면 min보다 짧다
+    expect(snapResize([], B(0,0,596,297), 'se', 1200, 6, { w: 80, h: 80 }, 'y').box).toEqual(B(0,0,596,297)); // 이끄는 쪽이 세로면 가로는 붙지 않는다
+  });
+
+  test('snapResize: a left or top edge snaps to the other photos\' edges; the fixed edges stay', () => {
+    expect(snapResize([B(0,0,300,300)], B(304,303,200,200), 'nw', 1200, 6, { w: 80, h: 80 })).toEqual({ box: B(300,300,204,203), guides: { x: 300, y: 300 } });
+    // 가로가 이끌면 위 가장자리는 붙지 않는다
+    expect(snapResize([B(0,0,300,300)], B(304,303,200,200), 'nw', 1200, 6, { w: 80, h: 80 }, 'x')).toEqual({ box: B(300,303,204,200), guides: { x: 300, y: null } });
+    // 변 손잡이 'n'은 가로를 보지 않는다: 왼쪽 304는 그대로
+    expect(snapResize([B(0,0,300,300)], B(304,296,200,200), 'n', 1200, 6, { w: 80, h: 80 })).toEqual({ box: B(304,300,200,196), guides: { x: null, y: 300 } });
   });
 });
 

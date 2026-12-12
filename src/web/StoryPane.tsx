@@ -3,6 +3,7 @@ import type { PhotoInput } from '../core/arrange';
 import { applyCommand, type Aspects, type Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
 import { bundleBottom, bundleBoxes, cleanZoom, cropNudge, cropZoom, guidesOn, moveStep, snapMove, swapChangesOrder, zoomOf, type Guides } from '../core/place';
+import { MAX_BUNDLE_HEIGHT, MIN_SIDE, pullEdges, resizeLead, resizeStep, snapResize, type Handle } from '../core/place';
 import type { AssetRef, Block, GifBlock, Label, PhotoItem, PhotosBlock, SequenceBlock, Story, Turn } from '../core/types';
 import { assetAspect, assetKey, StoryView, type RenderCtx } from '../render/StoryView';
 import { DRAG_TYPE, VIDEO_DRAG_TYPE } from './AssetPane';
@@ -15,6 +16,7 @@ import { clampLabelCenter, LabelLayer } from './LabelLayer';
 import { barPosition, TILT } from './fields';
 import { EASE_OUT, flyPhoto, reducedMotion, slideFrom } from './motion';
 import { DRAG_PX, dragMaxY, SNAP_PX, swapMate } from './photoDrag';
+import { HANDLE_CURSOR, PhotoHandles } from './PhotoHandles';
 import { formatBytes, piecesOf, unsavedIn, type Piece } from './pieces';
 import { Toolbar } from './Toolbar';
 
@@ -93,9 +95,16 @@ type MoveView = {
   blockId: string; itemId: string; origin: { x: number; y: number }; height: number; guides: Guides;
   /** 맞바꿀 짝의 칸(묶음 안 이야기 px). 있으면 끄는 사진은 시작 자리로 돌아가 흐려지고 이 칸에 틀이 뜬다(설계 9.12) */
   mate: Box | null;
+  /** 크기 손잡이로 끄는 중이면 그 손잡이(커서)와 지금 칸(묶음 안 이야기 px, 칸 아래에 크기를 적는다, 설계 9.3) */
+  resize: { handle: Handle; box: Box } | null;
 };
 /**
- * 누른 사진 하나의 끌기. 값은 모두 이야기 px(묶음 안), down·last만 화면(client) px.
+ * 크기 손잡이로 끄는 것(설계 7.4, 9.3): 손잡이, 변의 한계 min(80, 시작 크기), 아래 끝의 한계 max(20000, 시작할 때 묶음 높이),
+ * 그 사진의 글자들과 잰 크기(줄인 칸 밖으로 나가는 글자를 안으로 당겨 같은 명령에 싣는다).
+ */
+type ResizeDrag = { handle: Handle; min: { w: number; h: number }; maxBottom: number; labels: Label[]; sizes: Record<string, { w: number; h: number }> };
+/**
+ * 누른 사진 하나의 끌기: 옮기기(설계 9.1) 또는 크기 손잡이(resize, 설계 9.3). 값은 모두 이야기 px(묶음 안), down·last만 화면(client) px.
  * 계획(Task 14)의 이름과의 짝: x0·y0 → down(누른 화면 점; 이야기 px로는 p0), startHeight → maxY(= dragMaxY(시작 때 묶음 높이, h)로
  * 미리 셈한 값; 시작 때 칸들은 boxes), guides → 이 안에 두지 않고 화면에 그릴 MoveView.guides에 둔다.
  */
@@ -115,7 +124,9 @@ type PhotoDrag = {
   down: { x: number; y: number };
   /** 누른 점(종이 위 이야기 px) */
   p0: { x: number; y: number };
-  last: { x: number; y: number; alt: boolean };
+  last: { x: number; y: number; alt: boolean; shift: boolean };
+  /** 크기 손잡이로 끄는 것이면 그 값. 문턱이 없고(움직이는 대로 따라온다) 맞바꾸기가 없다 */
+  resize: ResizeDrag | null;
   /** 지금까지 받아들인 자리 */
   current: Box;
   /** 얹어 둔 명령(시작 자리면 null). 맞바꿀 짝이 있으면 swapPhotos, 없으면 setItemBox */
@@ -1032,17 +1043,24 @@ export function StoryPane(props: {
     return { x: (clientX - (r?.left ?? 0)) / k, y: (clientY - (r?.top ?? 0)) / k };
   }
 
-  /** 포인터가 (clientX, clientY)에 있다: 바라는 자리 → 맞춤(Alt면 건너뛴다) → moveStep. 4px 안쪽은 아직 누르기다. */
-  function stepPhotoDrag(d: PhotoDrag, clientX: number, clientY: number, alt: boolean) {
-    d.last = { x: clientX, y: clientY, alt };
+  /**
+   * 포인터가 (clientX, clientY)에 있다: 바라는 자리 → 맞춤(Alt면 건너뛴다) → moveStep(크기 손잡이면 stepResize). 옮기기는 4px 안쪽이 아직
+   * 누르기다. 크기 손잡이는 문턱이 없다.
+   */
+  function stepPhotoDrag(d: PhotoDrag, clientX: number, clientY: number, alt: boolean, shift: boolean) {
+    d.last = { x: clientX, y: clientY, alt, shift };
     if (!d.moved) {
-      if (Math.hypot(clientX - d.down.x, clientY - d.down.y) <= DRAG_PX) return;
+      if (Math.hypot(clientX - d.down.x, clientY - d.down.y) <= (d.resize ? 0 : DRAG_PX)) return;
       d.moved = true;
       // 모아 둔 값(화살표·휠)이 있으면 먼저 보낸다: 끄는 미리 보기가 그것을 덮어 가리지 않게
       if (nudge.current) void flushPending().catch(() => {});
     }
     const p = storyPoint(clientX, clientY);
     const k = scaleNow.current > 0 ? scaleNow.current : 1;
+    if (d.resize) {
+      stepResize(d, d.resize, p, k, alt, shift);
+      return;
+    }
     const want = { ...d.start, x: d.start.x + p.x - d.p0.x, y: d.start.y + p.y - d.p0.y };
     const snapped = alt ? { box: want, guides: NO_GUIDES } : snapMove(d.others, want, d.width, SNAP_PX / k);
     const next = moveStep(d.others, d.current, snapped.box, d.width, { maxY: d.maxY });
@@ -1071,7 +1089,38 @@ export function StoryPane(props: {
     const mate = mateIndex === null ? null : d.boxes[mateIndex]!;
     setMoving((v) => (v && v.guides.x === guides.x && v.guides.y === guides.y && v.height === height && v.mate === mate
       ? v
-      : { blockId: d.blockId, itemId: d.itemId, origin: d.origin, height, guides, mate }));
+      : { blockId: d.blockId, itemId: d.itemId, origin: d.origin, height, guides, mate, resize: null }));
+  }
+
+  /**
+   * 크기 손잡이의 한 걸음(설계 7.4, 7.5, 9.3): 시작 칸에서 손잡이의 가장자리만 간 거리(이야기 px)만큼 옮긴 칸 → 맞춤(Alt면 건너뛴다.
+   * Shift로 비율을 지키면 이끄는 쪽만) → resizeStep. 줄인 칸 밖으로 나가는 글자는 clampLabelCenter로 당긴 자리를 같은 명령에 싣는다(미리 보기도).
+   */
+  function stepResize(d: PhotoDrag, r: ResizeDrag, p: { x: number; y: number }, k: number, alt: boolean, shift: boolean) {
+    const want = pullEdges(d.start, r.handle, p.x - d.p0.x, p.y - d.p0.y);
+    const keepRatio = shift && r.handle.length === 2 ? d.start.w / d.start.h : undefined; // Shift는 변 손잡이에서 아무 일도 하지 않는다
+    const lead = keepRatio === undefined ? undefined : resizeLead(d.start, r.handle, want);
+    const snapped = alt ? { box: want, guides: NO_GUIDES } : snapResize(d.others, want, r.handle, d.width, SNAP_PX / k, r.min, lead);
+    const next = resizeStep(d.others, d.current, r.handle, snapped.box, d.width, { min: r.min, maxBottom: r.maxBottom, keepRatio, start: d.start });
+    d.current = next;
+    const was = d.cmd; // 같은 칸이면 그 객체를 그대로 둔다: 포인터가 움직일 때마다 미리 보기를 다시 얹지 않게
+    if (sameBox(next, d.start)) d.cmd = null;
+    else if (was?.type !== 'setItemBox' || !sameBox(was.box, next)) {
+      const labels = r.labels.flatMap((l) => {
+        const at = clampLabelCenter({ x: l.x, y: l.y }, r.sizes[l.id] ?? { w: 0, h: 0 }, l.rotate, { w: next.w, h: next.h });
+        return at.x === l.x && at.y === l.y ? [] : [{ id: l.id, ...at }];
+      });
+      d.cmd = { type: 'setItemBox', blockId: d.blockId, itemId: d.itemId, box: next, aspects: d.aspects, ...(labels.length > 0 ? { labels } : {}) };
+    }
+    if (d.cmd !== d.shown) {
+      d.shown = d.cmd;
+      setDragPreview(d.cmd);
+    }
+    const guides = guidesOn(next, snapped.guides, d.width);
+    const height = bundleBottom([...d.others, next]);
+    setMoving((v) => (v?.resize && v.guides.x === guides.x && v.guides.y === guides.y && v.height === height && sameBox(v.resize.box, next)
+      ? v
+      : { blockId: d.blockId, itemId: d.itemId, origin: d.origin, height, guides, mate: null, resize: { handle: r.handle, box: next } }));
   }
 
   /** 작업 면의 위·아래 끝 가까이에 있으면 굴리며 따라간다(블록 손잡이와 같은 값). 끝에 닿아 더 굴러가지 않으면 멈춘다. */
@@ -1087,7 +1136,7 @@ export function StoryPane(props: {
       const before = stage.scrollTop;
       stage.scrollTop += step;
       if (stage.scrollTop === before) return;
-      stepPhotoDrag(d, d.last.x, d.last.y, d.last.alt);
+      stepPhotoDrag(d, d.last.x, d.last.y, d.last.alt, d.last.shift);
       d.frame = requestAnimationFrame(tick);
     };
     d.frame = requestAnimationFrame(tick);
@@ -1161,25 +1210,21 @@ export function StoryPane(props: {
     if (!commit) swallowClick(d.pointerId);
   }
 
-  /** 사진 묶음의 사진(고르지 않은 것도, 그 위의 글자를 눌러도)을 누르면 끌기를 준비한다. 고르기는 지금처럼 click(onPaperClick)이 한다. */
-  function startPhotoDrag(e: PointerEvent<HTMLDivElement>) {
-    if (e.button !== 0 || cropOn || photoDrag.current || !paper.current) return;
-    const figure = (e.target as Element).closest?.('section[data-block-type="photos"] > .photos > figure[data-item-id]') as HTMLElement | null;
-    const photosEl = figure?.parentElement;
-    const blockId = (figure?.closest('section[data-block-id]') as HTMLElement | null)?.dataset.blockId;
-    const itemId = figure?.dataset.itemId;
-    if (!figure || !photosEl || !blockId || !itemId || !editable.some((b) => b.id === blockId)) return;
-    // 보이는 묶음(답을 기다리는 값까지 얹은 것)에서 시작한다: 명령이 얼릴 칸과 같다(bundleBoxes)
+  /**
+   * 사진 하나의 끌기 값(옮기기와 크기 손잡이가 함께 쓴다). 보이는 묶음(답을 기다리는 값까지 얹은 것)에서 시작한다: 명령이 얼릴 칸과 같다
+   * (bundleBoxes). 고칠 수 있는 사진 묶음의 사진이 아니면 null.
+   */
+  function prepareDrag(blockId: string, itemId: string, photosEl: HTMLElement, e: PointerEvent<Element>): PhotoDrag | null {
+    if (!editable.some((b) => b.id === blockId)) return null;
     const shownBlock = display.blocks.find((b) => b.id === blockId);
     const docBlock = story.blocks.find((b) => b.id === blockId);
-    if (shownBlock?.type !== 'photos' || docBlock?.type !== 'photos' || !docBlock.items.some((it) => it.id === itemId)) return;
+    if (shownBlock?.type !== 'photos' || docBlock?.type !== 'photos' || !docBlock.items.some((it) => it.id === itemId)) return null;
     const index = shownBlock.items.findIndex((it) => it.id === itemId);
-    if (index < 0) return;
+    if (index < 0) return null;
     const boxes = bundleBoxes(shownBlock, aspectList(shownBlock, ctx.assets), story.width);
     const start = boxes[index]!;
-    const pointerId = e.pointerId;
-    const d: PhotoDrag = {
-      pointerId,
+    return {
+      pointerId: e.pointerId,
       blockId,
       itemId,
       ids: shownBlock.items.map((it) => it.id),
@@ -1192,7 +1237,8 @@ export function StoryPane(props: {
       origin: { x: photosEl.offsetLeft, y: photosEl.offsetTop },
       down: { x: e.clientX, y: e.clientY },
       p0: storyPoint(e.clientX, e.clientY),
-      last: { x: e.clientX, y: e.clientY, alt: e.altKey },
+      last: { x: e.clientX, y: e.clientY, alt: e.altKey, shift: e.shiftKey },
+      resize: null,
       current: start,
       cmd: null,
       shown: null,
@@ -1203,14 +1249,19 @@ export function StoryPane(props: {
       frame: null,
       stop: () => {},
     };
+  }
+
+  /** 끌기를 건다: 누른 요소(el)가 포인터를 붙잡고 window가 듣는다. 놓기·그만두기는 endPhotoDrag가, 듣기와 붙잡기를 거두는 것은 d.stop이 한다. */
+  function beginDrag(d: PhotoDrag, el: Element) {
+    const { pointerId } = d;
     const onMove = (ev: globalThis.PointerEvent) => {
       if (ev.pointerId !== pointerId || photoDrag.current !== d) return;
-      stepPhotoDrag(d, ev.clientX, ev.clientY, ev.altKey);
+      stepPhotoDrag(d, ev.clientX, ev.clientY, ev.altKey, ev.shiftKey);
       if (d.moved) scrollNearEdge(d);
     };
     const onUp = (ev: globalThis.PointerEvent) => {
       if (ev.pointerId !== pointerId || photoDrag.current !== d) return;
-      stepPhotoDrag(d, ev.clientX, ev.clientY, ev.altKey);
+      stepPhotoDrag(d, ev.clientX, ev.clientY, ev.altKey, ev.shiftKey);
       endPhotoDrag(d, true);
     };
     const onLost = (ev: globalThis.PointerEvent) => {
@@ -1225,13 +1276,18 @@ export function StoryPane(props: {
         endPhotoDrag(d, false);
         return;
       }
+      // 크기 손잡이를 끄는 동안 Shift를 누르고 떼면 포인터가 그대로여도 그 자리에서 비율을 지키고 놓는다
+      if (k.key === 'Shift') {
+        if (d.resize && d.moved) stepPhotoDrag(d, d.last.x, d.last.y, d.last.alt, k.type === 'keydown');
+        return;
+      }
       if (k.key !== 'Alt') return;
       // Windows의 Chrome에서 Alt를 떼면 초점이 브라우저 메뉴로 간다: 끄는 동안의 Alt는 맞춤 끄기로만 쓴다
       k.preventDefault();
-      if (d.moved) stepPhotoDrag(d, d.last.x, d.last.y, k.type === 'keydown');
+      if (d.moved) stepPhotoDrag(d, d.last.x, d.last.y, k.type === 'keydown', d.last.shift);
     };
     try {
-      figure.setPointerCapture(pointerId);
+      el.setPointerCapture(pointerId);
     } catch {
       // 붙잡지 못해도(가짜 포인터 따위) window가 듣는다
     }
@@ -1253,13 +1309,44 @@ export function StoryPane(props: {
       if (d.frame !== null) cancelAnimationFrame(d.frame);
       d.frame = null;
       try {
-        if (figure.hasPointerCapture?.(pointerId)) figure.releasePointerCapture(pointerId);
+        if (el.hasPointerCapture?.(pointerId)) el.releasePointerCapture(pointerId);
       } catch {
         // 이미 놓였다
       }
     };
     altGuard.current?.(); // 지난 끌기의 Alt 막기는 이 끌기가 이어 맡는다
     photoDrag.current = d;
+  }
+
+  /** 사진 묶음의 사진(고르지 않은 것도, 그 위의 글자를 눌러도)을 누르면 끌기를 준비한다. 고르기는 지금처럼 click(onPaperClick)이 한다. */
+  function startPhotoDrag(e: PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0 || cropOn || photoDrag.current || !paper.current) return;
+    const figure = (e.target as Element).closest?.('section[data-block-type="photos"] > .photos > figure[data-item-id]') as HTMLElement | null;
+    const photosEl = figure?.parentElement;
+    const blockId = (figure?.closest('section[data-block-id]') as HTMLElement | null)?.dataset.blockId;
+    const itemId = figure?.dataset.itemId;
+    if (!figure || !photosEl || !blockId || !itemId) return;
+    const d = prepareDrag(blockId, itemId, photosEl, e);
+    if (d) beginDrag(d, figure);
+  }
+
+  /** 고른 사진의 크기 손잡이를 누르면 크기 바꾸기를 건다(설계 9.3). 옮기기와 같은 뼈대이고 문턱이 없다. 자르는 동안에는 손잡이가 없다. */
+  function startResize(handle: Handle, e: PointerEvent<Element>) {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const sel = selected;
+    if (cropOn || photoDrag.current || !paper.current || !sel?.itemId) return;
+    const photosEl = paper.current.querySelector<HTMLElement>(`section[data-block-id="${CSS.escape(sel.blockId)}"] > .photos`);
+    const d = photosEl ? prepareDrag(sel.blockId, sel.itemId, photosEl, e) : null;
+    if (!d) return;
+    d.resize = {
+      handle,
+      min: { w: Math.min(MIN_SIDE, d.start.w), h: Math.min(MIN_SIDE, d.start.h) },
+      maxBottom: Math.max(MAX_BUNDLE_HEIGHT, bundleBottom(d.boxes)),
+      labels: d.block.items[d.index]!.labels,
+      sizes: geo.labels,
+    };
+    beginDrag(d, e.currentTarget);
   }
 
   // 끄는 묶음이 문서에서 바뀌면(다른 창, 되돌리기, 지우기) 끌기를 그만둔다. 끄는 묶음과 상관없는 변경과,
@@ -1402,7 +1489,9 @@ export function StoryPane(props: {
       let over: number | null = null;
       for (let i = 0; i < editable.length; i++) if (blockTops[i]! * scale <= y) over = i;
       if (over !== hover) setHover(over);
-      for (let i = 0; i < editable.length; i++) {
+      // 사진의 크기 손잡이를 가리키는 동안은 경계 위라도 넣기 자리를 드러내지 않는다(손잡이 옆에 단추가 뜨지 않게, 설계 9.3)
+      const onHandle = (e.target as Element).closest?.('.photo-handle');
+      for (let i = 0; i < editable.length && !onHandle; i++) {
         if (Math.abs(boundaryY(i) * scale - y) <= NEAR_PX) {
           hit = i;
           break;
@@ -1632,8 +1721,12 @@ export function StoryPane(props: {
           tags={split ? tags : undefined}
         />
         <div
-          className={`paper-box${drop !== null ? ' is-dragging' : ''}${live || wheeling ? ' is-live' : ''}${moving ? ' is-moving' : ''}${cropOn ? ' is-cropping' : ''}${split ? ' is-split' : ''}`}
-          style={{ width: `${paperW}px`, height: `${geo.total * s}px` }}
+          className={`paper-box${drop !== null ? ' is-dragging' : ''}${live || wheeling ? ' is-live' : ''}${moving ? ' is-moving' : ''}${moving?.resize ? ' is-resizing' : ''}${cropOn ? ' is-cropping' : ''}${split ? ' is-split' : ''}`}
+          style={{
+            width: `${paperW}px`,
+            height: `${geo.total * s}px`,
+            ...(moving?.resize ? { '--resize-cursor': HANDLE_CURSOR[moving.resize.handle] } as CSSProperties : {}),
+          }}
           onDragOver={(e) => over(e, targetAt(e))}
           onDragLeave={leave}
           onDrop={(e) => dropOn(e, targetAt(e))}
@@ -1725,7 +1818,23 @@ export function StoryPane(props: {
               }}
             />
           )}
-          {lines.x && <i className="guide guide-x" style={{ left: lines.x.left, top: lines.x.top, height: lines.x.height }} aria-hidden="true" />}
+          {/* 크기 손잡이: 사진째 고른 동안만(글자를 고르면 글자의 손잡이만, 자르는 동안에는 없다) */}
+          {!cropOn && docBlock && docItem && itemBox && selected?.labelId === undefined && (
+            <PhotoHandles key={docItem.id} rect={itemBox} scale={s} blockId={docBlock.id} active={moving?.resize?.handle} onStart={startResize} />
+          )}
+          {moving?.resize && (
+            <span
+              className="resize-size num"
+              style={{
+                left: `${(moving.origin.x + moving.resize.box.x + moving.resize.box.w / 2) * s}px`,
+                top: `${(moving.origin.y + moving.resize.box.y + moving.resize.box.h) * s}px`,
+              }}
+              aria-hidden="true"
+            >
+              {`${moving.resize.box.w} × ${moving.resize.box.h}`}
+            </span>
+          )}
+          {lines.x &&<i className="guide guide-x" style={{ left: lines.x.left, top: lines.x.top, height: lines.x.height }} aria-hidden="true" />}
           {lines.y && <i className="guide guide-y" style={{ left: lines.y.left, top: lines.y.top, width: lines.y.width }} aria-hidden="true" />}
 
           {editable.map((b, i) => (
@@ -1766,7 +1875,8 @@ export function StoryPane(props: {
               onCancel={() => setEntry(null)}
             />
           )}
-          {selected && selBox && entry === null && (
+          {/* ⊕는 블록을 골랐을 때만: 사진을 고르면 그 아래 변 손잡이를 덮지 않게(설계 9.3) */}
+          {selected && selected.itemId === undefined && selBox && entry === null && (
             <button
               type="button"
               className="add-below"
