@@ -458,8 +458,8 @@ export function Editor(props: {
           <span className="bar-place">{place}</span>
         </h1>
         {!fatal && (
-          <p className={`save-state${error ? ' is-error' : busy ? ' is-busy' : ''}`} role={error ? 'alert' : 'status'}>
-            {error ?? (busy ? '저장하는 중' : '모두 저장됨')}
+          <p className={`save-state${error ? ' is-error' : busy ? ' is-busy' : ''}`} role={error ? 'alert' : 'status'} title={error ?? undefined}>
+            <span className="save-text">{error ?? (busy ? '저장하는 중' : '모두 저장됨')}</span>
           </p>
         )}
         {!fatal && (
