@@ -1,6 +1,6 @@
-import { computeLayout } from './layout';
+import { computeLayout, pickLayout } from './layout';
 import type { Layout } from './layout';
-import type { Box, PhotoItem, PhotosBlock, Turn } from './types';
+import type { Box, LayoutKind, PhotoItem, PhotosBlock, Turn } from './types';
 
 /** 비율을 모르는 사진(읽지 못한 파일)의 비율. */
 export const MISSING_ASPECT = 4 / 3;
@@ -115,4 +115,38 @@ export function turnFrame(w: number, h: number, turn: Turn): { left: number; top
 export function turnedFocus(focus: { x: number; y: number }, turn: Turn): { x: number; y: number } {
   const [x, y] = turn === 90 ? [focus.y, 1 - focus.x] : turn === 180 ? [1 - focus.x, 1 - focus.y] : [1 - focus.y, focus.x];
   return { x: round4(x), y: round4(y) };
+}
+
+/**
+ * 새 사진들을 있는 칸들 아래에 놓는다: 새 사진끼리 computeLayout(aspects, 'auto', width)로 놓고(freezeRects),
+ * existing의 가장 아래 끝만큼 내린 뒤 repairBoxes([...existing, ...새 칸])을 지난 새 칸들만 돌려준다.
+ * aspects는 safeAspect와 turnedAspect를 지난 값(돌린 비율)이다.
+ */
+export function placeBelow(existing: Box[], aspects: number[], width: number): Box[] {
+  const bottom = existing.length === 0 ? 0 : Math.max(...existing.map((b) => b.y + b.h));
+  const fresh = freezeRects(computeLayout(aspects, 'auto', width), width).map((b) => ({ ...b, y: b.y + bottom }));
+  return repairBoxes([...existing, ...fresh], width).slice(existing.length);
+}
+
+/**
+ * 왼쪽 위에서 오른쪽 아래로 읽는 순서의 색인. 칸들을 (y, x, 색인) 순으로 늘어놓고, 줄에 들지 않은 첫 칸이 줄의 머리다:
+ * 위 끝이 머리의 y + h / 2보다 위인 칸이 모두 그 줄이다. 줄 안은 (x, 색인) 순이다.
+ */
+export function readingOrder(boxes: Box[]): number[] {
+  const left = boxes.map((_, i) => i).sort((a, b) => boxes[a]!.y - boxes[b]!.y || boxes[a]!.x - boxes[b]!.x || a - b);
+  const order: number[] = [];
+  while (left.length > 0) {
+    const head = boxes[left[0]!]!;
+    const mid = head.y + head.h / 2;
+    const row = left.filter((i) => boxes[i]!.y < mid).sort((a, b) => boxes[a]!.x - boxes[b]!.x || a - b);
+    order.push(...row);
+    for (const i of row) left.splice(left.indexOf(i), 1);
+  }
+  return order;
+}
+
+/** 템플릿 묶음이 실제로 그려지는 템플릿. 'auto'면 돌린 비율들로 고른 것, 아니면 block.layout. aspects는 돌리기 전 비율이다. */
+export function resolvedLayout(block: PhotosBlock, aspects: number[]): Exclude<LayoutKind, 'auto'> {
+  if (block.layout !== 'auto') return block.layout;
+  return pickLayout(block.items.map((it, i) => turnedAspect(aspects[i]!, it.turn)));
 }

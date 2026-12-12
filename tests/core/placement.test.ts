@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { applyCommand, CommandError, CommandSchema, storyFault, type Aspects } from '../../src/core/commands';
+import { applyCommand, CommandError, CommandSchema, storyFault, type Aspects, type Command } from '../../src/core/commands';
 import { bundleGeometry, isFree, repairBoxes } from '../../src/core/place';
 import { StorySchema, type Box, type Label, type LayoutKind, type PhotoItem, type PhotosBlock, type Story } from '../../src/core/types';
 import { B, boxesOf, bundle, freeBundle, ids, photoItem, ref, storyOf } from '../helpers/bundles';
@@ -181,5 +181,130 @@ describe('setItemBox', () => {
     expect(edit((it) => { it[2]!.box = B(800,0,400,0); })).toBe('사진 자리');     // 0 크기
     expect(edit((it) => { it[2]!.box = B(800,0,400,25000); })).toBeNull();       // 높이는 보지 않는다
     expect(edit((it) => { for (const i of it) delete i.box; })).toBeNull();      // 템플릿 묶음
+  });
+});
+
+const shot = (name: string, aspect = 1.5) => ({ src: ref(`${name}.jpg`), takenAt: null, aspect });
+
+describe('existing commands on a free bundle', () => {
+  test('setLayout on a free bundle drops every box and keeps the visible order', () => {
+    const s = storyOf(freeBundle('p', { a: B(600,0,600,400), b: B(0,0,600,400), c: B(0,400,600,400) }));
+    (s.blocks[0] as PhotosBlock).items[0]!.zoom = 2;
+    const out = applyCommand(s, { type: 'setLayout', blockId: 'p', layout: 'grid' }, ids());
+    const p = out.blocks[0] as PhotosBlock;
+    expect(p.items.map((i) => i.id)).toEqual(['b', 'a', 'c']);
+    expect(p.items.some((i) => i.box)).toBe(false);
+    expect(p.layout).toBe('grid'); expect(p.items[1]!.zoom).toBe(2); expect(out.version).toBe(2);
+  });
+
+  test('setLayout on a template bundle keeps the items in order and stays version 1', () => {
+    const out = applyCommand(tpl, { type: 'setLayout', blockId: 'p', layout: 'grid' }, ids());
+    expect((out.blocks[0] as PhotosBlock).items.map((i) => i.id)).toEqual(['a', 'b', 'c']);
+    expect((out.blocks[0] as PhotosBlock).layout).toBe('grid');
+    expect(out.version).toBe(1);
+  });
+
+  test('addPhotosToBlock on a free bundle places the new photos below and moves nothing', () => {
+    const s = storyOf(freeBundle('p', { a: B(0,0,400,600) }));
+    const out = applyCommand(s, { type: 'addPhotosToBlock', blockId: 'p', photos: [shot('n', 1.5)] }, ids());
+    const p = out.blocks[0] as PhotosBlock;
+    expect(p.items).toHaveLength(2);
+    expect(p.items[0]!.box).toEqual(B(0,0,400,600));
+    expect(p.items[1]!.box).toEqual(B(0,600,1200,800));
+    expect(isFree(p)).toBe(true);
+  });
+
+  test('addPhotosToBlock on a free bundle: the overflow becomes a template bundle right after', () => {
+    const s = storyOf(freeBundle('p', { a: B(0,0,400,300), b: B(400,0,400,300), c: B(800,0,400,300) }));
+    const out = applyCommand(s, { type: 'addPhotosToBlock', blockId: 'p', photos: ['w', 'x', 'y', 'z'].map((n) => shot(n)) }, ids());
+    const p = out.blocks[0] as PhotosBlock;
+    expect(p.items).toHaveLength(4);
+    expect(p.items.every((i) => i.box !== undefined)).toBe(true);
+    expect(p.items[3]!.box).toEqual(B(0,300,1200,800));
+    const next = out.blocks[1] as PhotosBlock;
+    expect(next.type).toBe('photos');
+    expect(next.items).toHaveLength(3);
+    expect(next.items.some((i) => i.box)).toBe(false);
+    expect(next.layout).toBe('auto');
+  });
+
+  test('addPhotosToBlock on a template bundle writes no box', () => {
+    const out = applyCommand(tpl, { type: 'addPhotosToBlock', blockId: 'p', photos: [shot('n')] }, ids());
+    expect((out.blocks[0] as PhotosBlock).items.some((i) => i.box)).toBe(false);
+    expect(out.version).toBe(1);
+  });
+
+  test('removePhoto on a free bundle leaves the other boxes; the last photo removes the block', () => {
+    const s = storyOf(freeBundle('p', { a: B(0,0,400,300), b: B(400,0,400,300), c: B(800,0,400,300) }));
+    const out = applyCommand(s, { type: 'removePhoto', blockId: 'p', itemId: 'b' }, ids());
+    expect(boxesOf(out, 'p')).toEqual({ a: B(0,0,400,300), c: B(800,0,400,300) });
+    const one = storyOf(freeBundle('p', { a: B(0,0,400,300) }));
+    expect(applyCommand(one, { type: 'removePhoto', blockId: 'p', itemId: 'a' }, ids()).blocks).toHaveLength(0);
+  });
+});
+
+describe('a command tidies the bundle it touches (설계 6.10)', () => {
+  const mixed = () => {
+    const p = freeBundle('p', { a: B(0,0,600,400), b: B(600,0,600,400) });
+    delete p.items[1]!.box;
+    return storyOf(p, { id: 't', type: 'text', paragraphs: ['x'] });
+  };
+  const overlapped = () => storyOf(freeBundle('p', { a: B(0,0,600,400), b: B(300,200,600,400) }));
+
+  test('a command on a mixed bundle clears every box', () => {
+    const out = applyCommand(mixed(), { type: 'setFocus', blockId: 'p', itemId: 'a', focus: { x: 0.2, y: 0.2 } }, ids());
+    expect(boxesOf(out, 'p')).toEqual({ a: undefined, b: undefined });
+  });
+
+  test('a command on an overlapping free bundle writes the repaired boxes (예 9)', () => {
+    const out = applyCommand(overlapped(), { type: 'setTitle', blockId: 'p', itemId: 'a', title: { text: 't', color: 'auto', size: 30 } }, ids());
+    expect(boxesOf(out, 'p')).toEqual({ a: B(0,0,600,400), b: B(300,400,600,400) });
+  });
+
+  test.each([
+    ['setLayout', (): Command => ({ type: 'setLayout', blockId: 'p', layout: 'row' })],
+    ['setTitle (bundle)', (): Command => ({ type: 'setTitle', blockId: 'p', title: { text: 't', color: 'auto', size: 30 } })],
+    ['addLabel', (): Command => ({ type: 'addLabel', blockId: 'p', itemId: 'a', label: { text: 'x', x: 0.5, y: 0.5, rotate: 0, color: '#fff', size: 30 } })],
+    ['removePhoto', (): Command => ({ type: 'removePhoto', blockId: 'p', itemId: 'a' })],
+    ['addPhotosToBlock', (): Command => ({ type: 'addPhotosToBlock', blockId: 'p', photos: [shot('n')] })],
+  ])('%s tidies an overlapping free bundle (or drops the boxes of a mixed one)', (_n, make) => {
+    const out = applyCommand(overlapped(), make(), ids());
+    const p = out.blocks[0] as PhotosBlock;
+    if (p.items.every((i) => i.box)) {
+      const boxes = p.items.map((i) => i.box!);
+      expect(repairBoxes(boxes, 1200)).toEqual(boxes);
+    } else {
+      expect(p.items.some((i) => i.box)).toBe(false);
+    }
+  });
+
+  test('updateLabel and removeLabel tidy; textToTitle and titleToText tidy their bundle', () => {
+    const base = overlapped();
+    (base.blocks[0] as PhotosBlock).items[0]!.labels.push({ id: 'L', text: 'x', x: 0.5, y: 0.5, rotate: 0, color: '#fff', size: 30 });
+    const up = applyCommand(base, { type: 'updateLabel', blockId: 'p', itemId: 'a', labelId: 'L', patch: { x: 0.1 } }, ids());
+    expect(boxesOf(up, 'p').b).toEqual(B(300,400,600,400));
+    const rm = applyCommand(base, { type: 'removeLabel', blockId: 'p', itemId: 'a', labelId: 'L' }, ids());
+    expect(boxesOf(rm, 'p').b).toEqual(B(300,400,600,400));
+    const withText = structuredClone(base);
+    withText.blocks.push({ id: 't', type: 'text', paragraphs: ['제목', '글'] });
+    const toTitle = applyCommand(withText, { type: 'textToTitle', blockId: 't' }, ids());
+    expect(boxesOf(toTitle, 'p').b).toEqual(B(300,400,600,400));
+    const titled = structuredClone(toTitle);
+    for (const it of (titled.blocks[0] as PhotosBlock).items) it.box = { ...(it.box!) , ...(it.id === 'b' ? { y: 200 } : {}) };
+    const down = applyCommand(titled, { type: 'titleToText', blockId: 'p' }, ids());
+    expect(boxesOf(down, 'p').b).toEqual(B(300,400,600,400));
+  });
+
+  test('moveBlock, removeBlock and commands elsewhere leave a hand-edited bundle alone', () => {
+    const m = mixed();
+    const moved = applyCommand(m, { type: 'moveBlock', blockId: 'p', to: 1 }, ids());
+    expect(boxesOf(moved, 'p').a).toEqual(B(0,0,600,400));
+    const edited = applyCommand(m, { type: 'updateText', blockId: 't', paragraphs: ['y'] }, ids());
+    expect(boxesOf(edited, 'p').a).toEqual(B(0,0,600,400));
+    const o = storyOf(freeBundle('p', { a: B(0,0,600,400), b: B(300,200,600,400) }), { id: 't', type: 'text', paragraphs: ['x'] });
+    const o2 = applyCommand(o, { type: 'moveBlock', blockId: 'p', to: 1 }, ids());
+    expect(boxesOf(o2, 'p').b).toEqual(B(300,200,600,400));
+    const o3 = applyCommand(o, { type: 'updateText', blockId: 't', paragraphs: ['y'] }, ids());
+    expect(boxesOf(o3, 'p').b).toEqual(B(300,200,600,400));
   });
 });

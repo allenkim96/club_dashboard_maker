@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Command } from '../../src/core/commands';
 import type { AssetInfo } from '../../src/core/library';
-import type { AssetRef, Label, LayoutKind, PhotoItem, Story } from '../../src/core/types';
+import type { AssetRef, Label, LayoutKind, PhotoItem, PhotosBlock, Story } from '../../src/core/types';
 import { assetKey, type RenderCtx } from '../../src/render/StoryView';
 import { barPosition, withMember } from '../../src/web/fields';
 import { Toolbar } from '../../src/web/Toolbar';
@@ -108,6 +108,15 @@ describe('Toolbar', () => {
     expect(screen.queryByRole('group', { name: '배치' })).toBeNull();
     await user.click(screen.getByRole('button', { name: '묶음' }));
     expect(onSelect).toHaveBeenCalledWith({ blockId: 'p1' });
+  });
+
+  test('on a free bundle the template button it last used still sends setLayout', async () => {
+    const user = userEvent.setup();
+    const story = makeStory({ layout: 'row' });
+    (story.blocks[0] as PhotosBlock).items.forEach((it, i) => { it.box = { x: i * 600, y: 0, w: 600, h: 400 }; });
+    const { run } = renderBar(story, { blockId: 'p1' });
+    await user.click(within(screen.getByRole('group', { name: '배치' })).getByRole('button', { name: '한 줄' }));
+    expect(run).toHaveBeenCalledWith({ type: 'setLayout', blockId: 'p1', layout: 'row' });
   });
 
   test('auto layout marks the resolved layout button', () => {

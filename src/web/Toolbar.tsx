@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
 import type { GifBlock, Label, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
+import { isFree } from '../core/place';
 import { assetKey } from '../render/StoryView';
 import { LABEL_COLORS, LABEL_SIZE, LAYOUTS, NEW_LABEL, useDraft } from './fields';
 import { effectiveLayout } from './FocusDrag';
@@ -360,7 +361,7 @@ export function Toolbar(props: {
               title={l.id === 'auto' && resolved ? `자동 (지금은 ${LAYOUTS.find((x) => x.id === resolved)!.name})` : l.name}
               aria-pressed={photos.layout === l.id}
               data-resolved={resolved === l.id ? 'true' : undefined}
-              onClick={() => photos.layout !== l.id && run({ type: 'setLayout', blockId: photos.id, layout: l.id })}
+              onClick={() => (isFree(photos) || photos.layout !== l.id) && run({ type: 'setLayout', blockId: photos.id, layout: l.id })}
             >
               <Icon name={`layout-${l.id}`} />
             </button>

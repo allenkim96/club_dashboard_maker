@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { groupPhotos, type PhotoInput } from './arrange';
 import { computeLayout } from './layout';
-import { fitBox, freezeRects, hits, isFree, MAX_BUNDLE_HEIGHT, repairBoxes, safeAspect, turnedAspect } from './place';
+import { fitBox, freezeRects, hits, isFree, MAX_BUNDLE_HEIGHT, placeBelow, readingOrder, repairBoxes, safeAspect, turnedAspect } from './place';
 import {
   docVersion, type AssetRef, type Block, type Box, type GifBlock, type Label, type LayoutKind, type Overlay, type PhotoItem, type PhotosBlock,
   type SequenceBlock, type SequenceCut, type Story, type TextBlock,
@@ -328,6 +328,21 @@ function splitParagraphs(text: string): string[] {
   return text.trim().split(/\r?\n[ \t]*\r?\n\s*/).map(p => p.trim()).filter(p => p !== '');
 }
 
+/** 설계 6.10: 그 명령이 건드린 사진 묶음의 id들. 끝에 이 묶음들을 다듬는다. moveBlock·removeBlock과 다른 종류의 블록은 건드리지 않는다. */
+function touchedBundles(before: Story, cmd: Command): string[] {
+  switch (cmd.type) {
+    case 'setItemBox': case 'setLayout': case 'addPhotosToBlock': case 'removePhoto': case 'setFocus': case 'setTitle':
+    case 'addLabel': case 'updateLabel': case 'removeLabel': case 'titleToText':
+      return [cmd.blockId];
+    case 'textToTitle': {
+      const i = before.blocks.findIndex(b => b.id === cmd.blockId);
+      return i > 0 ? [before.blocks[i - 1]!.id] : [];
+    }
+    default:
+      return [];
+  }
+}
+
 export function applyCommand(story: Story, cmd: Command, newId: () => string): Story {
   const s = structuredClone(story);
   const blocks = s.blocks;
@@ -369,7 +384,12 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       const room = Math.max(0, MAX_PER_BLOCK - block.items.length);
       const fill = cmd.photos.slice(0, room);
       const rest = cmd.photos.slice(room);
-      block.items.push(...fill.map(p => toItem(p, newId)));
+      const added = fill.map(p => toItem(p, newId));
+      if (isFree(block)) {
+        const boxes = placeBelow(block.items.map(it => it.box!), fill.map(p => safeAspect(p.aspect)), s.width);
+        added.forEach((it, k) => { it.box = boxes[k]!; });
+      }
+      block.items.push(...added);
       blocks.splice(i + 1, 0, ...toBlocks(rest, newId));
       break;
     }
@@ -406,9 +426,17 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       if (block.items.length === 0) blocks.splice(i, 1);
       break;
     }
-    case 'setLayout':
-      photosBlock(s, cmd.blockId).layout = cmd.layout;
+    case 'setLayout': {
+      const block = photosBlock(s, cmd.blockId);
+      if (isFree(block)) {
+        // 사용자가 끌어서 바꾼 순서를 템플릿이 그대로 따른다: 보이는 순서로 다시 늘어놓는다
+        const order = readingOrder(repairBoxes(block.items.map(it => it.box!), s.width));
+        block.items = order.map(i => block.items[i]!);
+      }
+      for (const it of block.items) delete it.box;
+      block.layout = cmd.layout;
       break;
+    }
     case 'setFocus':
       photoItem(s, cmd.blockId, cmd.itemId).focus = {
         x: clamp(cmd.focus.x, 0, 1),
@@ -489,9 +517,12 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
         label.x = clamp(want.x, 0, 1);
         label.y = clamp(want.y, 0, 1);
       }
-      normalizeBundle(block, s.width);
       break;
     }
+  }
+  for (const id of touchedBundles(story, cmd)) {
+    const b = blocks.find(x => x.id === id);
+    if (b?.type === 'photos') normalizeBundle(b, s.width);
   }
   s.version = docVersion(s);
   return s;

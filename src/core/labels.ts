@@ -70,7 +70,7 @@ const LABELS: Record<string, Namer> = {
   removePhoto: '사진 뺌',
   setLayout: (cmd) => {
     const name = LAYOUT_NAMES[cmd.layout as LayoutKind];
-    return name ? `배치를 ${name}${ro(name)} 바꿈` : FALLBACK_LABEL;
+    return name ? `${name}${ro(name)} 자리 다시 잡음` : FALLBACK_LABEL;
   },
   setFocus: '사진 보이는 부분 옮김',
   setTitle: titleLabel,

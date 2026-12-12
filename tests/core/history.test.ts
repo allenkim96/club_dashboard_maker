@@ -570,7 +570,7 @@ test('undo of the first touch gives back a version-1 story with no box; redo bri
   expect(boxes((await fresh.redo())!)).toEqual(frozen);
 });
 
-test('after 11 moves the template state is out of undo', async () => {
+test('after 11 moves the template state is out of undo; the template button brings it back', async () => {
   const inserted = await insertThree();
   const p = bundleOf(inserted);
   const b = p.items[1]!.id;
@@ -586,6 +586,26 @@ test('after 11 moves the template state is out of undo', async () => {
   expect(bundleOf(oldest).items.every((i) => i.box !== undefined)).toBe(true);
   expect(oldest.version).toBe(2);
   expect(await store.undo()).toBeNull();
+  // 템플릿 단추: 템플릿 상태로 돌아가는 길은 이것이다
+  const reset = await store.apply({ type: 'setLayout', blockId: p.id, layout: 'row' });
+  expect(bundleOf(reset).items.some((i) => i.box !== undefined)).toBe(false);
+  expect(reset.version).toBe(1);
+});
+
+test('setLayout on a free bundle, then undo: every box and the order of items are exactly as before', async () => {
+  const inserted = await insertThree();
+  const p = bundleOf(inserted);
+  tick();
+  // a를 맨 아래로 내려 items 순서([a, b, c])와 보이는 순서([b, c, a])가 달라지게 한다
+  const moved = await store.apply({ type: 'setItemBox', blockId: p.id, itemId: p.items[0]!.id, box: { x: 0, y: 900, w: 400, h: 800 }, aspects: aspectsOf(inserted) });
+  tick();
+  const reset = await store.apply({ type: 'setLayout', blockId: p.id, layout: 'grid' });
+  expect(bundleOf(reset).items.map((i) => i.id)).toEqual([p.items[1]!.id, p.items[2]!.id, p.items[0]!.id]);
+  expect(bundleOf(reset).items.some((i) => i.box)).toBe(false);
+  const back = (await store.undo())!;
+  expect(bundleOf(back)).toEqual(bundleOf(moved));
+  expect(bundleOf(back).items.map((i) => i.id)).toEqual([p.items[0]!.id, p.items[1]!.id, p.items[2]!.id]);
+  expect(bundleOf(back).items.map((i) => i.box)).toEqual(bundleOf(moved).items.map((i) => i.box));
 });
 
 test('a story file with version 3 is refused and nothing is written', async () => {

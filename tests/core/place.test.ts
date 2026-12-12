@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { computeLayout } from '../../src/core/layout';
 import {
   MAX_ASPECT, MAX_BUNDLE_HEIGHT, MIN_ASPECT, MIN_SIDE, MISSING_ASPECT, bundleGeometry, coverSize, fitBox, freezeRects, hits, isFree, pushDown,
-  repairBoxes, round4, safeAspect, turnFrame, turnedAspect, turnedFocus, zoomOf,
+  placeBelow, readingOrder, repairBoxes, resolvedLayout, round4, safeAspect, turnFrame, turnedAspect, turnedFocus, zoomOf,
 } from '../../src/core/place';
 import { B, bundle, freeBundle, photoItem, seeded } from '../helpers/bundles';
 
@@ -170,5 +170,30 @@ describe('place: drawing a turned photo', () => {
       expect(q(q(start)), JSON.stringify(start)).toEqual(turnedFocus(start, 180));
       expect(q(q(q(start))), JSON.stringify(start)).toEqual(turnedFocus(start, 270));
     }
+  });
+});
+
+describe('place: placeBelow, readingOrder, resolvedLayout', () => {
+  test('placeBelow (예 10)', () => {
+    expect(placeBelow([B(0,0,400,600)], [1.5], 1200)).toEqual([B(0,600,1200,800)]);
+    expect(placeBelow([B(0,0,400,600)], [0.75], 1200)).toEqual([B(0,600,600,800)]);
+  });
+
+  test('placeBelow pushes the new boxes below an overlapping, lower existing box', () => {
+    // 가장 아래 끝은 700이므로 새 칸의 y는 700이다
+    expect(placeBelow([B(0,0,400,300), B(600,200,400,500)], [1.5], 1200)).toEqual([B(0,700,1200,800)]);
+  });
+
+  test('readingOrder (예 12, 12-2)', () => {
+    expect(readingOrder([B(0,5,400,300), B(600,0,400,300), B(0,400,400,300)])).toEqual([0,1,2]);
+    expect(readingOrder(computeLayout([0.75,1.5,0.75], 'bigTop', 1200).rects)).toEqual([1,0,2]);
+  });
+
+  test('resolvedLayout uses the turned aspects', () => {
+    const one = bundle('p', [photoItem('a')], 'auto');
+    expect(resolvedLayout(one, [1.5])).toBe('row');
+    const turned = bundle('p', [photoItem('a', { turn: 90 })], 'auto');
+    expect(resolvedLayout(turned, [1.5])).toBe('half');
+    expect(resolvedLayout(bundle('p', [photoItem('a')], 'grid'), [1.5])).toBe('grid');
   });
 });
