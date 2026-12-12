@@ -365,3 +365,77 @@ describe('Ctrl+Z right after a key move', () => {
     expect(command).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('Alt+ArrowLeft and Alt+ArrowRight reorder the selected photo', () => {
+  // 직접 놓은 묶음 p: a(0,0)·b(600,0)·c(0,400): 보이는 순서 a,b,c
+  const three = (): Story => storyOf(freeBundle('p', { a: B(0, 0, 400, 300), b: B(600, 0, 400, 300), c: B(0, 400, 400, 300) }), text);
+
+  test('Alt+ArrowRight and Alt+ArrowLeft do the same as the buttons and prevent the browser default; with no photo selected they are left alone', async () => {
+    const { run } = renderPane(three(), { blockId: 'p', itemId: 'b' }, ctx);
+    const right = key('ArrowRight', { altKey: true, cancelable: true });
+    expect(right).toBe(false); // preventDefault가 불렸다(fireEvent는 취소되지 않았으면 true)
+    await wait(0);
+    expect(run).toHaveBeenLastCalledWith({ type: 'reorderPhoto', blockId: 'p', itemId: 'b', to: 2 });
+    const left = key('ArrowLeft', { altKey: true, cancelable: true });
+    expect(left).toBe(false);
+    await wait(0);
+    expect(run).toHaveBeenLastCalledWith({ type: 'reorderPhoto', blockId: 'p', itemId: 'b', to: 0 });
+    await wait(1000);
+    expect(run).toHaveBeenCalledTimes(2); // 사진을 옮기는 화살표 묶음은 없다
+    cleanup();
+
+    // 고른 것이 없으면 브라우저에 맡긴다
+    const none = renderPane(three(), null, ctx);
+    expect(key('ArrowLeft', { altKey: true, cancelable: true })).toBe(true);
+    await wait(500);
+    expect(none.run).not.toHaveBeenCalled();
+  });
+
+  test('at the end nothing is sent, the key is still kept from the browser; a held nudge goes out first', async () => {
+    const { run } = renderPane(three(), { blockId: 'p', itemId: 'a' }, ctx);
+    expect(key('ArrowLeft', { altKey: true, cancelable: true })).toBe(false);
+    await wait(500);
+    expect(run).not.toHaveBeenCalled();
+
+    key('ArrowRight'); // 모으는 중인 옮기기
+    key('ArrowRight', { altKey: true, cancelable: true });
+    await wait(0);
+    const types = run.mock.calls.map(([c]) => c.type);
+    expect(types).toEqual(['setItemBox', 'reorderPhoto']);
+    await wait(1000);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  test('a selected label, a crop and a text field leave Alt+arrows alone', async () => {
+    const label: Label = { id: 'L1', text: '예스~', x: 0.5, y: 0.5, rotate: 0, color: '#F2792B', size: 34 };
+    const base = three();
+    const withLabel: Story = {
+      ...base,
+      blocks: base.blocks.map((b) => (b.type === 'photos' ? { ...b, items: b.items.map((it: PhotoItem) => (it.id === 'b' ? { ...it, labels: [label] } : it)) } : b)),
+    };
+    const lab = renderPane(withLabel, { blockId: 'p', itemId: 'b', labelId: 'L1' }, ctx);
+    key('ArrowRight', { altKey: true });
+    await wait(500);
+    expect(lab.run).not.toHaveBeenCalled();
+    cleanup();
+
+    const { run } = renderPane(three(), { blockId: 'p', itemId: 'b' }, ctx);
+    const input = document.body.appendChild(document.createElement('input'));
+    input.focus();
+    key('ArrowRight', { altKey: true }, input);
+    input.remove();
+    key('Enter', {}, picks()[1]!); // 이미 고른 사진: 자르기
+    expect(screen.queryByRole('toolbar', { name: '자르기 도구' })).not.toBeNull();
+    key('ArrowRight', { altKey: true });
+    await wait(500);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  test('in a template bundle the key sends the aspects like the button', async () => {
+    const story = storyOf(bundle('p', [photoItem('a'), photoItem('b'), photoItem('c')], 'row'), text);
+    const { run } = renderPane(story, { blockId: 'p', itemId: 'a' }, ctx);
+    key('ArrowRight', { altKey: true });
+    await wait(0);
+    expect(run).toHaveBeenCalledWith({ type: 'reorderPhoto', blockId: 'p', itemId: 'a', to: 1, aspects: { a: 4 / 3, b: 4 / 3, c: 4 / 3 } });
+  });
+});

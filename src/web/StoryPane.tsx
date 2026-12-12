@@ -8,7 +8,7 @@ import type { AssetRef, Block, GifBlock, Label, PhotoItem, PhotosBlock, Sequence
 import { assetAspect, assetKey, StoryView, type RenderCtx } from '../render/StoryView';
 import { DRAG_TYPE, VIDEO_DRAG_TYPE } from './AssetPane';
 import { BlockHandles, EDGE, SCROLL_STEP, type PieceTag } from './BlockHandles';
-import { aspectList, aspectsOf } from './bundle';
+import { aspectList, aspectsOf, orderStep } from './bundle';
 import { CropLayer, type CropValue } from './CropLayer';
 import { DropSlot, TextEntry } from './DropSlot';
 import { Icon } from './Icon';
@@ -1054,8 +1054,8 @@ export function StoryPane(props: {
     });
   }
 
-  const keyState = useRef({ selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, nudgePhoto, crop: cropKeys, enterCrop });
-  keyState.current = { selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, nudgePhoto, crop: cropKeys, enterCrop };
+  const keyState = useRef({ assets: ctx.assets, width: story.width, selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, nudgePhoto, crop: cropKeys, enterCrop });
+  keyState.current = { assets: ctx.assets, width: story.width, selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, nudgePhoto, crop: cropKeys, enterCrop };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isTextField(e.target)) return;
@@ -1105,6 +1105,14 @@ export function StoryPane(props: {
         e.preventDefault();
         const to = idx + (e.key === 'ArrowUp' ? -1 : 1);
         if (to >= 0 && to < list.length) void send({ type: 'moveBlock', blockId: sel.blockId, to });
+        return;
+      }
+      // Alt+←/→: 고른 사진을 보이는 순서로 한 칸(◀ ▶와 같다). 브라우저의 뒤로·앞으로를 막는다. 옮길 수 없는 끝이어도 막는다(다만 아무 일도 없다)
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+        && !crop && sel.itemId && sel.labelId === undefined && f?.block.type === 'photos') {
+        e.preventDefault();
+        const step = orderStep(f.block, keyState.current.assets, keyState.current.width, sel.itemId, e.key === 'ArrowLeft' ? -1 : 1);
+        if (step.move) void send({ type: 'reorderPhoto', blockId: sel.blockId, itemId: sel.itemId, ...step.move });
         return;
       }
       const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];

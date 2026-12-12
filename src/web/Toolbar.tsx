@@ -4,7 +4,7 @@ import type { AssetInfo } from '../core/library';
 import type { GifBlock, Label, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
 import { isFree } from '../core/place';
 import { assetKey } from '../render/StoryView';
-import { bundleState, canTidy } from './bundle';
+import { bundleState, canTidy, orderStep } from './bundle';
 import { LABEL_COLORS, LABEL_SIZE, LAYOUTS, NEW_LABEL, useDraft } from './fields';
 import { Icon } from './Icon';
 import { findSelection, type Selection } from './StoryPane';
@@ -381,6 +381,26 @@ export function Toolbar(props: {
         >
           <Icon name="rotate" size={17} />
         </button>
+        {/* 순서: 보이는 순서로 한 칸. 켜지는 것은 reorderPhoto 명령이 받아 줄 때만이다(같은 규칙: orderStep) */}
+        <div className="order-pair" role="group" aria-label="순서">
+          {([-1, 1] as const).map((dir) => {
+            const step = orderStep(photos, assetMap, story.width, it.id, dir);
+            const label = dir < 0 ? '순서 앞으로' : '순서 뒤로';
+            return (
+              <button
+                key={dir}
+                type="button"
+                className="icon-btn"
+                aria-label={label}
+                title={step.why}
+                aria-disabled={step.move ? undefined : true}
+                onClick={() => step.move && run({ type: 'reorderPhoto', blockId: photos.id, itemId: it.id, ...step.move })}
+              >
+                <Icon name={dir < 0 ? 'chevron-left' : 'chevron'} size={17} />
+              </button>
+            );
+          })}
+        </div>
         <Sep />
         <button type="button" className="bar-btn" title="이 사진이 든 묶음의 자리 다시 잡기와 제목" onClick={() => onSelect?.({ blockId: photos.id })}>
           <Icon name="layout-grid" size={16} />

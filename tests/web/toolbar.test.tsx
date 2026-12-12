@@ -627,3 +627,73 @@ describe('barPosition', () => {
     expect(barPosition({ left: 700, top: 200, width: 400, height: 100 }, bar, scrolled).left).toBe(710);
   });
 });
+
+describe('photo bar: order buttons', () => {
+  // 가로.jpg = 4/3(L), 세로.jpg = 900x1600(P)
+  const row = () => makeStory({ layout: 'row', items: [item('a', '가로.jpg'), item('b', '가로.jpg'), item('c', '가로.jpg')] });
+  const btn = (name: string) => screen.getByRole('button', { name });
+
+  test('◀ ▶ send reorderPhoto to the neighbour in visible order, with aspects in a template bundle', () => {
+    const story = row();
+    story.blocks[0]!.id = 'p1';
+    const { run } = renderBar(story, { blockId: 'p1', itemId: 'b' });
+    const aspects = { a: 4 / 3, b: 4 / 3, c: 4 / 3 };
+    fireEvent.click(btn('순서 뒤로'));
+    expect(run).toHaveBeenLastCalledWith({ type: 'reorderPhoto', blockId: 'p1', itemId: 'b', to: 2, aspects });
+    fireEvent.click(btn('순서 앞으로'));
+    expect(run).toHaveBeenLastCalledWith({ type: 'reorderPhoto', blockId: 'p1', itemId: 'b', to: 0, aspects });
+    expect(btn('순서 앞으로').getAttribute('title')).toBe('순서 앞으로');
+  });
+
+  test('a direct-placed bundle sends no aspects, and the visible order (not items order) decides', () => {
+    const story = row();
+    const free = story.blocks[0] as PhotosBlock;
+    // items 순서는 a,b,c이지만 보이는 순서는 b,a,c
+    free.items[0]!.box = { x: 600, y: 0, w: 400, h: 300 };
+    free.items[1]!.box = { x: 0, y: 0, w: 400, h: 300 };
+    free.items[2]!.box = { x: 0, y: 400, w: 400, h: 300 };
+    const { run } = renderBar({ ...story, version: 2 }, { blockId: 'p1', itemId: 'a' });
+    fireEvent.click(btn('순서 뒤로'));
+    expect(run).toHaveBeenLastCalledWith({ type: 'reorderPhoto', blockId: 'p1', itemId: 'a', to: 2 });
+    expect(run.mock.calls[0]![0]).not.toHaveProperty('aspects');
+  });
+
+  test('the buttons are off at the ends, with one photo, and where 큰 사진+아래 would look the same', () => {
+    const off = (el: HTMLElement) => el.getAttribute('aria-disabled') === 'true';
+    // 맨 앞과 맨 뒤
+    const first = renderBar(row(), { blockId: 'p1', itemId: 'a' });
+    expect(off(btn('순서 앞으로'))).toBe(true);
+    expect(btn('순서 앞으로').getAttribute('title')).toBe('순서 앞으로');
+    expect(off(btn('순서 뒤로'))).toBe(false);
+    fireEvent.click(btn('순서 앞으로'));
+    expect(first.run).not.toHaveBeenCalled();
+    first.unmount();
+    // 사진 하나
+    const one = renderBar(makeStory({ layout: 'row', items: [item('a', '가로.jpg')] }), { blockId: 'p1', itemId: 'a' });
+    expect(off(btn('순서 앞으로'))).toBe(true);
+    expect(off(btn('순서 뒤로'))).toBe(true);
+    one.unmount();
+    // bigTop P1,L2,P3: 보이는 순서 L2,P1,P3
+    const big = () => makeStory({ layout: 'bigTop', items: [item('P1', '세로.jpg'), item('L2', '가로.jpg'), item('P3', '세로.jpg')] });
+    const top = renderBar(big(), { blockId: 'p1', itemId: 'L2' });
+    expect(off(btn('순서 뒤로'))).toBe(true);
+    expect(btn('순서 뒤로').getAttribute('title')).toBe('이 배치에서는 가로 사진이 늘 위에 놓입니다');
+    expect(off(btn('순서 앞으로'))).toBe(true);
+    expect(btn('순서 앞으로').getAttribute('title')).toBe('순서 앞으로'); // 보이는 순서의 첫째: 끝이다
+    fireEvent.click(btn('순서 뒤로'));
+    expect(top.run).not.toHaveBeenCalled();
+    top.unmount();
+    const last = renderBar(big(), { blockId: 'p1', itemId: 'P3' });
+    expect(off(btn('순서 앞으로'))).toBe(false);
+    fireEvent.click(btn('순서 앞으로'));
+    expect(last.run).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'reorderPhoto', itemId: 'P3', to: 1 }));
+    expect(off(btn('순서 뒤로'))).toBe(true);
+    expect(btn('순서 뒤로').getAttribute('title')).toBe('순서 뒤로');
+  });
+
+  test('the buttons use the chevron icons, ◀ with chevron-left', () => {
+    renderBar(row(), { blockId: 'p1', itemId: 'b' });
+    expect(btn('순서 앞으로').querySelector('path')!.getAttribute('d')).toBe('M15 6l-6 6 6 6');
+    expect(btn('순서 뒤로').querySelector('path')!.getAttribute('d')).toBe('M9 6l6 6-6 6');
+  });
+});

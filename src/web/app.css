@@ -1918,6 +1918,19 @@ ol {
 .bar-btn[aria-disabled='true']:active {
   transform: none;
 }
+/* 순서 ◀ ▶: 돌리기 옆에 붙는 한 쌍. 끝에서는 흐려지고 올리면 까닭이 뜬다 */
+.order-pair {
+  display: inline-flex;
+  align-items: center;
+}
+.toolbar .icon-btn[aria-disabled='true'] {
+  color: var(--text-dim);
+  opacity: 0.6;
+  cursor: default;
+}
+.toolbar .icon-btn[aria-disabled='true']:hover {
+  background: transparent;
+}
 .seg > button[aria-disabled='true'] {
   color: var(--text-dim);
   opacity: 0.6;
