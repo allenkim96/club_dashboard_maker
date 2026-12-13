@@ -4,6 +4,7 @@ import type { AssetInfo } from '../core/library';
 import type { Command } from '../core/commands';
 import type { GifFile } from '../core/gifRules';
 import type { AssetRef, Block, GifBlock, SequenceBlock, Story } from '../core/types';
+import type { Template } from '../core/templates';
 import type { CutFile } from '../core/video';
 import { assetKey, type RenderCtx } from '../render/StoryView';
 import { api, ApiError, explain, type ConfigView, type Folder, type VersionInfo } from './api';
@@ -24,6 +25,7 @@ import { useHistory } from './useHistory';
 import { useStory } from './useStory';
 import { useZoom } from './useZoom';
 import { VersionPanel, VersionPreview, type Viewing } from './VersionPanel';
+import { TemplatePicker } from './TemplatePicker';
 import { WorkExportDialog, WorkFileMenu, WorkImportDialog } from './WorkFiles';
 import { ZoomBar } from './ZoomBar';
 
@@ -236,6 +238,7 @@ export function Editor(props: {
   const [videoSeconds, setVideoSeconds] = useState<ReadonlyMap<string, number>>(() => new Map());
   // 필름 띠가 넣은 블록: 문서가 그 블록을 담아 돌아오면 고른다(연속 컷이면 제목 판도 연다).
   const awaitBlock = useRef<{ before: Set<string>; type: Block['type'] } | null>(null);
+  const [pickingTemplate, setPickingTemplate] = useState(false);
   // 막 넣은 연속 컷: 이 블록을 고른 동안 도구 띠의 `제목` 판을 연다. 다른 것을 고르면 잊는다.
   const [titleFor, setTitleFor] = useState<string | null>(null);
   // 필름 띠로 넣은 블록: 화면 밖에 생겼으면 그리로 굴린다.
@@ -410,6 +413,15 @@ export function Editor(props: {
       if (!ok && awaitBlock.current === wait) awaitBlock.current = null;
     });
   }, [story, runWithFreshAssets]);
+
+  // 틀로 시작: 넣은 뒤 첫 빈 자리를 고르고 화면에 보이게 한다(필름 띠로 넣은 블록과 같은 길).
+  const startFromTemplate = useCallback((t: Template, names: string[]) => {
+    const wait = { before: new Set(story?.blocks.map((b) => b.id) ?? []), type: 'blank' as const };
+    awaitBlock.current = wait;
+    void run({ type: 'applyTemplate', at: 0, blocks: t.blocks, members: names }).then((ok) => {
+      if (!ok && awaitBlock.current === wait) awaitBlock.current = null;
+    });
+  }, [story, run]);
 
   // 영상 칸을 누르면 맨 끝에, 넣기 자리에 놓으면 그 자리에 넣을 띠를 연다. 컷 바꾸기는 그 블록의 영상과 컷으로 연다.
   const openVideoAtEnd = useCallback((video: AssetInfo) => setFilm({ video, before: null }), []);
@@ -684,6 +696,14 @@ export function Editor(props: {
           />
         );
       })()}
+      {pickingTemplate && (
+        <TemplatePicker
+          members={members}
+          onStart={startFromTemplate}
+          onClose={() => setPickingTemplate(false)}
+          onError={setDropNote}
+        />
+      )}
       {workDialog === 'export' && <WorkExportDialog activity={activity} name={folderName} onClose={closeWork} />}
       {workDialog === 'import' && <WorkImportDialog activity={activity} onLoaded={loadedWork} onClose={closeWork} />}
       {exporting && story && (
@@ -767,6 +787,7 @@ export function Editor(props: {
                   replacing={replacing !== null}
                   onCancelReplace={() => setReplacing(null)}
                   onReplace={startReplace}
+                  onStartTemplate={frozen ? undefined : () => setPickingTemplate(true)}
                 />
               )}
             </main>

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties, type DragEvent } from 'react';
 
+export const START_TEMPLATE_LABEL = '틀로 시작하기';
 export const EMPTY_MESSAGE = '왼쪽에서 사진을 끌어다 놓거나, 여기를 눌러 글을 쓰세요.';
 
 type SlotHandlers = {
@@ -27,6 +28,8 @@ export function DropSlot(props: SlotHandlers & {
   /** between일 때: 포인터가 경계 가까이에 있다(넣기 단추를 드러내고 누를 수 있게 한다) */
   near?: boolean;
   empty?: boolean;
+  /** 빈 이야기의 안내 옆 `틀로 시작하기` 단추. 없으면 단추도 없다. */
+  onTemplate?(): void;
   pendingCount: number;
 }): React.JSX.Element {
   const { index, variant, active, pendingCount } = props;
@@ -67,6 +70,18 @@ export function DropSlot(props: SlotHandlers & {
           {props.empty ? EMPTY_MESSAGE : '여기에 넣기'}
         </button>
         {place}
+        {props.empty && props.onTemplate && (
+          <button
+            type="button"
+            className="slot-btn slot-template"
+            onClick={(e) => {
+              e.stopPropagation();
+              props.onTemplate?.();
+            }}
+          >
+            {START_TEMPLATE_LABEL}
+          </button>
+        )}
       </div>
     </div>
   );

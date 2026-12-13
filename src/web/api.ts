@@ -2,6 +2,8 @@ import type { Command } from '../core/commands';
 import type { GifFile, GifSpeed } from '../core/gifRules';
 import type { AssetInfo } from '../core/library';
 import type { Placeholder } from '../core/placeholders';
+import type { Template } from '../core/templates';
+import type { TemplateSummary } from '../core/templateStore';
 import type { AssetRef, Story } from '../core/types';
 import type { CutFile, VideoSheet } from '../core/video';
 
@@ -93,7 +95,7 @@ async function send(url: string, init?: RequestInit): Promise<Response> {
 
 const get = async <T>(url: string): Promise<T> => (await send(url)).json() as Promise<T>;
 
-const withJson = async <T>(method: 'POST' | 'PUT', url: string, body?: unknown): Promise<T> => {
+const withJson = async <T>(method: 'POST' | 'PUT' | 'PATCH', url: string, body?: unknown): Promise<T> => {
   const res = await send(url, {
     method,
     headers: { 'Content-Type': 'application/json' },
@@ -193,4 +195,14 @@ export const api = {
     withJson<{ path: string }>('POST', `${activityPath(a)}/workfiles`, { name, overwrite }),
   checkWork: (a: string, src: WorkSource) => withJson<WorkCheck>('POST', `${activityPath(a)}/workfiles/check`, src),
   loadWork: (a: string, src: WorkSource) => withJson<Story>('POST', `${activityPath(a)}/workfiles/load`, src),
+  /** 틀 목록: 기본 틀이 먼저, 사용자 틀은 저장한 날짜가 새로운 것부터. */
+  templates: () => get<TemplateSummary[]>('/api/templates'),
+  template: (id: string) => get<Template>(`/api/templates/${encodeURIComponent(id)}`),
+  /** 지금 이야기를 틀로 저장한다. 같은 이름이 있으면 409(replace가 아닐 때). */
+  saveTemplate: (a: string, body: { name: string; keepText: boolean; replace?: boolean }) =>
+    withJson<TemplateSummary>('POST', `${activityPath(a)}/templates`, body),
+  renameTemplate: (id: string, name: string) => withJson<TemplateSummary>('PATCH', `/api/templates/${encodeURIComponent(id)}`, { name }),
+  async deleteTemplate(id: string): Promise<void> {
+    await send(`/api/templates/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
 };

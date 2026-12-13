@@ -420,6 +420,8 @@ export function StoryPane(props: {
   onCancelReplace?(): void;
   /** 도구 띠의 `바꾸기` */
   onReplace?(): void;
+  /** 빈 이야기의 `틀로 시작하기` */
+  onStartTemplate?(): void;
 }): React.JSX.Element {
   const { story, ctx, run, onSelect } = props;
   const root = useRef<HTMLDivElement>(null);
@@ -2454,6 +2456,7 @@ export function StoryPane(props: {
               index={editable.length}
               variant="end"
               empty={isEmpty}
+              onTemplate={props.onStartTemplate}
               active={drop?.kind === 'slot' && drop.index === editable.length}
               pendingCount={pendingCount}
               {...slotHandlers(editable.length)}
