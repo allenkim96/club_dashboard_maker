@@ -60,13 +60,23 @@ describe('previewPages', () => {
   });
 
   it('preview stops before the pages pass the byte budget', async () => {
-    // 잡음은 JPEG로 잘 줄지 않는다: 800×1568 한 장이 PREVIEW.maxBytes의 절반을 넘고 한도보다는 작다.
+    // 잡음은 JPEG로 잘 줄지 않는다: 800×1568 한 장이 PREVIEW.maxBytes의 절반을 넘는다.
+    // 세 장은 모두 같은 잡음이라 크기가 비슷하므로, 둘째 장을 더하면 한도를 넘는다.
     const { pages, truncated } = await previewPages([await noise(800, PREVIEW.pageHeight * 3)], 800);
-    const sizes = pages.map((p) => p.length);
-    expect(sizes[0]).toBeGreaterThan(PREVIEW.maxBytes / 2);
-    expect(pages.length).toBeGreaterThanOrEqual(1);
-    expect(pages.length).toBeLessThan(3);
-    expect(sizes.reduce((s, n) => s + n, 0)).toBeLessThanOrEqual(PREVIEW.maxBytes);
+    expect(pages[0]!.length).toBeGreaterThan(PREVIEW.maxBytes / 2);
+    expect(pages).toHaveLength(1);
+    expect(truncated).toBe(true);
+  });
+
+  it('preview keeps as many pages as fit in the byte budget', async () => {
+    // 장마다 잡음 690줄 + 흰 878줄(= 1568). 잡음 한 장 크기의 절반쯤인 장이 네 장 나온다.
+    const shots: Shot[] = [];
+    for (let i = 0; i < 4; i++) shots.push(await noise(800, 690), await shot(800, PREVIEW.pageHeight - 690));
+    const { pages, truncated } = await previewPages(shots, 800);
+    const total = pages.reduce((s, p) => s + p.length, 0);
+    expect(pages.length).toBeGreaterThanOrEqual(2);
+    expect(pages.length).toBeLessThan(4);
+    expect(total).toBeLessThanOrEqual(PREVIEW.maxBytes);
     expect(truncated).toBe(true);
   });
 
