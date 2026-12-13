@@ -658,6 +658,29 @@ describe('looks, floating photos and 12 photos per bundle (설계 5.2, 5.4)', ()
     expect(pblock(out).items.map((i) => i.id)).toEqual(['p2', 'p1', 'p3']);
   });
 
+  test('속 사진을 다시 고르면 손댄 속 사진 3장의 차례가 그대로다: 작은 사진 둘이 맞바뀌지 않는다', () => {
+    // 템플릿 속 사진은 items[1]을 오른쪽, items[2]를 왼쪽에 놓는다: 보이는 차례로 늘어놓으면 둘이 맞바뀐다.
+    const drawn: Record<string, Box> = { p1: BASE, p2: RIGHT, p3: LEFT }; // 바탕 가로, 작은 사진 둘은 세로일 때 그려진 칸
+    for (const moved of ['p1', 'p2', 'p3']) {
+      const box = drawn[moved]!;
+      const nudged = setBox(storyOf(layoutBundle('inset', 3)), moved, { ...box, y: box.y + 4 }, { p1: 1.5, p2: 0.75, p3: 0.75 });
+      expect(boxesOf(nudged, 'p'), moved).toEqual({ ...drawn, [moved]: { ...box, y: box.y + 4 } });
+      const out = applyCommand(nudged, { type: 'setLayout', blockId: 'p', layout: 'inset' }, ids());
+      expect(pblock(out).items.map((i) => i.id), moved).toEqual(['p1', 'p2', 'p3']);
+      expect(pblock(out).items.every((i) => i.box === undefined), moved).toBe(true);
+    }
+  });
+
+  test('직접 놓은 속 사진에 속 사진을 다시 고르면 바탕은 보이는 차례, 작은 사진은 items 차례로 그 뒤에 온다', () => {
+    // 바탕 둘(p1, p4)과 작은 사진 둘(p2, p3). p4가 p1보다 위에 있다. 작은 사진은 보이는 차례가 p3, p2다.
+    const s = storyOf(freeBundle('p', { p1: B(0, 900, 1200, 800), p2: B(788, 1000, 360, 480), p3: B(52, 1000, 360, 480), p4: B(0, 0, 1200, 800) }, 'inset'));
+    const out = applyCommand(s, { type: 'setLayout', blockId: 'p', layout: 'inset' }, ids());
+    expect(pblock(out).items.map((i) => i.id)).toEqual(['p4', 'p1', 'p2', 'p3']);
+    // 다른 배치로 바꾸면 지금처럼 모두 보이는 차례다
+    const row = applyCommand(s, { type: 'setLayout', blockId: 'p', layout: 'row' }, ids());
+    expect(pblock(row).items.map((i) => i.id)).toEqual(['p4', 'p1', 'p3', 'p2']);
+  });
+
   test('직접 놓은 circles에 사진을 더하면 첫 카드와 같은 크기의 얼굴 카드가 24 아래에 놓인다', () => {
     const first = computeLayout(Array<number>(4).fill(1.5), 'circles', 1200).rects[0]!;
     const free = setBox(storyOf(layoutBundle('circles', 4), photos('q', 1)), 'p1', { ...first, x: first.x + 10 }, same(4));

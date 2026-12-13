@@ -547,7 +547,16 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       const block = photosBlock(s, cmd.blockId);
       if (isFree(block)) {
         // 사용자가 끌어서 바꾼 순서를 템플릿이 그대로 따른다: 보이는 순서(떠 있는 칸은 겹친 그 자리)로 다시 늘어놓는다
-        const order = readingOrder(repairBoxes(block.items.map(it => it.box!), s.width, floatingOf(block)));
+        const floating = floatingOf(block);
+        const boxes = repairBoxes(block.items.map(it => it.box!), s.width, floating);
+        let order = readingOrder(boxes);
+        if (cmd.layout === 'inset') {
+          // 속 사진을 다시 고를 때: 떠 있는 사진(작은 사진)은 items 차례 그대로 바탕 뒤에 둔다. 속 사진 템플릿은
+          // items[1]을 오른쪽, items[2]를 왼쪽에 놓으므로 보이는 차례로 늘어놓으면 손대지 않은 두 사진이 맞바뀐다.
+          const all = block.items.map((_, i) => i);
+          const ground = all.filter(i => !floating[i]);
+          order = [...readingOrder(ground.map(i => boxes[i]!)).map(k => ground[k]!), ...all.filter(i => floating[i])];
+        }
         block.items = order.map(i => block.items[i]!);
       }
       for (const it of block.items) delete it.box;
