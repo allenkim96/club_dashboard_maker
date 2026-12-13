@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { StorySchema, emptyStory } from '../../src/core/types';
+import { StorySchema, docVersion, emptyStory, type Story } from '../../src/core/types';
 
 test('emptyStory validates', () => expect(StorySchema.parse(emptyStory('x')).width).toBe(1200));
 
@@ -28,4 +28,27 @@ test('accepts all block kinds', () => {
     ],
   };
   expect(StorySchema.parse(s)).toEqual(s);
+});
+
+const boxItem = (patch: object = {}) => ({ id: 'i', src: { root: 'activity', path: 'a.jpg' }, focus: { x: 0.5, y: 0.5 }, labels: [], ...patch });
+const withItems = (version: 1 | 2, ...items: object[]): Story =>
+  ({ version, rev: 0, title: 't', width: 1200, exports: [], blocks: [{ id: 'p', type: 'photos', layout: 'row', items }] }) as unknown as Story;
+
+test('a photo may carry box, zoom and turn, and they survive parsing', () => {
+  const item = boxItem({ box: { x: 0, y: 0, w: 400, h: 300 }, zoom: 1.5, turn: 90 });
+  const story = withItems(2, item);
+  expect(StorySchema.parse(story)).toEqual(story);
+  const bad = (patch: object) => StorySchema.safeParse(withItems(2, boxItem(patch))).success;
+  expect(bad({ turn: 45 })).toBe(false);
+  expect(bad({ box: { x: 'a', y: 0, w: 1, h: 1 } })).toBe(false);
+  expect(StorySchema.safeParse({ ...story, version: 3 }).success).toBe(false);
+});
+
+test('docVersion is 2 when any photo has box, zoom or turn, else 1', () => {
+  expect(docVersion(emptyStory('t'))).toBe(1);
+  expect(docVersion(withItems(1, boxItem()))).toBe(1);
+  expect(docVersion(withItems(1, boxItem(), boxItem({ box: { x: 0, y: 0, w: 80, h: 80 } })))).toBe(2);
+  expect(docVersion(withItems(1, boxItem({ zoom: 2 })))).toBe(2);
+  expect(docVersion(withItems(1, boxItem({ turn: 180 })))).toBe(2);
+  expect(docVersion(withItems(2, boxItem()))).toBe(1);
 });

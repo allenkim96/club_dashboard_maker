@@ -1,13 +1,17 @@
 import { z } from 'zod';
 import { groupPhotos, type PhotoInput } from './arrange';
-import type {
-  AssetRef, Block, GifBlock, Label, LayoutKind, Overlay, PhotoItem, PhotosBlock, SequenceBlock, SequenceCut, Story, TextBlock,
+import { bundleBottom, bundleBoxes, cleanZoom, fitBox, heightLimit, hits, isFree, orderAfter, placeBelow, readingOrder, repairBoxes, round4, safeAspect, sameBox, swapChangesOrder, tidyBoxes, turnedAspect, turnedBox } from './place';
+import {
+  docVersion, type AssetRef, type Block, type Box, type GifBlock, type Label, type LayoutKind, type Overlay, type PhotoItem, type PhotosBlock,
+  type SequenceBlock, type SequenceCut, type Story, type TextBlock,
 } from './types';
 
 /** 이미 만들어 둔 컷 파일과 그 시각. 명령은 파일을 만들거나 읽지 않는다. */
 export type CutInput = { src: AssetRef; t: number };
 /** 이미 만들어 둔 움짤 파일과 그 구간·크기(makeGif가 돌려준 것). */
 export type GifInput = Omit<GifBlock, 'id' | 'type'>;
+/** 사진 id → 돌리기 전 가로/세로(자료 목록의 값). 명령은 값마다 safeAspect를 지난 뒤에 쓴다. */
+export type Aspects = Record<string, number>;
 
 export type Command =
   | { type: 'insertPhotos'; at: number; photos: PhotoInput[] }
@@ -31,7 +35,31 @@ export type Command =
   | { type: 'updateLabel'; blockId: string; itemId: string; labelId: string; patch: Partial<Omit<Label, 'id'>> }
   | { type: 'removeLabel'; blockId: string; itemId: string; labelId: string }
   | { type: 'addLogo' }
-  | { type: 'setTitleText'; title: string };
+  | { type: 'setTitleText'; title: string }
+  /**
+   * 사진 하나의 자리와 크기(묶음 기준 px). 템플릿 묶음은 처음 손댈 때 aspects로 모든 사진의 자리를 얼린다.
+   * labels: 그 사진 위 글자들의 새 자리(0~1). 사진을 줄일 때 글자가 밖으로 나가지 않게 화면이 함께 싣는다.
+   */
+  | { type: 'setItemBox'; blockId: string; itemId: string; box: Box; aspects?: Aspects; labels?: { id: string; x: number; y: number }[] }
+  /** 직접 놓은 묶음의 칸을 위로, 왼쪽으로 당겨 빈틈을 없앤다. */
+  | { type: 'tidyBlock'; blockId: string }
+  /** to: 보이는 순서에서의 새 자리. 템플릿 묶음은 aspects가 필요하다. */
+  | { type: 'reorderPhoto'; blockId: string; itemId: string; to: number; aspects?: Aspects }
+  /** 한 묶음의 두 사진이 자리를 맞바꾼다. 템플릿 묶음은 aspects가 필요하다. */
+  | { type: 'swapPhotos'; blockId: string; a: string; b: string; aspects?: Aspects }
+  /**
+   * 사진 하나를 다른 묶음의 끝으로(to.blockId), 또는 한 장짜리 새 묶음으로(to.at) 옮긴다. box는 따라가지 않는다.
+   * at: 명령을 하기 전 블록 목록의 경계 번호(경계 i는 blocks[i]의 바로 앞, n은 맨 끝). aspect: 그 사진의 돌리기 전 비율.
+   */
+  | { type: 'movePhoto'; blockId: string; itemId: string; to: { blockId: string } | { at: number }; aspect: number }
+  /** src만 새것으로. 자리·글자는 그대로, 보이는 부분은 가운데로, 확대·돌리기는 지운다. */
+  | { type: 'replacePhoto'; blockId: string; itemId: string; src: AssetRef }
+  /** 칸 안 확대(1~4). focus가 있으면 함께 바꾼다(포인터 자리를 붙잡고 확대할 때). */
+  | { type: 'setZoom'; blockId: string; itemId: string; zoom: number; focus?: { x: number; y: number } }
+  /** 시계 방향으로 90도. 보이는 부분도 함께 돈다. 직접 놓은 묶음은 들어갈 때만 칸이 폭과 높이를 맞바꾼다. */
+  | { type: 'turnPhoto'; blockId: string; itemId: string }
+  /** 블록을 깊게 복사해 바로 아래에 넣는다. 블록·사진·글자·컷의 id는 모두 새것이다. 로고 블록은 거절. */
+  | { type: 'duplicateBlock'; blockId: string };
 
 const AssetRefSchema = z.object({ root: z.enum(['activity', 'club']), path: z.string() });
 const PhotoInputSchema = z.object({
@@ -51,6 +79,7 @@ const GifInputSchema = z.object({
   src: AssetRefSchema, width: z.number(), height: z.number(), bytes: z.number(),
 });
 const id = z.string();
+const BoxSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
 
 export const CommandSchema: z.ZodType<Command> = z.discriminatedUnion('type', [
   z.object({ type: z.literal('insertPhotos'), at: z.number(), photos: z.array(PhotoInputSchema) }),
@@ -82,6 +111,31 @@ export const CommandSchema: z.ZodType<Command> = z.discriminatedUnion('type', [
   z.object({ type: z.literal('removeLabel'), blockId: id, itemId: id, labelId: id }),
   z.object({ type: z.literal('addLogo') }),
   z.object({ type: z.literal('setTitleText'), title: z.string() }),
+  z.object({
+    type: z.literal('setItemBox'), blockId: id, itemId: id, box: BoxSchema,
+    aspects: z.record(z.string(), z.number()).optional(),
+    labels: z.array(z.object({ id, x: z.number(), y: z.number() })).optional(),
+  }),
+  z.object({ type: z.literal('tidyBlock'), blockId: id }),
+  z.object({
+    type: z.literal('reorderPhoto'), blockId: id, itemId: id, to: z.number(),
+    aspects: z.record(z.string(), z.number()).optional(),
+  }),
+  z.object({
+    type: z.literal('swapPhotos'), blockId: id, a: id, b: id,
+    aspects: z.record(z.string(), z.number()).optional(),
+  }),
+  z.object({
+    type: z.literal('movePhoto'), blockId: id, itemId: id, aspect: z.number(),
+    to: z.union([z.object({ blockId: id }).strict(), z.object({ at: z.number() }).strict()]),
+  }),
+  z.object({ type: z.literal('replacePhoto'), blockId: id, itemId: id, src: AssetRefSchema }),
+  z.object({
+    type: z.literal('setZoom'), blockId: id, itemId: id, zoom: z.number(),
+    focus: z.object({ x: z.number(), y: z.number() }).optional(),
+  }),
+  z.object({ type: z.literal('turnPhoto'), blockId: id, itemId: id }),
+  z.object({ type: z.literal('duplicateBlock'), blockId: id }),
 ]);
 
 /** 사용자에게 그대로 보여 주는 짧은 한국어 메시지를 담는다. */
@@ -147,8 +201,30 @@ function findLabel(item: PhotoItem, labelId: string): Label {
 }
 
 /** 로고 블록이 있으면 항상 맨 끝이므로, 넣거나 옮길 수 있는 마지막 자리는 로고 앞이다. */
-function insertLimit(blocks: Block[]): number {
+function insertLimit(blocks: readonly Block[]): number {
   return blocks[blocks.length - 1]?.type === 'logo' ? blocks.length - 1 : blocks.length;
+}
+
+/**
+ * movePhoto(설계 6.6)가 그 놓을 곳을 거절하는 까닭: 가는 묶음이 떠나는 묶음이다(same), 가는 블록이 없거나 사진 묶음이 아니다(notPhotos:
+ * 명령은 photosBlock의 말로 거절한다), 가는 사진 묶음에 이미 MAX_PER_BLOCK장이 있다(full), 한 장뿐인 묶음의 사진을 제 묶음 바로 위·아래
+ * 경계로 옮긴다(inPlace, 경계는 명령처럼 [0, 로고 앞]으로 자른 뒤에 견준다). 받아들이면 null. 순서는 명령이 거절하는 순서와 같다.
+ * 떠나는 블록과 사진은 보지 않는다(명령은 그것을 먼저 거절한다). 화면의 놓을 곳(src/web/photoDrag.ts의 dropFor)도 이것으로 가린다:
+ * 명령이 거절할 곳을 화면이 내놓지 않게, 규칙은 여기 하나다.
+ */
+export function moveRefusal(
+  blocks: readonly Block[], blockId: string, to: { blockId: string } | { at: number },
+): 'same' | 'notPhotos' | 'full' | 'inPlace' | null {
+  if ('blockId' in to) {
+    if (to.blockId === blockId) return 'same';
+    const dest = blocks.find(b => b.id === to.blockId);
+    if (dest?.type !== 'photos') return 'notPhotos';
+    return dest.items.length >= MAX_PER_BLOCK ? 'full' : null;
+  }
+  const fromIndex = blocks.findIndex(b => b.id === blockId);
+  const from = blocks[fromIndex];
+  const at = clampInt(to.at, 0, insertLimit(blocks));
+  return from?.type === 'photos' && from.items.length === 1 && (at === fromIndex || at === fromIndex + 1) ? 'inPlace' : null;
 }
 
 function toItem(p: PhotoInput, newId: () => string): PhotoItem {
@@ -216,10 +292,42 @@ function toGif(gif: GifInput): GifInput {
   return { video: { root: video.root, path: video.path }, from, to, speed, src: { root: src.root, path: src.path }, width, height, bytes };
 }
 
+const BUNDLE_CHANGED = '묶음의 사진이 바뀌었습니다. 다시 해 보세요';
+
+const sameBoxes = (a: Box[], b: Box[]) => a.length === b.length && a.every((box, i) => sameBox(box, b[i]!));
+
+/** aspects가 묶음의 사진과 짝이 맞는가: 모든 사진 id에 값이 있고, 묶음에 없는 사진의 값이 없다(그사이 사진을 더했거나 뺐으면 맞지 않는다). */
+function pairsWith(aspects: Aspects, items: PhotoItem[]): boolean {
+  const ids = new Set(items.map((it) => it.id));
+  return items.every((it) => Object.hasOwn(aspects, it.id)) && Object.keys(aspects).every((k) => ids.has(k));
+}
+
+/**
+ * 지금 칸들(items 순서). 직접 놓은 묶음: repairBoxes(문서의 칸). aspects는 보지 않는다.
+ * 그 밖(템플릿·섞인 묶음): aspects가 모든 사진 id와 짝이 맞아야 하고(아니면 CommandError(BUNDLE_CHANGED)),
+ * 칸은 place.ts의 bundleBoxes가 얼린다(화면의 끌기와 같은 한 벌). 이것이 "얼리기"다.
+ */
+function frozenBoxes(block: PhotosBlock, aspects: Aspects | undefined, width: number): Box[] {
+  if (isFree(block)) return bundleBoxes(block, [], width);
+  if (!aspects || !pairsWith(aspects, block.items)) throw new CommandError(BUNDLE_CHANGED);
+  return bundleBoxes(block, block.items.map((it) => aspects[it.id]!), width);
+}
+
+/** 섞인 묶음이면 모든 box를 지우고, 직접 놓은 묶음이면 repairBoxes의 결과를 적는다(바른 칸이면 그대로다). */
+function normalizeBundle(block: PhotosBlock, width: number): void {
+  if (isFree(block)) {
+    const boxes = repairBoxes(block.items.map((it) => it.box!), width);
+    block.items.forEach((it, i) => { it.box = boxes[i]!; });
+  } else {
+    for (const it of block.items) delete it.box;
+  }
+}
+
 /**
  * 명령으로는 만들어지지 않는 문서인가(밖에서 온 작업 파일을 검사한다). 고쳐 맞추지 않고 알리기만 한다:
  * 겹치는 id(블록, 사진·컷, 사진 위 글자), 4장보다 많거나 빈 사진 묶음, 0~1 밖의 보이는 부분·글자 자리,
- * ±45도 밖의 기울기, 글자 크기 범위 밖의 제목·글자, 4~6개가 아닌 컷, 맞지 않는 움짤, 빈 글 블록, 끝이 아닌 로고나 두 개의 로고.
+ * ±45도 밖의 기울기, 글자 크기 범위 밖의 제목·글자, 4~6개가 아닌 컷, 맞지 않는 움짤, 빈 글 블록, 끝이 아닌 로고나 두 개의 로고,
+ * 일부 사진에만 box가 있는 묶음, repairBoxes가 바꾸는 칸들(겹침, 폭 밖, 소수, 0 크기). 묶음 높이는 보지 않는다(얼린 템플릿은 20000을 넘을 수 있다).
  */
 export function storyFault(story: Story): string | null {
   const ids = { block: new Set<string>(), item: new Set<string>(), label: new Set<string>() };
@@ -240,10 +348,16 @@ export function storyFault(story: Story): string | null {
           if (!fresh('item', it.id)) return `사진 id가 겹칩니다: ${it.id}`;
           if (!inside(it.focus.x, 0, 1) || !inside(it.focus.y, 0, 1)) return '보이는 부분';
           if (!sizeOk(it.title)) return '제목 크기';
+          if (it.zoom !== undefined && cleanZoom(it.zoom) !== it.zoom) return '사진 확대';
           for (const l of it.labels) {
             if (!fresh('label', l.id)) return `글자 id가 겹칩니다: ${l.id}`;
             if (!inside(l.x, 0, 1) || !inside(l.y, 0, 1) || !inside(l.rotate, -45, 45) || !inside(l.size, MIN_SIZE, MAX_SIZE)) return '사진 위 글자';
           }
+        }
+        if (b.items.some((it) => it.box !== undefined)) {
+          if (!isFree(b)) return '사진 자리';
+          const boxes = b.items.map((it) => it.box!);
+          if (!sameBoxes(repairBoxes(boxes, story.width), boxes)) return '사진 자리';
         }
         break;
       case 'sequence':
@@ -271,6 +385,33 @@ export function storyFault(story: Story): string | null {
 
 function splitParagraphs(text: string): string[] {
   return text.trim().split(/\r?\n[ \t]*\r?\n\s*/).map(p => p.trim()).filter(p => p !== '');
+}
+
+/** 설계 6.10: 그 명령이 건드린 사진 묶음의 id들. 끝에 이 묶음들을 다듬는다. moveBlock·removeBlock과 다른 종류의 블록은 건드리지 않는다. */
+function touchedBundles(before: Story, cmd: Command): string[] {
+  switch (cmd.type) {
+    case 'setItemBox': case 'setLayout': case 'addPhotosToBlock': case 'removePhoto': case 'setFocus': case 'setTitle':
+    case 'addLabel': case 'updateLabel': case 'removeLabel': case 'titleToText': case 'tidyBlock': case 'reorderPhoto':
+    case 'swapPhotos': case 'replacePhoto': case 'setZoom': case 'turnPhoto':
+      return [cmd.blockId];
+    case 'movePhoto': // 떠나는 묶음과 가는 묶음 둘 다(새 묶음이나 지워진 묶음은 끝에서 건너뛴다)
+      return 'blockId' in cmd.to ? [cmd.blockId, cmd.to.blockId] : [cmd.blockId];
+    case 'textToTitle': {
+      const i = before.blocks.findIndex(b => b.id === cmd.blockId);
+      return i > 0 ? [before.blocks[i - 1]!.id] : [];
+    }
+    case 'insertPhotos': case 'insertSequence': case 'setSequenceCuts': case 'insertGif': case 'setGifRange':
+    case 'insertText': case 'updateText': case 'removeBlock': case 'moveBlock': case 'addLogo': case 'setTitleText':
+      return []; // 그 묶음에 쓰지 않는 명령
+    case 'duplicateBlock':
+      // 다듬을 것은 복사본이고(설계 6.10), 복사본은 명령 앞의 문서에 없어서 아래 끝의 되풀이가 직접 놓은 묶음이던 것으로 보지 않고
+      // box를 지운다. 그래서 명령 안에서 복사본만 다듬고 여기서는 아무것도 돌려주지 않는다. 원본은 다듬지 않는다.
+      return [];
+    default: {
+      const unreachable: never = cmd; // 새 명령은 여기서 다듬을지 정해야 한다
+      return unreachable;
+    }
+  }
 }
 
 export function applyCommand(story: Story, cmd: Command, newId: () => string): Story {
@@ -314,7 +455,12 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       const room = Math.max(0, MAX_PER_BLOCK - block.items.length);
       const fill = cmd.photos.slice(0, room);
       const rest = cmd.photos.slice(room);
-      block.items.push(...fill.map(p => toItem(p, newId)));
+      const added = fill.map(p => toItem(p, newId));
+      if (isFree(block)) {
+        const boxes = placeBelow(block.items.map(it => it.box!), fill.map(p => safeAspect(p.aspect)), s.width);
+        added.forEach((it, k) => { it.box = boxes[k]!; });
+      }
+      block.items.push(...added);
       blocks.splice(i + 1, 0, ...toBlocks(rest, newId));
       break;
     }
@@ -351,9 +497,17 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       if (block.items.length === 0) blocks.splice(i, 1);
       break;
     }
-    case 'setLayout':
-      photosBlock(s, cmd.blockId).layout = cmd.layout;
+    case 'setLayout': {
+      const block = photosBlock(s, cmd.blockId);
+      if (isFree(block)) {
+        // 사용자가 끌어서 바꾼 순서를 템플릿이 그대로 따른다: 보이는 순서로 다시 늘어놓는다
+        const order = readingOrder(repairBoxes(block.items.map(it => it.box!), s.width));
+        block.items = order.map(i => block.items[i]!);
+      }
+      for (const it of block.items) delete it.box;
+      block.layout = cmd.layout;
       break;
+    }
     case 'setFocus':
       photoItem(s, cmd.blockId, cmd.itemId).focus = {
         x: clamp(cmd.focus.x, 0, 1),
@@ -415,6 +569,171 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
     case 'setTitleText':
       s.title = cmd.title;
       break;
+    case 'setItemBox': {
+      // 설계 6.2: 찾기 → 지금 칸들(얼리기) → 받은 칸 고치기 → 검사 셋 → 모든 사진에 칸 적기와 글자
+      const block = photosBlock(s, cmd.blockId);
+      const item = photoItem(s, cmd.blockId, cmd.itemId);
+      const index = block.items.indexOf(item);
+      const boxes = frozenBoxes(block, cmd.aspects, s.width);
+      const now = boxes[index]!;
+      const next = fitBox(cmd.box, now, s.width);
+      if (sameBox(next, now)) throw new CommandError('사진의 자리가 그대로입니다');
+      if (boxes.some((b, i) => i !== index && hits(b, next))) throw new CommandError('다른 사진과 겹쳐서 그 자리에 놓을 수 없습니다');
+      const height = bundleBottom(boxes);
+      if (next.y + next.h > heightLimit(height)) throw new CommandError('묶음이 너무 길어집니다. 사진을 다른 묶음으로 나누세요');
+      block.items.forEach((it, i) => { it.box = i === index ? next : boxes[i]!; });
+      for (const want of cmd.labels ?? []) {
+        const label = item.labels.find((l) => l.id === want.id);
+        if (!label) continue; // 이 사진에 없는 글자는 건너뛴다
+        label.x = clamp(want.x, 0, 1);
+        label.y = clamp(want.y, 0, 1);
+      }
+      break;
+    }
+    case 'tidyBlock': {
+      const block = photosBlock(s, cmd.blockId);
+      if (!isFree(block)) throw new CommandError('정리할 빈틈이 없습니다');
+      const boxes = repairBoxes(block.items.map((it) => it.box!), s.width);
+      const tidy = tidyBoxes(boxes, s.width);
+      if (sameBoxes(tidy, boxes)) throw new CommandError('정리할 빈틈이 없습니다');
+      block.items.forEach((it, i) => { it.box = tidy[i]!; });
+      break;
+    }
+    case 'reorderPhoto': {
+      const block = photosBlock(s, cmd.blockId);
+      photoItem(s, cmd.blockId, cmd.itemId);
+      if (block.items.length < 2) throw new CommandError('순서를 바꿀 사진이 하나뿐입니다');
+      const boxes = frozenBoxes(block, cmd.aspects, s.width);
+      const aspects = block.items.map((it) => safeAspect(cmd.aspects?.[it.id]));
+      const order = orderAfter(block, aspects, s.width, cmd.itemId, cmd.to);
+      if (!order) throw new CommandError('사진의 순서가 그대로입니다');
+      const byId = new Map(block.items.map((it) => [it.id, it]));
+      if (isFree(block)) {
+        // 칸은 그대로 두고 사진이 칸을 옮겨 앉는다: 보이는 순서의 k번째 칸을 새 순서의 k번째 사진에게
+        const slots = readingOrder(boxes).map((i) => boxes[i]!);
+        order.forEach((id, k) => { byId.get(id)!.box = slots[k]!; });
+      }
+      block.items = order.map((id) => byId.get(id)!);
+      break;
+    }
+    case 'swapPhotos': {
+      if (cmd.a === cmd.b) throw new CommandError('같은 사진입니다');
+      const block = photosBlock(s, cmd.blockId);
+      const first = photoItem(s, cmd.blockId, cmd.a);
+      const second = photoItem(s, cmd.blockId, cmd.b);
+      const boxes = frozenBoxes(block, cmd.aspects, s.width);
+      const i = block.items.indexOf(first);
+      const j = block.items.indexOf(second);
+      if (isFree(block)) {
+        // 칸은 그대로 두고 두 사진이 칸을 맞바꾼다. items 순서는 그대로다.
+        first.box = boxes[j]!;
+        second.box = boxes[i]!;
+      } else {
+        const aspects = block.items.map((it) => safeAspect(cmd.aspects?.[it.id]));
+        if (!swapChangesOrder(block, aspects, s.width, cmd.a, cmd.b)) throw new CommandError('사진의 순서가 그대로입니다');
+        const items = block.items.slice();
+        [items[i], items[j]] = [items[j]!, items[i]!];
+        block.items = items;
+      }
+      break;
+    }
+    case 'movePhoto': {
+      const from = photosBlock(s, cmd.blockId);
+      const fromIndex = blockIndex(s, cmd.blockId);
+      const item = photoItem(s, cmd.blockId, cmd.itemId);
+      const refusal = moveRefusal(blocks, cmd.blockId, cmd.to);
+      if ('blockId' in cmd.to) {
+        if (refusal === 'same') throw new CommandError('같은 묶음입니다');
+        const dest = photosBlock(s, cmd.to.blockId); // notPhotos: 블록이 없거나 사진 블록이 아니라는 말로 거절한다
+        if (refusal === 'full') throw new CommandError(`한 묶음에는 사진을 ${MAX_PER_BLOCK}장까지 넣을 수 있습니다`);
+        delete item.box;
+        if (isFree(dest)) {
+          item.box = placeBelow(dest.items.map(it => it.box!), [turnedAspect(safeAspect(cmd.aspect), item.turn)], s.width)[0]!;
+        }
+        from.items = from.items.filter(it => it.id !== cmd.itemId);
+        if (from.items.length === 0) blocks.splice(fromIndex, 1);
+        dest.items.push(item);
+      } else {
+        const at = clampInt(cmd.to.at, 0, insertLimit(blocks));
+        const emptied = from.items.length === 1;
+        if (refusal === 'inPlace') throw new CommandError('사진이 이미 그 자리에 있습니다');
+        delete item.box;
+        from.items = from.items.filter(it => it.id !== cmd.itemId);
+        let target = at;
+        if (emptied) {
+          blocks.splice(fromIndex, 1);
+          if (fromIndex < at) target = at - 1;
+        }
+        blocks.splice(target, 0, { id: newId(), type: 'photos', layout: 'auto', items: [item] });
+      }
+      break;
+    }
+    case 'replacePhoto': {
+      const item = photoItem(s, cmd.blockId, cmd.itemId);
+      if (item.src.root === cmd.src.root && item.src.path === cmd.src.path) throw new CommandError('같은 사진입니다');
+      item.src = { root: cmd.src.root, path: cmd.src.path };
+      item.focus = { x: 0.5, y: 0.5 };
+      delete item.zoom;
+      delete item.turn;
+      break;
+    }
+    case 'setZoom': {
+      const item = photoItem(s, cmd.blockId, cmd.itemId);
+      const zoom = cleanZoom(cmd.zoom);
+      if (zoom === undefined) delete item.zoom;
+      else item.zoom = zoom;
+      if (cmd.focus) item.focus = { x: clamp(cmd.focus.x, 0, 1), y: clamp(cmd.focus.y, 0, 1) };
+      break;
+    }
+    case 'duplicateBlock': {
+      const i = blockIndex(s, cmd.blockId);
+      const original = blocks[i]!;
+      if (original.type === 'logo') throw new CommandError('로고 블록은 복제할 수 없습니다');
+      const copy = structuredClone(original);
+      copy.id = newId();
+      if (copy.type === 'photos') {
+        for (const it of copy.items) {
+          it.id = newId();
+          for (const l of it.labels) l.id = newId();
+        }
+        normalizeBundle(copy, s.width);
+      } else if (copy.type === 'sequence') {
+        for (const c of copy.cuts) c.id = newId();
+      }
+      blocks.splice(i + 1, 0, copy);
+      break;
+    }
+    case 'turnPhoto': {
+      const block = photosBlock(s, cmd.blockId);
+      const item = photoItem(s, cmd.blockId, cmd.itemId);
+      const turn = ((item.turn ?? 0) + 90) % 360;
+      if (turn === 0) delete item.turn;
+      else item.turn = turn as 90 | 180 | 270;
+      item.focus = { x: round4(1 - item.focus.y), y: round4(item.focus.x) };
+      if (isFree(block)) {
+        // 칸도 가운데를 붙잡고 맞바꾼다. 들어가지 않으면 칸은 그대로 두고 그림만 돈다(설계 6.9)
+        const boxes = repairBoxes(block.items.map((it) => it.box!), s.width);
+        const index = block.items.indexOf(item);
+        const next = turnedBox(boxes[index]!);
+        const height = bundleBottom(boxes);
+        const fits = next.x >= 0 && next.x + next.w <= s.width && next.y >= 0
+          && !boxes.some((b, i) => i !== index && hits(b, next))
+          && next.y + next.h <= heightLimit(height);
+        if (fits) item.box = next;
+      }
+      break;
+    }
   }
+  // 묶음을 직접 놓은 묶음으로 바꿀 수 있는 것은 setItemBox뿐이다. 그 밖의 명령은 명령 앞에 직접 놓은 묶음이던 것만 다듬고,
+  // 섞인 묶음은 (사진 하나를 뺐더니 남은 사진이 모두 box를 가지게 된 경우까지) 남은 box를 모두 지운다.
+  for (const id of touchedBundles(story, cmd)) {
+    const b = blocks.find(x => x.id === id);
+    if (b?.type !== 'photos') continue;
+    const before = story.blocks.find(x => x.id === id);
+    const wasFree = before?.type === 'photos' && isFree(before);
+    if (cmd.type === 'setItemBox' || wasFree) normalizeBundle(b, s.width);
+    else for (const it of b.items) delete it.box;
+  }
+  s.version = docVersion(s);
   return s;
 }

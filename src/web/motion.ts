@@ -8,10 +8,11 @@ export const reducedMotion = (): boolean =>
 type Rect = { left: number; top: number; width: number; height: number };
 
 /**
- * 사진 한 장이 from(자료 칸의 사진)에서 to(종이 위의 자리)로 날아간다. 화면 위에 잠깐 얹는 그림이며 끝나면 사라진다.
- * 날아가는 동안의 길이(ms)를 돌려준다. 잴 수 없는 자리(크기 0)면 아무것도 하지 않고 0.
+ * 사진 한 장이 from(자료 칸의 사진, 다른 묶음으로 옮긴 사진의 옛 자리)에서 to(종이 위의 자리)로 날아간다. 화면 위에 잠깐 얹는 그림이며
+ * 끝나면 사라진다. duration은 나는 길이(ms): 자료 칸에서 넣는 사진은 460, 다른 묶음으로 옮기는 사진은 280(--t-slow, 자유 배치 설계 9.10).
+ * 날아가는 동안의 길이(duration + delay)를 돌려준다. 잴 수 없는 자리(크기 0)면 아무것도 하지 않고 0.
  */
-export function flyPhoto(from: Rect, to: Rect, src: string, delay: number): number {
+export function flyPhoto(from: Rect, to: Rect, src: string, delay: number, duration = 460): number {
   if (reducedMotion() || from.width <= 0 || from.height <= 0 || to.width <= 0 || to.height <= 0) return 0;
   const ghost = document.createElement('img');
   if (typeof ghost.animate !== 'function') return 0;
@@ -27,7 +28,6 @@ export function flyPhoto(from: Rect, to: Rect, src: string, delay: number): numb
   const dy = to.top - from.top;
   const sx = to.width / from.width;
   const sy = to.height / from.height;
-  const duration = 460;
   // 살짝 들렸다가(커지며 기울어) 제자리로 내려앉는다.
   const anim = ghost.animate(
     [

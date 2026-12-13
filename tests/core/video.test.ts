@@ -1,18 +1,15 @@
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest';
-import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import sharp from 'sharp';
 import { FFMPEG_MISSING, VideoError, stopAllFfmpeg } from '../../src/core/ffmpeg';
 import { cutsDir, resolveAsset, type Roots } from '../../src/core/paths';
 import type { AssetRef } from '../../src/core/types';
 import { MAX_SECONDS, extractCuts, openVideo, previewFrame, pruneVideoCache, videoPoster } from '../../src/core/video';
 import { frameIndexOf, makeVideo, type FixtureVideo } from '../helpers/video';
-
-const execFileP = promisify(execFile);
+import { ffmpegProcessesUsing } from '../helpers/processes';
 
 // 진짜 runFfmpeg을 그대로 부르되, 몇 번 불렀는지 세고, 시작된 직후에 테스트가 끼어들 수 있게 한다.
 const ffmpegRuns = vi.hoisted(() => ({ count: 0, started: undefined as ((args: string[]) => void) | undefined }));
@@ -50,12 +47,6 @@ async function cacheEntries(): Promise<string[]> {
 }
 async function sha1(file: string): Promise<string> {
   return crypto.createHash('sha1').update(await fs.readFile(file)).digest('hex');
-}
-/** 이 테스트가 만든 영상을 입력으로 가진 ffmpeg 프로세스(다른 프로세스는 건드리지 않는다). */
-async function ffmpegProcessesUsing(marker: string): Promise<string[]> {
-  const { stdout } = await execFileP('powershell.exe', ['-NoProfile', '-Command',
-    `Get-CimInstance Win32_Process -Filter "Name='ffmpeg.exe'" | ForEach-Object { $_.CommandLine }`], { encoding: 'utf8' });
-  return stdout.split(/\r?\n/).filter((l) => l.includes(marker));
 }
 
 beforeAll(async () => {

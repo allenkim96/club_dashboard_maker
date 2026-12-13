@@ -4,7 +4,14 @@ export type AssetRef = { root: 'activity' | 'club'; path: string }; // 폴더 �
 export type Overlay = { text: string; color: 'auto' | string; size: number }; // size 기본 34
 export type Label = { id: string; text: string; x: number; y: number; rotate: number; color: string; size: number };
 // x,y는 사진 안 0~1. 기본 color '#F2792B', size 34, rotate -12
-export type PhotoItem = { id: string; src: AssetRef; focus: { x: number; y: number }; title?: Overlay; labels: Label[] };
+/** 묶음 안의 사진 칸(묶음 폭 기준 px). */
+export type Box = { x: number; y: number; w: number; h: number };
+export type Turn = 90 | 180 | 270;
+/** box는 사진을 직접 놓은 칸, zoom은 1~4배 확대, turn은 시계 방향으로 돌린 각도. 셋 다 없으면 템플릿이 자리를 정한다. */
+export type PhotoItem = {
+  id: string; src: AssetRef; focus: { x: number; y: number }; title?: Overlay; labels: Label[];
+  box?: Box; zoom?: number; turn?: Turn;
+};
 export type LayoutKind = 'auto' | 'row' | 'column' | 'bigTop' | 'grid' | 'half';
 export type TextBlock = { id: string; type: 'text'; paragraphs: string[] };
 export type PhotosBlock = { id: string; type: 'photos'; items: PhotoItem[]; layout: LayoutKind; title?: Overlay };
@@ -24,7 +31,7 @@ export type GifBlock = {
 };
 export type LogoBlock = { id: string; type: 'logo' };
 export type Block = TextBlock | PhotosBlock | SequenceBlock | GifBlock | LogoBlock;
-export type Story = { version: 1; rev: number; title: string; width: number; blocks: Block[]; exports: string[] };
+export type Story = { version: 1 | 2; rev: number; title: string; width: number; blocks: Block[]; exports: string[] };
 
 const AssetRefSchema = z.object({ root: z.enum(['activity', 'club']), path: z.string() });
 const OverlaySchema = z.object({ text: z.string(), color: z.string(), size: z.number() });
@@ -32,12 +39,16 @@ const LabelSchema = z.object({
   id: z.string(), text: z.string(), x: z.number(), y: z.number(),
   rotate: z.number(), color: z.string(), size: z.number(),
 });
+const BoxSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
 const PhotoItemSchema = z.object({
   id: z.string(),
   src: AssetRefSchema,
   focus: z.object({ x: z.number(), y: z.number() }),
   title: OverlaySchema.optional(),
   labels: z.array(LabelSchema),
+  box: BoxSchema.optional(),
+  zoom: z.number().optional(),
+  turn: z.union([z.literal(90), z.literal(180), z.literal(270)]).optional(),
 });
 const BlockSchema = z.discriminatedUnion('type', [
   z.object({ id: z.string(), type: z.literal('text'), paragraphs: z.array(z.string()) }),
@@ -71,13 +82,20 @@ const BlockSchema = z.discriminatedUnion('type', [
 ]);
 
 export const StorySchema: z.ZodType<Story> = z.object({
-  version: z.literal(1),
+  version: z.union([z.literal(1), z.literal(2)]),
   rev: z.number().int(),
   title: z.string(),
   width: z.number().positive(),
   blocks: z.array(BlockSchema),
   exports: z.array(z.string()),
 });
+
+/** 어느 사진 묶음의 어느 사진에든 box, zoom, turn 가운데 하나라도 있으면 2, 아니면 1 */
+export function docVersion(story: Story): 1 | 2 {
+  const has = story.blocks.some((b) => b.type === 'photos'
+    && b.items.some((i) => i.box !== undefined || i.zoom !== undefined || i.turn !== undefined));
+  return has ? 2 : 1;
+}
 
 export function emptyStory(title: string): Story {
   return { version: 1, rev: 0, title, width: 1200, blocks: [], exports: [] };

@@ -1,7 +1,8 @@
 import type { CSSProperties } from 'react';
 import { computeLayout, type Rect } from '../core/layout';
+import { MISSING_ASPECT, bundleGeometry, isFree, turnFrame, turnedFocus, zoomOf } from '../core/place';
 import type { AssetInfo } from '../core/library';
-import type { AssetRef, Block, GifBlock, Label, Overlay, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
+import type { AssetRef, Block, GifBlock, Label, Overlay, PhotoItem, PhotosBlock, SequenceBlock, Story, Turn } from '../core/types';
 
 export type RenderCtx = {
   assets: Map<string, AssetInfo>; // key = `${root}:${path}`
@@ -17,7 +18,6 @@ export type RenderCtx = {
 const TITLE_MARGIN = 16;
 const DARK_TEXT = '#111111';
 const LIGHT_TEXT = '#FFFFFF';
-const MISSING_ASPECT = 4 / 3;
 const LIGHT_SHADOW = '0 1px 6px rgba(255, 255, 255, 0.7)';
 const DARK_SHADOW = '0 1px 6px rgba(0, 0, 0, 0.55)';
 
@@ -43,8 +43,9 @@ function colorLuma(color: string): number {
 
 const shadowFor = (color: string) => (colorLuma(color) < 0.62 ? LIGHT_SHADOW : DARK_SHADOW);
 
-function aspectOf(src: AssetRef, ctx: RenderCtx): number {
-  const a = ctx.assets.get(assetKey(src));
+/** 자료 목록의 가로/세로. 자료가 없거나 크기가 쓸 수 없으면 MISSING_ASPECT. */
+export function assetAspect(src: AssetRef, assets: Map<string, AssetInfo>): number {
+  const a = assets.get(assetKey(src));
   return a && a.width > 0 && a.height > 0 ? a.width / a.height : MISSING_ASPECT;
 }
 
@@ -89,6 +90,20 @@ function MissingText({ src, what = '사진' }: { src: AssetRef; what?: '사진' 
 
 const boxStyle = (rect: Rect): CSSProperties => ({ left: px(rect.x), top: px(rect.y), width: px(rect.w), height: px(rect.h) });
 
+type Point = { x: number; y: number };
+
+/** img의 보이는 부분(object-position)과, 확대하면 같은 점을 기준으로 한 scale. p는 img 좌표의 0~1. */
+function imgStyle(p: Point, zoom: number): CSSProperties {
+  const at = `${p.x * 100}% ${p.y * 100}%`;
+  return zoom === 1 ? { objectPosition: at } : { objectPosition: at, transform: `scale(${zoom})`, transformOrigin: at };
+}
+
+/** 돌린 사진을 감싸는 span: turnFrame의 틀에 놓고 그 가운데(= 칸의 가운데)를 기준으로 돈다. 넘친 부분은 figure가 자른다. */
+function turnStyle(rect: Rect, turn: Turn): CSSProperties {
+  const f = turnFrame(rect.w, rect.h, turn);
+  return { left: px(f.left), top: px(f.top), width: px(f.width), height: px(f.height), transform: `rotate(${turn}deg)` };
+}
+
 function FigureView({ item, rect, ctx }: { item: PhotoItem; rect: Rect; ctx: RenderCtx }) {
   const asset = ctx.assets.get(assetKey(item.src));
   const box = boxStyle(rect);
@@ -112,25 +127,31 @@ function FigureView({ item, rect, ctx }: { item: PhotoItem; rect: Rect; ctx: Ren
       </figure>
     );
   }
+  const zoom = zoomOf(item);
+  const img = (p: Point) => <img src={ctx.urlFor(item.src)} alt="" draggable={false} style={imgStyle(p, zoom)} />;
   return (
     <figure data-item-id={item.id} style={box}>
-      <img
-        src={ctx.urlFor(item.src)}
-        alt=""
-        draggable={false}
-        style={{ objectPosition: `${item.focus.x * 100}% ${item.focus.y * 100}%` }}
-      />
+      {item.turn === undefined ? (
+        img(item.focus)
+      ) : (
+        <span className="turn" style={turnStyle(rect, item.turn)}>
+          {img(turnedFocus(item.focus, item.turn))}
+        </span>
+      )}
       {overlays}
     </figure>
   );
 }
 
 function PhotosView({ block, width, ctx }: { block: PhotosBlock; width: number; ctx: RenderCtx }) {
-  const layout = computeLayout(block.items.map((i) => aspectOf(i.src, ctx)), block.layout, width);
+  const layout = bundleGeometry(block, block.items.map((i) => assetAspect(i.src, ctx.assets)), width);
+  const free = isFree(block);
   const topLumas: number[] = [];
   block.items.forEach((item, i) => {
     const luma = ctx.assets.get(assetKey(item.src))?.topLuma;
-    if (layout.rects[i]!.y === 0 && luma != null) topLumas.push(luma);
+    const r = layout.rects[i]!;
+    const underTitle = free ? r.y <= TITLE_MARGIN && TITLE_MARGIN < r.y + r.h : r.y === 0;
+    if (underTitle && luma != null) topLumas.push(luma);
   });
   const title = block.title;
   return (
@@ -153,7 +174,7 @@ function PhotosView({ block, width, ctx }: { block: PhotosBlock; width: number; 
  * 컷에는 data-item-id를 달지 않는다: 화면에서 눌러도 컷 하나가 아니라 블록을 고른다.
  */
 function SequenceView({ block, width, ctx }: { block: SequenceBlock; width: number; ctx: RenderCtx }) {
-  const layout = computeLayout(block.cuts.map((c) => aspectOf(c.src, ctx)), 'row', width);
+  const layout = computeLayout(block.cuts.map((c) => assetAspect(c.src, ctx.assets)), 'row', width);
   const topLumas = block.cuts.flatMap((c) => {
     const luma = ctx.assets.get(assetKey(c.src))?.topLuma;
     return luma != null ? [luma] : [];

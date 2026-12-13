@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import sharp from 'sharp';
 import { FFMPEG_MISSING, VideoError, ffmpegPath, runFfmpeg, stopAllFfmpeg } from '../../src/core/ffmpeg';
 import { frameIndexOf, makeVideo, type FixtureVideo } from '../helpers/video';
+import { ffmpegProcessesUsing } from '../helpers/processes';
 
 const execFileP = promisify(execFile);
 const still = (n: number): FixtureVideo => ({ name: 'still.mp4', width: 180, height: 320, frames: n, draw: () => ({}) });
@@ -20,12 +21,6 @@ async function firstFrame(file: string, extra: string[] = []): Promise<Buffer> {
   const chunks: Buffer[] = [];
   await runFfmpeg([...extra, '-i', file, '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'], { onStdout: (c) => chunks.push(c) });
   return Buffer.concat(chunks);
-}
-/** 이 테스트가 만든 임시 폴더를 입력으로 가진 ffmpeg 프로세스가 남아 있는지(다른 프로세스는 건드리지 않는다). */
-async function ffmpegProcessesUsing(marker: string): Promise<string[]> {
-  const { stdout } = await execFileP('powershell.exe', ['-NoProfile', '-Command',
-    `Get-CimInstance Win32_Process -Filter "Name='ffmpeg.exe'" | ForEach-Object { $_.CommandLine }`], { encoding: 'utf8' });
-  return stdout.split(/\r?\n/).filter((l) => l.includes(marker));
 }
 
 afterEach(() => {

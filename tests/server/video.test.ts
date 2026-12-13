@@ -1,8 +1,6 @@
-import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import type { FastifyInstance } from 'fastify';
 import sharp from 'sharp';
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
@@ -15,8 +13,7 @@ import type { CutFile, VideoSheet } from '../../src/core/video';
 import { buildApp } from '../../src/server/app';
 import { makeClub } from '../helpers/fixtures';
 import { frameIndexOf, makeVideo, type FixtureVideo } from '../helpers/video';
-
-const execFileP = promisify(execFile);
+import { ffmpegProcessesUsing } from '../helpers/processes';
 
 // 진짜 runFfmpeg을 그대로 부르되, 몇 번 불렀는지 세고, 시작된 직후에 테스트가 끼어들 수 있게 한다.
 const ffmpegRuns = vi.hoisted(() => ({ count: 0, started: undefined as ((args: string[]) => void) | undefined }));
@@ -75,12 +72,6 @@ const routes = (rel: string) => [
   { method: 'GET' as const, url: `${base}/video/frame?${q({ path: rel, i: '3', k: 'x' })}` },
   { method: 'POST' as const, url: `${base}/video/cuts`, payload: { path: rel, frames: [3, 4] } },
 ];
-/** 이 테스트가 만든 영상을 입력으로 가진 ffmpeg 프로세스(다른 프로세스는 건드리지 않는다). */
-async function ffmpegProcessesUsing(marker: string): Promise<string[]> {
-  const { stdout } = await execFileP('powershell.exe', ['-NoProfile', '-Command',
-    `Get-CimInstance Win32_Process -Filter "Name='ffmpeg.exe'" | ForEach-Object { $_.CommandLine }`], { encoding: 'utf8' });
-  return stdout.split(/\r?\n/).filter((l) => l.includes(marker));
-}
 const clips = () => path.join(roots.activityDir, CLIPS);
 /** 오류 답은 브라우저가 보관하거나 304로 되살릴 수 없어야 한다. */
 function expectNotCached(res: { headers: Record<string, unknown> }, label: string): void {

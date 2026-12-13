@@ -192,7 +192,8 @@ export function Editor(props: {
   const members = props.members ?? NO_MEMBERS;
   const [assets, setAssets] = useState<AssetInfo[] | null>(null);
   const [assetError, setAssetError] = useState<string | null>(null);
-  const { story, run, undo, redo, jump, adopt, error, busy } = useStory(activity);
+  const flush = useRef<(() => Promise<void>) | null>(null);
+  const { story, run, undo, redo, jump, adopt, error, busy } = useStory(activity, { before: () => flush.current?.() });
   const history = useHistory(activity, story?.rev ?? null);
   const [assetsOpen, setAssetsOpen] = useState(true);
   const [writeKey, setWriteKey] = useState(0);
@@ -304,15 +305,80 @@ export function Editor(props: {
     setViewing(null);
   }, []);
 
-  // 고른 것이 문서에서 사라지면(되돌리기, 지우기, 바깥 변경) 고른 것을 푼다.
+  // 고른 것이 문서에서 사라지면(되돌리기, 지우기, 바깥 변경) 고른 것을 푼다. 함수로 푼다: 같은 그리기에서 편집 칸이 새로 고른 것(다른 묶음으로 옮긴 사진)은 두어야 한다.
   const live = story !== null && findSelection(story, selected) !== null ? selected : null;
   useEffect(() => {
-    if (story !== null && selected !== null && live === null) setSelected(null);
+    if (story !== null && selected !== null && live === null) setSelected((cur) => (cur === selected ? null : cur));
   }, [story, selected, live]);
   useEffect(() => {
     if (titleFor !== null && live?.blockId !== titleFor) setTitleFor(null);
   }, [live, titleFor]);
   const placed = useCallback(() => setClearPick((n) => n + 1), []);
+
+  // 사진 바꾸기(설계 9.7): 왼쪽에서 한 장 골라 둔 채 `바꾸기`를 누르면 바로, 아니면 "고르는 중"이 되어 다음에 누른 사진으로 바꾼다.
+  const [replacing, setReplacing] = useState<{ blockId: string; itemId: string } | null>(null);
+  const replaceWith = useCallback(async (target: { blockId: string; itemId: string }, src: AssetRef) => {
+    // 키로 옮기던 값이 있으면 먼저 보낸다(바꾸기가 그 값을 덮거나 그 값이 새 사진에 얹히지 않게)
+    // 먼저 보낸 값이 실패하면 바꾸지 않는다(오류는 이미 머리줄에 떴다): 기다림도 끝낸다
+    try {
+      await flush.current?.();
+    } catch {
+      setReplacing(null);
+      return;
+    }
+    if (await run({ type: 'replacePhoto', ...target, src })) {
+      setReplacing(null);
+      placed();
+    }
+  }, [run, placed]);
+  const startReplace = useCallback(() => {
+    const target = live?.itemId !== undefined && live.labelId === undefined ? { blockId: live.blockId, itemId: live.itemId } : null;
+    if (target === null) return;
+    // 닫힌 자료 칸은 지금 고른 것이 아니다(칸이 닫혀도 마지막 값이 남아 있다)
+    if (assetsOpen && pending.length === 1) {
+      void replaceWith(target, pending[0]!);
+      return;
+    }
+    setAssetsOpen(true);
+    setReplacing(target);
+  }, [live, assetsOpen, pending, replaceWith]);
+  const pickReplacement = useCallback((src: AssetRef) => {
+    if (replacing !== null) void replaceWith(replacing, src);
+  }, [replacing, replaceWith]);
+  // 고르는 중은 어느 길로든 끝난다: 고른 것이 바뀌거나 사라질 때(사진 지우기 포함), 문서가 바뀔 때(되돌리기·다른 창), 영상 띠를 열 때, 도구 띠와 자료 칸 밖을 누를 때
+  const replacingRev = useRef<number | null>(null);
+  useEffect(() => {
+    if (replacing === null) {
+      replacingRev.current = null;
+      return;
+    }
+    replacingRev.current ??= story?.rev ?? null;
+    if (live?.blockId !== replacing.blockId || live.itemId !== replacing.itemId || live.labelId !== undefined) setReplacing(null);
+    else if (story !== null && story.rev !== replacingRev.current) setReplacing(null);
+  }, [replacing, live, story]);
+  useEffect(() => {
+    if (film !== null) setReplacing(null);
+  }, [film]);
+  useEffect(() => {
+    if (replacing === null) return;
+    const onDown = (e: Event) => {
+      if (e.target instanceof Element && e.target.closest('.assets, .toolbar-wrap')) return;
+      setReplacing(null);
+    };
+    // Esc(설계 9.7): 초점이 자료 칸 같은 이야기 칸 밖에 있으면 이야기 칸의 키 처리는 물러나므로 여기서 끝낸다. 칸 안의 Esc는 그쪽이 차례대로 맡는다(받았으면 defaultPrevented).
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.target instanceof Element && e.target.closest('.story-pane')) return;
+      e.preventDefault();
+      setReplacing(null);
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [replacing]);
 
   useEffect(() => {
     const wait = awaitBlock.current;
@@ -640,13 +706,14 @@ export function Editor(props: {
             </button>
           </nav>
           {assetsOpen && (
-            <aside className="assets col" inert={frozen}>
+            <aside className={`assets col${replacing !== null ? ' is-picking' : ''}`} inert={frozen}>
               {paneAssets === null ? (
                 <p className="pane-empty">사진을 읽는 중입니다.</p>
               ) : (
                 <AssetPane
                   activity={activity} assets={paneAssets} used={used} onSelectionChange={setPending} clearKey={clearPick} onInsert={insertAtEnd}
-                  onOpenVideo={openVideoAtEnd} videoSeconds={videoSeconds} onDropFiles={frozen ? undefined : dropOnList} fresh={fresh}
+                  onOpenVideo={replacing !== null ? undefined : openVideoAtEnd} videoSeconds={videoSeconds} onDropFiles={frozen ? undefined : dropOnList} fresh={fresh}
+                  onPickOne={replacing !== null ? pickReplacement : null}
                 />
               )}
             </aside>
@@ -664,6 +731,7 @@ export function Editor(props: {
                   selected={live}
                   onSelect={setSelected}
                   run={run}
+                  flush={flush}
                   pendingAssets={pending}
                   onPlaced={placed}
                   members={members}
@@ -680,6 +748,9 @@ export function Editor(props: {
                   gifErrors={gifErrors}
                   openTitleFor={titleFor}
                   reveal={reveal}
+                  replacing={replacing !== null}
+                  onCancelReplace={() => setReplacing(null)}
+                  onReplace={startReplace}
                 />
               )}
             </main>

@@ -4,14 +4,18 @@ import sharp from 'sharp';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import crypto from 'node:crypto';
 import {
-  compose, composeParts, EXPORT_TIMEOUT_MS, ExportError, planPages, saveExport, shootBlocks, shootStory, staleExports, type ExportFile, type ExportOptions, type Shot,
+  compose, composeParts, EXPORT_TIMEOUT_MS, ExportError, imageLimits, planPages, saveExport, shootBlocks, shootStory, staleExports, type ExportFile, type ExportOptions, type Shot,
 } from '../../src/core/export';
 import { computeLayout } from '../../src/core/layout';
 import { listAssets } from '../../src/core/library';
 import { clubToolDir, cutsDir, gifsDir, outputDir, toolDir, userDir } from '../../src/core/paths';
 import { StoryStore } from '../../src/core/store';
 import type { AssetRef, Block, GifBlock, PhotoItem, Story } from '../../src/core/types';
+import type { AssetInfo } from '../../src/core/library';
+import { assetKey } from '../../src/render/StoryView';
+import { B, bundle, photoItem, storyOf } from '../helpers/bundles';
 import { makeClub } from '../helpers/fixtures';
+import { SAMPLES } from '../helpers/sampleStories';
 
 type Club = Awaited<ReturnType<typeof makeClub>>;
 const clubs: Club[] = [];
@@ -584,3 +588,68 @@ describe('export with gif blocks', () => {
     expect((await listAssets(c.roots.activityDir)).map((a) => [a.kind, a.name])).toEqual([['gif', 'a.gif']]);
   }, 60_000);
 });
+
+describe('imageLimits', () => {
+  const info = (path: string, width: number, height: number): AssetInfo => ({
+    ref: { root: 'activity', path }, aliases: [], kind: 'photo', name: path, bytes: 1, width, height, takenAt: null, topLuma: 0.5,
+  });
+  const assetsOf = (...list: AssetInfo[]) => new Map(list.map((a) => [assetKey(a.ref), a]));
+  const wide = assetsOf(info('w.jpg', 3000, 2000)); // 비율 1.5
+
+  test('a story with no box, zoom or turn has no entry: every photo stays at 2400', () => {
+    for (const sample of SAMPLES.filter((x) => x.name.startsWith('layout-'))) {
+      expect(imageLimits(sample.story, sample.ctx.assets).size).toBe(0);
+    }
+  });
+
+  test('a wide photo in a tall box needs the cover size (설계 8.6의 예)', () => {
+    const withItem = (extra: object) => storyOf(bundle('b', [photoItem('w', { box: B(0, 0, 300, 1200), ...extra })]));
+    expect(imageLimits(withItem({}), wide).get(assetKey({ root: 'activity', path: 'w.jpg' }))).toBe(3600);
+    expect(imageLimits(withItem({ zoom: 2 }), wide).get(assetKey({ root: 'activity', path: 'w.jpg' }))).toBe(7200);
+  });
+
+  test('a zoomed photo in a template bundle', () => {
+    const s = storyOf(bundle('b', [photoItem('w', { zoom: 3 })], 'row'));
+    expect(imageLimits(s, wide).get(assetKey({ root: 'activity', path: 'w.jpg' }))).toBe(7200);
+  });
+
+  test('a turned photo uses the turned aspect', () => {
+    const s = storyOf(bundle('b', [photoItem('w', { box: B(0, 0, 300, 1200), turn: 90 })]));
+    // 돌린 비율 2/3: 칸 300×1200 → 덮는 그림 max(300, 800)×max(1200, 450) = 800×1200
+    expect(imageLimits(s, wide).get(assetKey({ root: 'activity', path: 'w.jpg' }))).toBe(2400);
+  });
+
+  test('the same photo used twice takes the larger limit, and never less than 2400', () => {
+    const src = { root: 'activity' as const, path: 'w.jpg' };
+    const key = assetKey(src);
+    const twice = storyOf(
+      bundle('b1', [photoItem('w1', { src, zoom: 2 })], 'row'),
+      bundle('b2', [photoItem('w2', { src, zoom: 3 })], 'row'),
+    );
+    expect(imageLimits(twice, wide).get(key)).toBe(7200);
+    // 작은 칸: 덮는 그림은 300×200 → 2 × 300 = 600이 나오지만 한도는 2400 아래로 내려가지 않는다
+    const small = storyOf(bundle('b', [photoItem('w', { src, box: B(0, 0, 300, 200), turn: 180 })]));
+    expect(imageLimits(small, wide).get(key)).toBe(2400);
+  });
+});
+
+test('a wide photo in a 300×1200 box is exported with its stripes alive', async () => {
+  const c = await club();
+  const W = 3600;
+  const H = 2400;
+  const raw = Buffer.alloc(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) raw[y * W + x] = x % 2 === 0 ? 0 : 255;
+  await sharp(raw, { raw: { width: W, height: H, channels: 1 } }).png().toFile(path.join(c.roots.activityDir, 'stripes.png'));
+  const s = storyOf(bundle('b', [photoItem('s', { src: { root: 'activity', path: 'stripes.png' }, box: B(0, 0, 300, 1200), zoom: 2 })]));
+  const [x] = await shootBlocks(s, c.roots);
+  const { data, info } = await sharp(x!.png).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  let min = 255;
+  let max = 0;
+  for (let px = 0; px < 300; px++) {
+    const v = data[((12 + 600) * info.width + px) * info.channels]!;
+    min = Math.min(min, v);
+    max = Math.max(max, v);
+  }
+  expect(min).toBeLessThan(64);
+  expect(max).toBeGreaterThan(192);
+}, 120_000);

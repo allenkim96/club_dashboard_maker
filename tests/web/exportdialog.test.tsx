@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { StrictMode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -141,6 +142,26 @@ describe('ExportDialog', () => {
     expect([...list.querySelectorAll('li')].map((li) => li.textContent)).toEqual(files);
     expect(screen.queryByRole('button', { name: '저장' })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '닫기' }));
+  });
+
+  test('a prepare left over from a remount (StrictMode) neither undoes the save nor replaces the plan', async () => {
+    // 개발 빌드의 StrictMode는 열 때 효과를 두 번 돌린다: 준비가 둘 나간다. 늦게 온 첫 준비가 저장한 화면을 되돌리면 안 된다.
+    const user = userEvent.setup();
+    const finishes: ((p: ExportPlan) => void)[] = [];
+    const prepare = vi.spyOn(api, 'exportPrepare').mockImplementation(() => new Promise((r) => { finishes.push(r); }));
+    const files = [`${OUT}\\${ACTIVITY}.png`];
+    const commit = vi.spyOn(api, 'exportCommit').mockResolvedValue({ files, stale: [] });
+    render(<StrictMode><ExportDialog activity={ACTIVITY} story={STORY} ctx={CTX} onClose={vi.fn()} /></StrictMode>);
+    expect(prepare).toHaveBeenCalledTimes(2);
+    await act(async () => finishes[1]!(plan({ token: 't2' })));
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    expect(await screen.findByText('저장했습니다')).toBeTruthy();
+    await act(async () => finishes[0]!(plan({ token: 't1', height: 100 })));
+    expect(screen.getByText('저장했습니다')).toBeTruthy();
+    expect([...screen.getByRole('list', { name: '저장한 파일' }).querySelectorAll('li')].map((li) => li.textContent)).toEqual(files);
+    expect(screen.queryByRole('button', { name: '저장' })).toBeNull();
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(commit.mock.calls[0]![1]).toBe('t2');
   });
 
   test('after saving, the tool\'s earlier files still in the folder are named once, under the saved list', async () => {

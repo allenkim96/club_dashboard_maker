@@ -10,7 +10,7 @@ const RETRY = '잠시 뒤 다시 해 보세요';
  * onRev로 바깥 변경(다른 창, 다음 단계의 Claude)을 받아 다시 읽는다.
  * 실패하면 error에 한 문장을 두고 문서는 그대로 둔다.
  */
-export function useStory(activity: string): {
+export function useStory(activity: string, opts?: { before?(): Promise<void> | void }): {
   story: Story | null;
   /** 서버가 받았으면 true, 실패했으면(error에 문장) false */
   run(cmd: Command): Promise<boolean>;
@@ -29,6 +29,9 @@ export function useStory(activity: string): {
   const current = useRef<Story | null>(null);
   const alive = useRef(true);
   const [out, setOut] = useState(0);
+  // 그릴 때마다 새 객체가 오므로 ref로 읽는다: undo·redo·jump의 정체가 바뀌지 않는다.
+  const before = useRef(opts?.before);
+  before.current = opts?.before;
 
   // rev는 늘기만 하므로, 늦게 도착한 옛 답은 버린다.
   const accept = useCallback((next: Story) => {
@@ -75,17 +78,38 @@ export function useStory(activity: string): {
     }
   }, [activity, accept, fail]);
 
+  // 되돌리기·다시 하기·건너뛰기는 누른 차례대로 하나씩 서버에 간다(앞의 것이 끝난 뒤에 다음 것).
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const enqueue = useCallback((send: () => Promise<void>) => {
+    queue.current = queue.current.then(async () => {
+      try {
+        // 기다리는 값이 있으면 그것이 먼저 서버에 가야 한다. 그것이 실패했으면(오류 문장은 이미 떠 있다) 보내지 않는다.
+        try {
+          await before.current?.();
+        } catch {
+          return;
+        }
+        await send();
+      } catch (e) {
+        fail(e);
+      }
+    });
+  }, [fail]);
+
   const step = useCallback((kind: 'undo' | 'redo') => {
-    api[kind](activity).then((s) => {
+    enqueue(async () => {
+      const s = await api[kind](activity);
       if (s) accept(s); // 되돌릴 것이 없으면(204) 아무것도 바꾸지 않는다
-    }, fail);
-  }, [activity, accept, fail]);
+    });
+  }, [activity, accept, enqueue]);
 
   const undo = useCallback(() => step('undo'), [step]);
   const redo = useCallback(() => step('redo'), [step]);
   const jump = useCallback((to: JumpTo) => {
-    api.jump(activity, to).then(accept, fail);
-  }, [activity, accept, fail]);
+    enqueue(async () => {
+      accept(await api.jump(activity, to));
+    });
+  }, [activity, accept, enqueue]);
 
   return { story, run, undo, redo, jump, adopt: accept, error, busy: out > 0 };
 }

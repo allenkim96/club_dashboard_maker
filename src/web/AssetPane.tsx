@@ -39,6 +39,8 @@ export function AssetPane(props: {
   onInsert?(refs: AssetRef[]): void;
   /** 영상 칸을 누르면(Enter·Space 포함) 그 영상의 필름 띠를 연다. */
   onOpenVideo?(video: AssetInfo): void;
+  /** 있으면 사진 한 장을 누르는 것이 고르기 대신 이것을 부른다(사진 바꾸기: 고르는 중). 영상 칸은 듣지 않는다. */
+  onPickOne?: ((ref: AssetRef) => void) | null;
   /** 이번 실행에서 펼쳐 본 영상의 길이(초). assetKey → 초. 없는 영상은 길이를 적지 않는다(칸을 그리려고 영상을 펼치지 않는다). */
   videoSeconds?: ReadonlyMap<string, number>;
   /** 브라우저 밖의 파일을 이 칸에 놓았을 때(편집 화면이 폴더에 복사만 한다). 없으면 받지 않는다. */
@@ -110,6 +112,11 @@ export function AssetPane(props: {
   function choose(index: number, mods: Mods) {
     const asset = order[index];
     if (!asset || asset.kind !== 'photo') return;
+    // 사진 바꾸기: 누른 사진 하나를 알리고 고르기는 건드리지 않는다(마우스 누르기와 Enter·Space 모두)
+    if (props.onPickOne) {
+      props.onPickOne(asset.ref);
+      return;
+    }
     const key = keyOf(asset);
     setSelected((prev) => {
       if (mods.range && anchor.current !== null) {

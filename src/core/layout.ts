@@ -1,6 +1,6 @@
-import type { LayoutKind } from './types';
+import type { Box, LayoutKind } from './types';
 
-export type Rect = { x: number; y: number; w: number; h: number };
+export type Rect = Box;
 export type Layout = { height: number; rects: Rect[] };
 
 export const MAX_ROW_RATIO = 0.9; // 한 줄 높이는 width * 0.9를 넘지 않는다.

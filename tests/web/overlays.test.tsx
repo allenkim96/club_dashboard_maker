@@ -6,9 +6,10 @@ import type { Command } from '../../src/core/commands';
 import type { AssetInfo } from '../../src/core/library';
 import type { AssetRef, Label, LayoutKind, PhotoItem, Story } from '../../src/core/types';
 import { assetKey, type RenderCtx } from '../../src/render/StoryView';
-import { focusAfterDrag } from '../../src/web/FocusDrag';
+import { focusAfterDrag } from '../../src/core/place';
 import { clampLabelCenter, LabelLayer, resizedLabel, rotatedLabel } from '../../src/web/LabelLayer';
 import { StoryPane, type Selection } from '../../src/web/StoryPane';
+import { fakeLayout } from '../helpers/weblayout';
 
 const ref = (p: string): AssetRef => ({ root: 'activity', path: p });
 const photo = (name: string, w: number, h: number): AssetInfo => ({
@@ -44,30 +45,16 @@ function makeStory(opts: { layout?: LayoutKind; bundleTitle?: string; items?: Ph
   };
 }
 
-/** jsdom은 배치를 하지 않는다: 인라인 style의 left/top/width/height를 offset 값으로 돌려준다. */
+/** jsdom은 배치를 하지 않는다: 인라인 style의 left/top/width/height를 offset 값으로 돌려준다(tests/helpers/weblayout.ts). */
 let restoreLayout: (() => void) | null = null;
-function fakeLayout() {
-  const map = { offsetLeft: 'left', offsetTop: 'top', offsetWidth: 'width', offsetHeight: 'height' } as const;
-  const saved = Object.keys(map).map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k)] as const);
-  for (const [k, css] of Object.entries(map)) {
-    Object.defineProperty(HTMLElement.prototype, k, {
-      configurable: true,
-      get(this: HTMLElement) {
-        const v = this.style[css as 'left'];
-        return v.endsWith('px') ? parseFloat(v) : 0;
-      },
-    });
-  }
-  restoreLayout = () => {
-    for (const [k, d] of saved) if (d) Object.defineProperty(HTMLElement.prototype, k, d);
-  };
-}
 
 function rectOf(w: number, h: number): DOMRect {
   return { left: 0, top: 0, right: w, bottom: h, width: w, height: h, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
 }
 
-beforeEach(fakeLayout);
+beforeEach(() => {
+  restoreLayout = fakeLayout();
+});
 afterEach(() => {
   cleanup();
   restoreLayout?.();
@@ -196,36 +183,6 @@ describe('overlays on the paper', () => {
     });
   });
 
-  test('focus drag is available only in grid layout', async () => {
-    const grid = makeStory({ layout: 'grid' });
-    const { run, rerender } = renderPane(grid, { blockId: 'p1', itemId: 'i1' });
-    const drag = screen.getByLabelText('끌어서 보이는 부분 옮기기');
-    // 격자에서 i1은 600×633 칸, 사진은 4:3 → 가로로 244px 넘친다. 왼쪽으로 61px 끌면 오른쪽이 더 보인다.
-    fireEvent.pointerDown(drag, { button: 0, pointerId: 2, clientX: 300, clientY: 300 });
-    fireEvent.pointerMove(drag, { pointerId: 2, clientX: 239, clientY: 340 });
-    const img = document.querySelector('figure[data-item-id="i1"] img') as HTMLElement;
-    expect(img.style.objectPosition).toBe('75% 50%'); // 끄는 동안 바로 보인다
-    fireEvent.pointerUp(drag, { pointerId: 2, clientX: 239, clientY: 340 });
-    expect(run).toHaveBeenCalledTimes(1);
-    expect(run).toHaveBeenCalledWith({ type: 'setFocus', blockId: 'p1', itemId: 'i1', focus: { x: 0.75, y: 0.5 } });
-    await waitFor(() => expect(img.style.objectPosition).toBe('50% 50%'));
-
-    // 다른 배치에서는 없다.
-    for (const layout of ['row', 'column', 'bigTop', 'half'] as const) {
-      rerender(<StoryPane story={makeStory({ layout })} ctx={ctx} selected={{ blockId: 'p1', itemId: 'i1' }} onSelect={vi.fn()} run={run} />);
-      expect(screen.queryByLabelText('끌어서 보이는 부분 옮기기')).toBeNull();
-    }
-    // '자동'이 격자로 풀리면(가로 사진 4장) 있다. 사진 2장 '자동'은 격자가 아니다.
-    rerender(<StoryPane story={makeStory()} ctx={ctx} selected={{ blockId: 'p1', itemId: 'i1' }} onSelect={vi.fn()} run={run} />);
-    expect(screen.queryByLabelText('끌어서 보이는 부분 옮기기')).toBeNull();
-    const four = makeStory({ items: ['a', 'b', 'c', 'd'].map((n) => item(n, '가로.jpg')) });
-    rerender(<StoryPane story={four} ctx={ctx} selected={{ blockId: 'p1', itemId: 'a' }} onSelect={vi.fn()} run={run} />);
-    expect(screen.getByLabelText('끌어서 보이는 부분 옮기기')).toBeTruthy();
-    // 묶음만 골랐을 때는 없다.
-    rerender(<StoryPane story={grid} ctx={ctx} selected={{ blockId: 'p1' }} onSelect={vi.fn()} run={run} />);
-    expect(screen.queryByLabelText('끌어서 보이는 부분 옮기기')).toBeNull();
-  });
-
   test('focusAfterDrag clamps to 0..1 and leaves an axis without overflow alone', () => {
     // 600×633 칸, 4:3 사진: 가로 244px 넘침, 세로 0
     expect(focusAfterDrag({ x: 0.5, y: 0.5 }, -61, 50, 600, 633, 4 / 3)).toEqual({ x: 0.75, y: 0.5 });
@@ -271,6 +228,19 @@ describe('overlays on the paper', () => {
     fireEvent.pointerUp(grip, { pointerId: 1, clientX: 260, clientY: 480 });
     expect(run).toHaveBeenCalledTimes(1);
     expect(run).toHaveBeenCalledWith({ type: 'updateLabel', blockId: 'p1', itemId: 'i1', labelId: 'L1', patch: { size: 68 } });
+  });
+
+  test('a nudge waiting when a label drag ends is sent first, then the drag', async () => {
+    const { run } = renderPane(makeStory(), { blockId: 'p1', itemId: 'i1', labelId: 'L1' });
+    fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+    (document.querySelector('.label-layer') as HTMLElement).getBoundingClientRect = () => rectOf(400, 800);
+    const grip = screen.getAllByRole('button', { name: '글자 크기 바꾸기' })[3]!;
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 230, clientY: 440 });
+    fireEvent.pointerMove(grip, { pointerId: 1, clientX: 260, clientY: 480 });
+    fireEvent.pointerUp(grip, { pointerId: 1, clientX: 260, clientY: 480 });
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+    expect((run.mock.calls[0]![0] as { patch: object }).patch).toHaveProperty('x');
+    expect(run.mock.calls[1]![0]).toMatchObject({ type: 'updateLabel', labelId: 'L1', patch: { size: expect.any(Number) } });
   });
 
   test('a corner press without movement sends nothing', () => {

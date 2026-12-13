@@ -1,4 +1,5 @@
 import { useRef, type CSSProperties, type PointerEvent } from 'react';
+import { round4 } from '../core/place';
 import type { Label } from '../core/types';
 import { LABEL_SIZE, TILT } from './fields';
 import { Icon } from './Icon';
@@ -41,7 +42,6 @@ export function rotatedLabel(start: { rotate: number }, startAngleDeg: number, a
   while (delta < -180) delta += 360;
   return Math.min(TILT.max, Math.max(TILT.min, Math.round(start.rotate + delta)));
 }
-const round4 = (v: number) => Math.round(v * 10000) / 10000;
 
 /**
  * 자유 글자의 가운데(사진 안 0~1)를, 잰 글자 상자(이미지 px, 기울이기 전)를 rotate만큼 기울인 바깥 상자가

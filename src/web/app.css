@@ -838,6 +838,24 @@ ol {
 .asset-photo.is-used img.is-loaded {
   opacity: 0.42;
 }
+/* 바꿀 사진을 고르는 중(.is-picking은 자료 칸을 둘러싼 aside): 머리 밑줄이 파랗고, 사진은 누를 수 있게 파란 테를 두르며(들어 올리지 않는다), 영상은 흐려진다 */
+.assets.is-picking .pane-head {
+  box-shadow: inset 0 -2px 0 var(--pick);
+}
+.assets.is-picking .asset-photo {
+  cursor: pointer;
+}
+.assets.is-picking .asset-photo:hover {
+  transform: none;
+  box-shadow: inset 0 0 0 2px var(--pick), 0 0 0 2px var(--pick);
+}
+.assets.is-picking .asset-photo:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.assets.is-picking .asset-video {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
 /* 고른 사진: 파란 테두리(안쪽), 체크가 톡 튀어나온다 */
 .asset-photo[aria-pressed='true'] {
   box-shadow: inset 0 0 0 2px var(--pick), 0 0 0 2px var(--pick);
@@ -1565,14 +1583,36 @@ ol {
 
 /* ---------- 고른 사진 위의 장치: 보이는 부분 끌기, 자유 글자 손잡이 ---------- */
 
-.focus-drag {
+/* 자르기 상태(설계 9.5): 고른 사진 칸을 덮는 층. 칸은 그대로이고 그림만 움직인다. 손잡이는 없다.
+   삼등분 선은 카메라 뷰파인더의 격자처럼 그린다: 종이 빛의 가는 선에 어두운 테를 둘러 밝은 사진 위에서도 보인다. */
+.crop-layer {
   position: absolute;
   z-index: 3;
   cursor: grab;
   touch-action: none;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--paper) 55%, transparent);
 }
-.focus-drag:active {
+.crop-layer:active {
   cursor: grabbing;
+}
+.crop-third {
+  position: absolute;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--paper) 72%, transparent);
+  box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--chrome) 32%, transparent);
+  animation: fade-in var(--t-fast) ease-out both;
+}
+.crop-third.is-v {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  margin-left: -0.5px;
+}
+.crop-third.is-h {
+  left: 0;
+  right: 0;
+  height: 1px;
+  margin-top: -0.5px;
 }
 .label-layer {
   position: absolute;
@@ -1671,13 +1711,234 @@ ol {
   transition: left 160ms var(--ease-out), top 160ms var(--ease-out), font-size 160ms var(--ease-out), transform 160ms var(--ease-out), color var(--t-fast) ease;
 }
 .paper figure img {
-  transition: object-position 160ms var(--ease-out);
+  transition: object-position 160ms var(--ease-out), transform 160ms var(--ease-out), transform-origin 160ms var(--ease-out);
 }
 .paper-box.is-live .paper .label,
 .paper-box.is-live .paper figure img,
 .paper-box.is-live .label-handle,
 .paper-box.is-live .label-frame {
   transition: none;
+}
+
+/*
+ * 묶음 안에서 사진 끌기(자유 배치 설계 9.1, 9.4, 9.10). 승인된 샘플처럼 끄는 사진은 꾸미지 않는다: 그림자도 흐림도 없이
+ * 포인터를 바로 따라오고, 맞았다는 표시는 분홍 안내선 하나가 한다. 고른 것의 파란 테두리와 묶음의 높이, 종이도 늦지 않고 따라온다.
+ */
+/*
+ * 끌 수 있는 사진: grab, 터치로 누르고 끌어도 화면이 굴러가지 않는다(다른 포인터 끌기 면과 같다). 자르는 동안(is-cropping)은 끌지 않으므로
+ * 평소의 pointer로 둔다. :where로 세기를 .paper figure와 같게 둔다: 끄는 동안의 grabbing(.paper-box.is-moving *)이 이긴다
+ */
+:where(.paper-box:not(.is-cropping)) .paper :where(section[data-block-type='photos'] > .photos) > figure {
+  cursor: grab;
+  touch-action: none;
+}
+.paper figure.is-live {
+  z-index: 1; /* 이웃 사진의 가장자리에 붙을 때 뒤에 그려진 이웃에 덮이지 않게 */
+}
+.paper-box.is-moving,
+.paper-box.is-moving .mark-selected {
+  transition: none;
+}
+.paper-box.is-moving,
+.paper-box.is-moving * {
+  cursor: grabbing;
+  user-select: none;
+}
+/*
+ * 맞바꾸기(설계 9.12): 이웃에 막힌 사진 위로 포인터가 넘어가면 끄는 사진은 시작 자리로 돌아가 흐려지고(is-leaving, 40%),
+ * 짝의 칸에 지금의 놓을 곳 틀(.mark-drop: 파란 점선과 연한 파랑)과 글이 뜬다. 안내선의 분홍은 쓰지 않는다: 맞춤이 아니라 놓을 곳이다.
+ * 글은 칸 가운데에 둔다(포인터는 칸 안 어디에나 있고, 좁은 칸에서도 모서리에 걸려 잘리지 않는다).
+ */
+.paper figure.is-leaving {
+  opacity: 0.4;
+  transition: opacity var(--t-fast) ease;
+}
+.mark-drop.mark-swap {
+  display: grid;
+  place-items: center;
+  animation: swap-in var(--t-fast) var(--ease-out) both;
+}
+.mark-swap .mark-note {
+  position: static;
+  max-width: calc(100% - 12px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@keyframes swap-in {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .paper figure.is-leaving {
+    transition: none;
+  }
+}
+
+/*
+ * 묶음 밖으로 끌기(설계 9.2): 끄는 사진은 제자리에서 흐려지고(is-leaving), 그 사진을 줄인 작은 사진(폭 120px)이 포인터 오른쪽 아래를
+ * 따라다닌다. 종이에서 들어 올린 인화지처럼: 종이색 테두리, 뜬 그림자, 조금 기운다. 포인터는 지나간다(놓을 곳은 그 아래에서 찾는다).
+ * 놓을 곳은 사진을 넣을 때와 같은 파랑이다: 다른 묶음은 틀(.mark-drop, 이 묶음으로 옮기기), 경계는 선(.mark-line, 여기에 새 묶음으로).
+ * 사진 4장이 든 묶음은 놓을 곳이 아니다(.mark-full): 틀도 파랑도 없이, 묶음 가운데에 어두운 알림 글만 뜬다.
+ */
+.drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 1000;
+  overflow: hidden;
+  pointer-events: none;
+  border-radius: var(--radius-thumb);
+  background: var(--paper);
+  box-shadow: 0 0 0 3px var(--paper), var(--shadow-float);
+  rotate: -2deg; /* StoryPane.tsx의 GHOST_TILT와 같은 값 */
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.drag-ghost-picture {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+.mark-full {
+  display: grid;
+  place-items: center;
+  animation: fade-in var(--t-fast) ease both;
+}
+.mark-full .mark-note {
+  position: static;
+  max-width: calc(100% - 12px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--chrome);
+  color: var(--text);
+  box-shadow: var(--shadow-float);
+}
+@media (prefers-reduced-motion: reduce) {
+  /* 작은 사진은 기울지 않는다(자리를 움직이는 모습은 StoryPane이 그리지 않는다) */
+  .drag-ghost {
+    rotate: none;
+  }
+}
+
+/* 안내선: 화면 1px(종이의 배율과 상관없이), 묶음의 끝에서 끝까지. 고른 것의 테두리 위, 글자 손잡이 아래 */
+.guide,
+.guide-fade {
+  position: absolute;
+  z-index: 3;
+  width: 1px;
+  height: 1px;
+  background: var(--guide);
+  pointer-events: none;
+}
+
+/*
+ * 사진 고르기 단추(자유 배치 설계 9.9): 고른 묶음의 사진마다 그 위에 서는 투명한 단추. Tab으로 가고 마우스는 지나가므로(누르기는 사진이 받는다)
+ * 눈에 보이는 것은 초점 테두리뿐이다. 테두리는 편집기의 초점(:focus-visible)과 같은 2px --pick이되, 사진을 가리지 않게 안쪽에 두고
+ * 옅은 --pick-wash를 깔아 "고른 사진의 테두리"(.mark-selected, 바깥 2px)와 구별한다: 초점은 안쪽 + 옅은 바탕, 고른 것은 바깥 선.
+ */
+.photo-pick {
+  position: absolute;
+  z-index: 3;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  pointer-events: none;
+}
+.photo-pick:focus-visible {
+  outline: 2px solid var(--pick);
+  outline-offset: -2px;
+  background: var(--pick-wash);
+}
+
+/*
+ * 고른 사진의 크기 손잡이(자유 배치 설계 9.3). 글자의 모서리 손잡이(.label-grip)와 한 식구: 종이 바탕, 파란 1.5px 테두리, 12px.
+ * 모서리는 동그라미, 변은 그 변을 따라 누운 알약이라 어느 쪽으로 끄는지가 모양에 있다. 손잡이 밖의 층은 포인터를 지나보낸다(사진 끌기).
+ * 보이는 크기는 작아도 잡는 곳은 사방 5px 넓다(::before). 고른 것의 테두리처럼 키로 옮기면 따라가고, 끄는 동안은 바로 따라온다.
+ */
+.photo-handles {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  transition: left 160ms var(--ease-out), top 160ms var(--ease-out), width 160ms var(--ease-out), height 160ms var(--ease-out);
+}
+.paper-box.is-moving .photo-handles {
+  transition: none;
+}
+.photo-handle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin: -6px;
+  padding: 0;
+  border: 1.5px solid var(--pick);
+  border-radius: 50%;
+  background: var(--paper);
+  cursor: var(--cursor);
+  pointer-events: auto;
+  touch-action: none;
+  animation: pop-in 180ms cubic-bezier(0.3, 1.5, 0.5, 1) both;
+}
+.photo-handle::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+}
+.photo-handle.is-n,
+.photo-handle.is-s {
+  width: 26px;
+  margin: -6px -13px;
+  border-radius: 6px;
+}
+.photo-handle.is-e,
+.photo-handle.is-w {
+  height: 26px;
+  margin: -13px -6px;
+  border-radius: 6px;
+}
+.photo-handle.is-nw { left: 0; top: 0; }
+.photo-handle.is-n { left: 50%; top: 0; }
+.photo-handle.is-ne { left: 100%; top: 0; }
+.photo-handle.is-e { left: 100%; top: 50%; }
+.photo-handle.is-se { left: 100%; top: 100%; }
+.photo-handle.is-s { left: 50%; top: 100%; }
+.photo-handle.is-sw { left: 0; top: 100%; }
+.photo-handle.is-w { left: 0; top: 50%; }
+/* 가리키면, 그리고 끄는 동안 그 손잡이는 파랗게 차고 조금 커진다(누르는 동안 줄어드는 단추의 버릇은 쓰지 않는다) */
+.photo-handle:hover,
+.photo-handle.is-active,
+.photo-handle:active:not(:disabled) {
+  transform: scale(1.35);
+  background: var(--pick);
+}
+/* 크기를 바꾸는 동안은 작업 면 어디서든 그 손잡이의 커서(is-moving의 grabbing보다 뒤에 둔다) */
+.paper-box.is-resizing,
+.paper-box.is-resizing * {
+  cursor: var(--resize-cursor);
+}
+.paper-box.is-resizing .paper .label {
+  transition: none; /* 줄어드는 칸이 당기는 글자도 바로 따라온다 */
+}
+/* 끄는 동안 칸 아래 가운데의 크기(이야기 px). ⊕가 있던 자리이고, ⊕처럼 종이 바탕의 테두리로 사진과 떨어져 보인다 */
+.resize-size {
+  position: absolute;
+  z-index: 6;
+  margin-top: 10px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--pick);
+  box-shadow: 0 0 0 1.5px var(--paper);
+  color: var(--paper);
+  font-size: var(--fs-11);
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateX(-50%);
+  animation: fade-in var(--t-fast) ease both;
 }
 
 /* ---------- 도구 띠와 작은 판 ---------- */
@@ -1754,6 +2015,19 @@ ol {
 .bar-btn[aria-disabled='true']:active {
   transform: none;
 }
+/* 순서 ◀ ▶: 돌리기 옆에 붙는 한 쌍. 끝에서는 흐려지고 올리면 까닭이 뜬다 */
+.order-pair {
+  display: inline-flex;
+  align-items: center;
+}
+.toolbar .icon-btn[aria-disabled='true'] {
+  color: var(--text-dim);
+  opacity: 0.6;
+  cursor: default;
+}
+.toolbar .icon-btn[aria-disabled='true']:hover {
+  background: transparent;
+}
 .seg > button[aria-disabled='true'] {
   color: var(--text-dim);
   opacity: 0.6;
@@ -1769,6 +2043,107 @@ ol {
 .bar-status.is-error {
   color: var(--danger);
 }
+/* 바꾸기: 눌러 둔 단추와 기다리는 한 줄은 자료 칸의 "고르는 중"과 같은 파랑이다(고른 것, 놓을 자리와 같은 --pick) */
+.bar-replace[aria-pressed='true'] {
+  background: var(--pick-wash);
+  color: var(--pick);
+}
+.bar-waiting {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+}
+.bar-waiting::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--pick);
+}
+/* 자르기 띠: 밀대는 렌즈의 배율 고리처럼 1·2·3·4배 자리에 눈금이 있다. 브라우저 기본 모양을 걷고 변수로 입힌다.
+   --fill(0~1)은 지금 배율의 자리: 1배에서 거기까지 선이 파랗다. 손잡이 지름 14px만큼 양 끝을 비워 눈금과 맞춘다. */
+.crop-zoom {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 136px;
+  height: 34px;
+  padding: 0 6px;
+}
+.crop-zoom::before {
+  content: '';
+  position: absolute;
+  left: 13px;
+  right: 13px;
+  top: calc(50% + 5px);
+  height: 4px;
+  background: linear-gradient(to right, var(--text-dim) 1px, transparent 1px) 0 0 / calc((100% - 1px) / 3) 100% repeat-x;
+  opacity: 0.7;
+  pointer-events: none;
+}
+.crop-slider {
+  width: 100%;
+  height: 22px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.crop-slider::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--pick) 0 calc(7px + (100% - 14px) * var(--fill)), var(--edge) 0);
+}
+.crop-slider::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  margin-top: -5.5px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 0 0 2px var(--panel);
+  transition: transform 90ms ease, background-color var(--t-fast) ease;
+  -webkit-appearance: none;
+}
+.crop-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.12);
+}
+.crop-slider:active::-webkit-slider-thumb {
+  background: var(--pick);
+  transform: scale(1.18);
+}
+.crop-slider::-moz-range-track {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--edge);
+}
+.crop-slider::-moz-range-progress {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--pick);
+}
+.crop-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 0 0 2px var(--panel);
+}
+.crop-value {
+  min-width: 40px;
+  color: var(--text);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  text-align: center;
+}
+/* 완료: 자르기를 마치는 일. 저장됨과 같은 초록 글자 */
+.bar-btn.is-done {
+  color: var(--go);
+  font-weight: 600;
+}
 .layout-picker {
   display: flex;
   gap: 1px;
@@ -1779,22 +2154,6 @@ ol {
 }
 .layout-btn:hover {
   color: var(--text);
-}
-.layout-btn[aria-pressed='true'] {
-  color: var(--go);
-}
-/* 자동이 지금 풀린 배치: 점 하나 */
-.layout-btn[data-resolved='true']::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  bottom: 2px;
-  width: 4px;
-  height: 4px;
-  margin-left: -2px;
-  border-radius: 50%;
-  background: var(--go);
-  animation: pop-in 180ms ease both;
 }
 .label-input {
   width: 150px;
@@ -2869,6 +3228,15 @@ button:active:not(:disabled) {
   .pieces .story > section {
     transition: none !important;
   }
+  /* 사진 바꾸기의 틀(.mark-swap)은 크기 변화 없이 흐림만, 크기 손잡이(.photo-handles)는 미끄러지지 않고 바로 따라간다 */
+  .photo-handles {
+    transition: none !important;
+  }
+  @keyframes swap-in {
+    from {
+      opacity: 0;
+    }
+  }
   @keyframes rise-in {
     from {
       opacity: 0;
@@ -3487,4 +3855,27 @@ button:active:not(:disabled) {
   color: #f2c14e;
   font-size: var(--fs-13);
   font-weight: 600;
+}
+
+/* 묶음 띠의 상태 글자(설계 9.6): 템플릿이면 파랑, 직접 놓음이면 초록. 눌러지지 않는 글자라 단추보다 낮고 둥글다. */
+.bar-state {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  margin: 0 4px 0 6px;
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: default;
+  transition: color var(--t-fast) ease, background-color var(--t-fast) ease;
+}
+.bar-state[data-state='template'] {
+  background: var(--pick-wash);
+  color: var(--pick);
+}
+.bar-state[data-state='free'] {
+  background: var(--raise);
+  color: var(--go);
 }

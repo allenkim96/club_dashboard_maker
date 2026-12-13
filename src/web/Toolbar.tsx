@@ -2,9 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
 import type { GifBlock, Label, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
+import { isFree } from '../core/place';
 import { assetKey } from '../render/StoryView';
+import { bundleState, canTidy, orderStep } from './bundle';
 import { LABEL_COLORS, LABEL_SIZE, LAYOUTS, NEW_LABEL, useDraft } from './fields';
-import { effectiveLayout } from './FocusDrag';
 import { Icon } from './Icon';
 import { findSelection, type Selection } from './StoryPane';
 import { SizePicker, Swatches, TitlePanel } from './TitlePanel';
@@ -12,6 +13,10 @@ import { SizePicker, Swatches, TitlePanel } from './TitlePanel';
 const NO_VIDEO = '이 컷을 뽑은 영상을 찾을 수 없습니다.';
 const NO_GIF_VIDEO = '이 움짤을 만든 영상을 찾을 수 없습니다.';
 const SPEEDS = [{ speed: 1, name: '보통 속도' }, { speed: 0.5, name: '느리게' }] as const;
+
+const NO_ASSETS = new Map<string, AssetInfo>();
+/** 자리 다시 잡기 알림이 떠 있는 시간 */
+const AGAIN_MS = 4000;
 
 const Sep = () => <span className="bar-sep" aria-hidden="true" />;
 
@@ -66,6 +71,95 @@ function LabelFields(props: { label: Label; autoSelect: boolean; onAutoSelected(
   );
 }
 
+const ZOOM = { min: 1, max: 4, step: 0.1 } as const;
+
+/**
+ * 자르기 띠(설계 9.5): 축소, 밀대, 확대, 배율 글자, 처음으로, 완료. 밀대는 끄는 동안 미리 보이고 놓을 때 한 번 보낸다.
+ * 밀대에 초점이 있을 때의 키는 브라우저에 맡기지 않는다(한 칸마다 input·change가 와 명령이 하나씩 간다): onKey가 다른 자르기 키처럼 모은다.
+ * 밀대의 눈금은 1·2·3·4배 자리다(app.css의 .crop-zoom).
+ */
+function CropBar(props: {
+  zoom: number;
+  onZoom(zoom: number, commit: boolean): void;
+  /** 밀대 위의 키. 맡았으면 true(브라우저의 기본 동작을 막는다) */
+  onKey(key: string): boolean;
+  onReset(): void;
+  onDone(): void;
+}): React.JSX.Element {
+  const slider = useRef<HTMLInputElement>(null);
+  const sliding = useRef(false);
+  const { zoom } = props;
+  const latest = useRef(props);
+  latest.current = props;
+
+  /** 밀대를 놓았다(포인터를 떼거나 브라우저가 놓을 때의 change를 낸다). 끄는 중이 아니었으면 아무것도 하지 않는다. */
+  const release = () => {
+    if (!sliding.current || !slider.current) return;
+    sliding.current = false;
+    latest.current.onZoom(Number(slider.current.value), true);
+  };
+  // React의 onChange는 input마다 온다. 놓을 때의 change는 따로 듣는다.
+  useEffect(() => {
+    const el = slider.current;
+    el?.addEventListener('change', release);
+    return () => el?.removeEventListener('change', release);
+  }, []);
+
+  const step = (sign: 1 | -1) => props.onZoom(zoom + sign * ZOOM.step, true); // 반올림은 받는 쪽(cleanZoom)이 한다
+  const fill = (Math.min(ZOOM.max, Math.max(ZOOM.min, zoom)) - ZOOM.min) / (ZOOM.max - ZOOM.min);
+  return (
+    <>
+      <button type="button" className="icon-btn" aria-label="축소" title="축소 (−)" disabled={zoom <= ZOOM.min} onClick={() => step(-1)}>
+        <Icon name="minus" size={16} />
+      </button>
+      <span className="crop-zoom" style={{ '--fill': fill } as React.CSSProperties}>
+        <input
+          ref={slider}
+          type="range"
+          className="crop-slider"
+          aria-label="확대"
+          aria-valuetext={`${zoom.toFixed(1)}배`}
+          min={ZOOM.min}
+          max={ZOOM.max}
+          step={0.01}
+          value={zoom}
+          onChange={(e) => {
+            sliding.current = true;
+            props.onZoom(Number(e.currentTarget.value), false);
+          }}
+          onPointerUp={release}
+          onKeyDown={(e) => {
+            // 밀대에 초점이 있어도 Esc·Enter는 자르기에서 나간다
+            if (e.key === 'Escape' || e.key === 'Enter') {
+              e.preventDefault();
+              e.stopPropagation();
+              release();
+              props.onDone();
+              return;
+            }
+            // Ctrl·⌘과 함께면 종이 배율의 키다. Alt는 브라우저의 것
+            if (e.altKey || e.ctrlKey || e.metaKey) return;
+            if (props.onKey(e.key)) e.preventDefault();
+          }}
+        />
+      </span>
+      <button type="button" className="icon-btn" aria-label="확대" title="확대 (+)" disabled={zoom >= ZOOM.max} onClick={() => step(1)}>
+        <Icon name="plus" size={16} />
+      </button>
+      <output className="crop-value num">{`${zoom.toFixed(1)}배`}</output>
+      <Sep />
+      <button type="button" className="bar-btn" title="1배, 가운데 (0)" onClick={props.onReset}>
+        처음으로
+      </button>
+      <Sep />
+      <button type="button" className="bar-btn is-done" title="완료 (Enter)" onClick={props.onDone}>
+        <Icon name="check" size={16} />
+        완료
+      </button>
+    </>
+  );
+}
+
 /**
  * 고른 것 위에 뜨는 도구 띠. 고른 것(사진 묶음, 사진 한 장, 자유 글자, 글, 연속 컷, 움짤)에 따라 내용이 달라진다.
  * 바꾸는 일은 모두 명령 하나(되돌리기 한 번)다. 자리는 부르는 쪽(StoryPane)이 정한다.
@@ -93,6 +187,19 @@ export function Toolbar(props: {
   gifErrors?: ReadonlyMap<string, string>;
   /** 이 블록(id)을 고른 채로 띠가 열리면 `제목` 판도 연다(연속 컷을 막 넣었을 때) */
   openTitleFor?: string | null;
+  /** 자르기 상태인 사진과 지금 보이는 확대. 그 사진이 골라져 있으면 띠가 자르기 도구가 된다 */
+  crop?: { itemId: string; zoom: number } | null;
+  /** 사진 띠의 `자르기`(그 사진 id. 키로 눌렀으면 fromKeys), 자르기 띠의 `완료`(null) */
+  onCrop?(itemId: string | null, fromKeys?: boolean): void;
+  /** 자르기 띠의 밀대(포인터로 끄는 동안 commit false, 놓을 때 true)와 축소·확대 단추(true) */
+  onZoom?(zoom: number, commit: boolean): void;
+  /** 밀대에 초점이 있을 때의 키(화살표, PageUp·PageDown, Home·End, `+` `−` `0`). 맡았으면 true */
+  onCropKey?(key: string): boolean;
+  /** 자르기 띠의 `처음으로`: 1배, 가운데 */
+  onResetCrop?(): void;
+  /** 사진 띠의 `바꾸기`(왼쪽 자료 칸의 사진으로 바꾼다)와, 바꿀 사진을 고르는 중인지 */
+  onReplace?(): void;
+  replacing?: boolean;
 }): React.JSX.Element | null {
   const { story, selected, onSelect } = props;
   const run = (cmd: Command) => void props.run(cmd);
@@ -100,11 +207,25 @@ export function Toolbar(props: {
   const [focusLabel, setFocusLabel] = useState<string | null>(null);
   const pendingAdd = useRef<{ blockId: string; itemId: string; before: Set<string> } | null>(null);
   const titleButton = useRef<HTMLButtonElement>(null);
+  const assetMap = props.assets ?? NO_ASSETS;
+  // 직접 놓은 묶음에서 템플릿을 누른 뒤 띠 끝에 4초 동안 보이는 알림
+  const [again, setAgain] = useState(false);
+  const againTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const announceAgain = () => {
+    clearTimeout(againTimer.current);
+    setAgain(true);
+    againTimer.current = setTimeout(() => setAgain(false), AGAIN_MS);
+  };
+  useEffect(() => () => clearTimeout(againTimer.current), []);
   const key = selected ? `${selected.blockId}/${selected.itemId ?? ''}/${selected.labelId ?? ''}` : '';
   const openTitle = selected !== null && selected.itemId === undefined && props.openTitleFor === selected.blockId;
 
   // 다른 것을 고르면 판을 닫는다(막 넣은 연속 컷이면 제목 판을 연다).
-  useEffect(() => setPanel(openTitle ? 'text' : null), [key, openTitle]);
+  useEffect(() => {
+    setPanel(openTitle ? 'text' : null);
+    clearTimeout(againTimer.current);
+    setAgain(false);
+  }, [key, openTitle]);
 
   // 새 글자가 문서에 생기면 그 글자를 고르고 글 칸을 연다.
   useEffect(() => {
@@ -217,6 +338,17 @@ export function Toolbar(props: {
         <Trash name="글자 지우기" onClick={() => run({ type: 'removeLabel', ...ids })} />
       </>
     );
+  } else if (item && props.crop?.itemId === item.id) {
+    name = '자르기 도구';
+    body = (
+      <CropBar
+        zoom={props.crop.zoom}
+        onZoom={(z, commit) => props.onZoom?.(z, commit)}
+        onKey={(key) => props.onCropKey?.(key) ?? false}
+        onReset={() => props.onResetCrop?.()}
+        onDone={() => props.onCrop?.(null)}
+      />
+    );
   } else if (item) {
     const photos = block as PhotosBlock;
     const it: PhotoItem = item;
@@ -235,9 +367,59 @@ export function Toolbar(props: {
           <Icon name="type" size={16} />
           글자 추가
         </button>
-        <button type="button" className="bar-btn" title="이 사진이 든 묶음의 배치와 제목" onClick={() => onSelect?.({ blockId: photos.id })}>
+        <Sep />
+        {props.onReplace && (
+          <button type="button" className="bar-btn bar-replace" aria-pressed={props.replacing === true} onClick={props.onReplace}>
+            <Icon name="image" size={16} />
+            바꾸기
+          </button>
+        )}
+        {props.replacing === true && (
+          <span className="bar-status bar-waiting" role="status">
+            왼쪽에서 바꿀 사진을 누르세요
+          </span>
+        )}
+        {(props.onReplace || props.replacing === true) && <Sep />}
+        {/* detail 0: 마우스가 아니라 키(Enter·Space)로 눌렀다 → 초점이 자르기 띠의 밀대로 간다 */}
+        {props.onCrop && (
+          <button type="button" className="bar-btn" onClick={(e) => props.onCrop!(it.id, e.detail === 0)}>
+            <Icon name="crop" size={16} />
+            자르기
+          </button>
+        )}
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="돌리기"
+          title="돌리기"
+          onClick={() => run({ type: 'turnPhoto', blockId: photos.id, itemId: it.id })}
+        >
+          <Icon name="rotate" size={17} />
+        </button>
+        {/* 순서: 보이는 순서로 한 칸. 켜지는 것은 reorderPhoto 명령이 받아 줄 때만이다(같은 규칙: orderStep) */}
+        <div className="order-pair" role="group" aria-label="순서">
+          {([-1, 1] as const).map((dir) => {
+            const step = orderStep(photos, assetMap, story.width, it.id, dir);
+            const label = dir < 0 ? '순서 앞으로' : '순서 뒤로';
+            return (
+              <button
+                key={dir}
+                type="button"
+                className="icon-btn"
+                aria-label={label}
+                title={step.why}
+                aria-disabled={step.move ? undefined : true}
+                onClick={() => step.move && run({ type: 'reorderPhoto', blockId: photos.id, itemId: it.id, ...step.move })}
+              >
+                <Icon name={dir < 0 ? 'chevron-left' : 'chevron'} size={17} />
+              </button>
+            );
+          })}
+        </div>
+        <Sep />
+        <button type="button" className="bar-btn" title="이 사진이 든 묶음의 자리 다시 잡기와 제목" onClick={() => onSelect?.({ blockId: photos.id })}>
           <Icon name="layout-grid" size={16} />
-          묶음
+          {bundleState(photos, assetMap)}
         </button>
         <Sep />
         <Trash name="사진 지우기" onClick={() => run({ type: 'removePhoto', blockId: photos.id, itemId: it.id })} />
@@ -346,30 +528,68 @@ export function Toolbar(props: {
     );
   } else {
     const photos = block as PhotosBlock;
-    const resolved = photos.layout === 'auto' && props.assets ? effectiveLayout(photos, props.assets) : null;
+    const state = bundleState(photos, assetMap);
+    const free = isFree(photos);
+    const tidy = canTidy(photos, story.width);
     name = '사진 묶음 도구';
     body = (
       <>
-        <div className="layout-picker" role="group" aria-label="배치">
+        <div className="layout-picker" role="group" aria-label="자리 다시 잡기">
           {LAYOUTS.map((l) => (
             <button
               key={l.id}
               type="button"
               className="icon-btn layout-btn"
-              aria-label={l.name}
-              title={l.id === 'auto' && resolved ? `자동 (지금은 ${LAYOUTS.find((x) => x.id === resolved)!.name})` : l.name}
-              aria-pressed={photos.layout === l.id}
-              data-resolved={resolved === l.id ? 'true' : undefined}
-              onClick={() => photos.layout !== l.id && run({ type: 'setLayout', blockId: photos.id, layout: l.id })}
+              aria-label={`${l.name}${l.id === 'auto' || l.id === 'half' ? '으로' : '로'} 자리 다시 잡기`}
+              title={l.name}
+              onClick={() => {
+                // 템플릿 묶음에서 지금과 같은 템플릿은 보내지 않는다. 직접 놓은 묶음에서는 늘 보내고 알린다.
+                if (!free && photos.layout === l.id) return;
+                run({ type: 'setLayout', blockId: photos.id, layout: l.id });
+                if (free) announceAgain();
+              }}
             >
               <Icon name={`layout-${l.id}`} />
             </button>
           ))}
         </div>
+        <span
+          className="bar-state"
+          role="status"
+          data-state={free ? 'free' : 'template'}
+          title="템플릿은 지금 자리만 잡아 줍니다. 사진을 옮기거나 크기를 바꾸면 직접 놓은 자리가 됩니다."
+        >
+          {state}
+        </span>
+        <Sep />
+        <button
+          type="button"
+          className="bar-btn"
+          aria-disabled={tidy ? undefined : true}
+          title={tidy ? '사진 사이의 빈 곳을 모두 없애고 위와 왼쪽으로 붙입니다. 일부러 띄운 곳도 닫힙니다.' : '정리할 빈틈이 없습니다'}
+          onClick={() => tidy && run({ type: 'tidyBlock', blockId: photos.id })}
+        >
+          빈틈 정리
+        </button>
+        <Sep />
+        <button
+          type="button"
+          className="bar-btn"
+          title="이 묶음을 바로 아래에 똑같이 하나 더 만듭니다"
+          onClick={() => run({ type: 'duplicateBlock', blockId: photos.id })}
+        >
+          <Icon name="copy" />
+          복제
+        </button>
         <Sep />
         {titleButtons}
         <Sep />
         <Trash name="묶음 지우기" onClick={() => run({ type: 'removeBlock', blockId: photos.id })} />
+        {again && (
+          <span className="bar-status" role="status">
+            자리를 다시 잡았습니다. 되돌리려면 Ctrl+Z
+          </span>
+        )}
       </>
     );
     if (panel) panelBody = blockTitlePanel(photos, panel);

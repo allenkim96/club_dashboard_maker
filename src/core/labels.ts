@@ -70,7 +70,7 @@ const LABELS: Record<string, Namer> = {
   removePhoto: '사진 뺌',
   setLayout: (cmd) => {
     const name = LAYOUT_NAMES[cmd.layout as LayoutKind];
-    return name ? `배치를 ${name}${ro(name)} 바꿈` : FALLBACK_LABEL;
+    return name ? `${name}${ro(name)} 자리 다시 잡음` : FALLBACK_LABEL;
   },
   setFocus: '사진 보이는 부분 옮김',
   setTitle: titleLabel,
@@ -82,6 +82,20 @@ const LABELS: Record<string, Namer> = {
   addLogo: '로고 넣음',
   setTitleText: '활동 제목 고침',
   setItemBox: '사진 자리·크기 바꿈', // 자유 배치(뒤에 들어올 명령)
+  tidyBlock: '빈틈 정리함',
+  reorderPhoto: '사진 순서 바꿈',
+  swapPhotos: '사진 자리 맞바꿈',
+  replacePhoto: '사진 바꿈',
+  setZoom: '사진 확대 바꿈',
+  turnPhoto: '사진 돌림',
+  duplicateBlock: (cmd, before) => {
+    const type = blockOf(before, cmd.blockId)?.type;
+    return type && type !== 'logo' ? `${BLOCK_NAMES[type]} 복제함` : FALLBACK_LABEL;
+  },
+  movePhoto: (cmd) => {
+    const to = cmd.to as { blockId?: unknown } | undefined;
+    return to && to.blockId !== undefined ? '사진을 다른 묶음으로 옮김' : '사진을 새 묶음으로 옮김';
+  },
 };
 
 export function commandLabel(before: Story, cmd: { type: string; [key: string]: unknown }): string {

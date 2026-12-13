@@ -238,7 +238,12 @@ describe('Editor with useStory', () => {
     const command = vi.spyOn(api, 'command');
     const undo = vi.spyOn(api, 'undo').mockResolvedValue(null);
     const redo = vi.spyOn(api, 'redo').mockResolvedValue(null);
-    return { storyFn, command, undo, redo, fireRev: (r: number) => onRev(r) };
+    const at = new Date().toISOString();
+    vi.spyOn(api, 'history').mockResolvedValue({
+      undo: [{ label: '글자 옮김', at }, { label: '글 고침', at }], redo: [],
+    });
+    const jump = vi.spyOn(api, 'jump').mockResolvedValue(first);
+    return { storyFn, command, undo, redo, jump, fireRev: (r: number) => onRev(r) };
   }
 
   const renderEditor = () =>
@@ -363,6 +368,163 @@ describe('Editor with useStory', () => {
     await waitFor(() => expect(document.querySelector('section[data-block-id="p1"]')).toBeTruthy());
     expect(screen.queryByRole('toolbar')).toBeNull();
     expect(document.querySelector('.mark-selected')).toBeNull();
+  });
+
+  describe('the waiting nudge goes out first', () => {
+    const withLabel = (rev: number): Story => {
+      const s = story(rev);
+      const p = s.blocks[1]!;
+      if (p.type !== 'photos') throw new Error('fixture');
+      p.items[0]!.labels = [{ id: 'L1', text: '예스~', x: 0.5, y: 0.5, rotate: 0, color: '#F2792B', size: 34 }];
+      return s;
+    };
+    const nudged = { type: 'updateLabel', blockId: 'p1', itemId: 'i1', labelId: 'L1', patch: { x: 0.53, y: 0.5 } };
+
+    async function ready() {
+      vi.useFakeTimers();
+      const api_ = stubApi(withLabel(3));
+      api_.command.mockResolvedValue(withLabel(4));
+      renderEditor();
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      fireEvent.click(document.querySelector('.paper .label[data-label-id="L1"]') as HTMLElement);
+      return api_;
+    }
+    const arrows = (n: number) => { for (let i = 0; i < n; i++) fireEvent.keyDown(document.body, { key: 'ArrowRight' }); };
+    const ctrl = (key: string) => fireEvent.keyDown(document.body, { key, ctrlKey: true });
+    const settle = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    afterEach(() => vi.useRealTimers());
+
+    test('a label nudged by arrows then Ctrl+Z at once: the move is sent first, then undo, and nothing is sent later', async () => {
+      const { command, undo } = await ready();
+      arrows(3);
+      await settle(100);
+      expect(command).not.toHaveBeenCalled();
+      ctrl('z');
+      await settle(0);
+      expect(command).toHaveBeenCalledTimes(1);
+      expect(command).toHaveBeenCalledWith(ACTIVITY, nudged);
+      expect(undo).toHaveBeenCalledTimes(1);
+      expect(command.mock.invocationCallOrder[0]!).toBeLessThan(undo.mock.invocationCallOrder[0]!);
+      await settle(1000);
+      expect(command).toHaveBeenCalledTimes(1);
+    });
+
+    test('redo and a jump from the history menu also send the waiting value first', async () => {
+      const { command, redo, jump } = await ready();
+      arrows(3);
+      ctrl('y');
+      await settle(0);
+      expect(command).toHaveBeenCalledTimes(1);
+      expect(redo).toHaveBeenCalledTimes(1);
+      expect(command.mock.invocationCallOrder[0]!).toBeLessThan(redo.mock.invocationCallOrder[0]!);
+
+      fireEvent.click(document.querySelector('.paper .label[data-label-id="L1"]') as HTMLElement);
+      arrows(3);
+      fireEvent.click(screen.getByRole('button', { name: '작업 내역' }));
+      await settle(0);
+      fireEvent.click(screen.getAllByRole('button', { name: /여기까지 되돌리기/ })[0]!);
+      await settle(0);
+      expect(command).toHaveBeenCalledTimes(2);
+      expect(jump).toHaveBeenCalledTimes(1);
+      expect(command.mock.invocationCallOrder[1]!).toBeLessThan(jump.mock.invocationCallOrder[0]!);
+    });
+
+    test('a toolbar command sends the waiting value first', async () => {
+      const { command } = await ready();
+      arrows(1);
+      fireEvent.click(screen.getByRole('button', { name: '글자 지우기' }));
+      await settle(0);
+      expect(command.mock.calls.map((c) => (c[1] as Command).type)).toEqual(['updateLabel', 'removeLabel']);
+    });
+
+    /** 답이 늦게 오는 command: release()로 맨 앞의 것에 답한다. */
+    function slowCommand(command: ReturnType<typeof stubApi>['command']) {
+      const waiting: Array<(ok: boolean) => void> = [];
+      command.mockImplementation(() => new Promise<Story>((resolve, reject) => {
+        waiting.push((ok) => (ok ? resolve(withLabel(4)) : reject(new ApiError(400, '저장하지 못했습니다'))));
+      }));
+      return (ok = true) => waiting.shift()!(ok);
+    }
+
+    test('nudge, then Ctrl+Z and Ctrl+Y quickly: the API sees command, undo, redo in that order (slow command)', async () => {
+      const { command, undo, redo } = await ready();
+      const release = slowCommand(command);
+      arrows(3);
+      ctrl('z');
+      ctrl('y');
+      await settle(0);
+      expect(command).toHaveBeenCalledTimes(1);
+      expect(undo).not.toHaveBeenCalled();
+      expect(redo).not.toHaveBeenCalled();
+      release();
+      await settle(0);
+      await settle(0);
+      expect(undo).toHaveBeenCalledTimes(1);
+      expect(redo).toHaveBeenCalledTimes(1);
+      expect(command.mock.invocationCallOrder[0]!).toBeLessThan(undo.mock.invocationCallOrder[0]!);
+      expect(undo.mock.invocationCallOrder[0]!).toBeLessThan(redo.mock.invocationCallOrder[0]!);
+    });
+
+    test('nudge, then a toolbar command during the round trip: updateLabel reaches the API first, then the toolbar command', async () => {
+      const { command } = await ready();
+      const release = slowCommand(command);
+      arrows(1);
+      ctrl('z'); // the nudge is on its way
+      await settle(0);
+      expect(command).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole('button', { name: '글자 지우기' }));
+      await settle(0);
+      expect(command).toHaveBeenCalledTimes(1); // still waiting for the nudge's answer
+      release();
+      await settle(0);
+      await settle(0);
+      expect(command.mock.calls.map((c) => (c[1] as Command).type)).toEqual(['updateLabel', 'removeLabel']);
+    });
+
+    test('when the flushed nudge fails, the waiting undo is not sent (the error banner shows)', async () => {
+      const { command, undo } = await ready();
+      const release = slowCommand(command);
+      arrows(1);
+      ctrl('z');
+      await settle(0);
+      release(false);
+      await settle(0);
+      await settle(0);
+      expect(undo).not.toHaveBeenCalled();
+      expect(screen.getByRole('alert').textContent).toContain('저장하지 못했습니다');
+    });
+
+    test('leaving the pane with a nudge on its way: the flush slot still waits for it, then clears', async () => {
+      vi.useFakeTimers();
+      stubApi(withLabel(3));
+      let answer: () => void = () => {};
+      const run = vi.fn(() => new Promise<void>((resolve) => { answer = resolve; }));
+      const flush: { current: (() => Promise<void>) | null } = { current: null };
+      const { unmount } = render(
+        <StoryPane story={withLabel(3)} ctx={ctx} selected={{ blockId: 'p1', itemId: 'i1', labelId: 'L1' }} onSelect={vi.fn()} run={run} flush={flush} />,
+      );
+      arrows(1);
+      unmount();
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(flush.current).not.toBeNull();
+      let done = false;
+      void flush.current!().then(() => { done = true; });
+      await settle(0);
+      expect(done).toBe(false);
+      answer();
+      await settle(0);
+      expect(done).toBe(true);
+      expect(flush.current).toBeNull();
+    });
+
+    // 지킴 시험: 고치기 전에도 통과한다(떠날 때 보내는 길이 이미 있다). RED 증거가 아니다.
+    test('leaving the editor sends the waiting value', async () => {
+      const { command } = await ready();
+      arrows(1);
+      cleanup();
+      expect(command).toHaveBeenCalledTimes(1);
+      expect((command.mock.calls[0]![1] as Command).type).toBe('updateLabel');
+    });
   });
 
   test('a successful command replaces the story with the server answer', async () => {

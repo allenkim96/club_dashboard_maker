@@ -6,13 +6,36 @@ import { chromium, type Browser, type Page } from 'playwright-core';
 import sharp from 'sharp';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import type { AssetInfo } from '../../src/core/library';
-import type { Block, Label, PhotoItem, Story } from '../../src/core/types';
+import type { Block, Box, Label, PhotoItem, Story } from '../../src/core/types';
 import { renderStoryHtml } from '../../src/render/html';
+import { B, bundle, freeBundle, photoItem } from '../helpers/bundles';
 import { assetKey, type RenderCtx } from '../../src/render/StoryView';
 
 let browser: Browser;
 let page: Page;
 let photoUrl = '';
+/** 600×400, 네 칸의 색이 다른 사진(PNG data URL). */
+let quadUrl = '';
+
+type RGB = [number, number, number];
+const COLOURS: Record<string, RGB> = {
+  red: [0xd0, 0x00, 0x00], green: [0x00, 0xa0, 0x00], blue: [0x00, 0x00, 0xd0], yellow: [0xd0, 0xd0, 0x00],
+  photo: [0x40, 0x60, 0x80], grey: [0xe6, 0xe6, 0xe6], white: [0xff, 0xff, 0xff],
+};
+
+async function quadPhoto(): Promise<string> {
+  const w = 600;
+  const h = 400;
+  const raw = Buffer.alloc(w * h * 3);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const c = y < h / 2 ? (x < w / 2 ? COLOURS.red! : COLOURS.green!) : (x < w / 2 ? COLOURS.blue! : COLOURS.yellow!);
+      raw.set(c, (y * w + x) * 3);
+    }
+  }
+  const png = await sharp(raw, { raw: { width: w, height: h, channels: 3 } }).png().toBuffer();
+  return `data:image/png;base64,${png.toString('base64')}`;
+}
 
 beforeAll(async () => {
   for (const channel of ['chrome', 'msedge'] as const) {
@@ -27,6 +50,7 @@ beforeAll(async () => {
   page = await browser.newPage({ viewport: { width: 1200, height: 1000 } });
   const png = await sharp({ create: { width: 4, height: 3, channels: 3, background: '#406080' } }).png().toBuffer();
   photoUrl = `data:image/png;base64,${png.toString('base64')}`;
+  quadUrl = await quadPhoto();
 }, 60_000);
 
 afterAll(async () => {
@@ -39,12 +63,39 @@ const info = (p: string): AssetInfo => ({
 const item = (id: string, labels: Label[] = []): PhotoItem => ({ id, src: { root: 'activity', path: `${id}.jpg` }, focus: { x: 0.5, y: 0.5 }, labels });
 const label = (id: string, x: number, text: string): Label => ({ id, text, x, y: 0.5, rotate: 0, color: '#F2792B', size: 34 });
 
-async function show(blocks: Block[]): Promise<void> {
+async function show(blocks: Block[], url = photoUrl): Promise<void> {
   const story: Story = { version: 1, rev: 0, title: 't', width: 1200, blocks, exports: [] };
   const ids = blocks.flatMap((b) => (b.type === 'photos' ? b.items.map((i) => i.id) : []));
-  const ctx: RenderCtx = { assets: new Map(ids.map((i) => [assetKey({ root: 'activity', path: `${i}.jpg` }), info(`${i}.jpg`)])), urlFor: () => photoUrl, logoUrl: null };
+  const ctx: RenderCtx = { assets: new Map(ids.map((i) => [assetKey({ root: 'activity', path: `${i}.jpg` }), info(`${i}.jpg`)])), urlFor: () => url, logoUrl: null };
   await page.setContent(renderStoryHtml(story, ctx), { waitUntil: 'load' });
 }
+
+/** 묶음 하나의 칸 box(묶음의 왼쪽 위 기준 px) 안의 점들의 색. 섹션의 위 여백 12px을 더해 찍는다. */
+async function coloursIn(box: Box, points: [number, number][]): Promise<RGB[]> {
+  const png = await page.screenshot({ clip: { x: box.x, y: 12 + box.y, width: box.w, height: box.h } });
+  const { data, info: raw } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+  return points.map(([x, y]) => {
+    const i = (y * raw.width + x) * raw.channels;
+    return [data[i]!, data[i + 1]!, data[i + 2]!];
+  });
+}
+
+/** 이름 있는 색과 채널마다 12 안이면 그 이름, 아니면 #rrggbb. */
+const nameOf = (c: RGB): string =>
+  Object.entries(COLOURS).find(([, k]) => k.every((v, i) => Math.abs(v - c[i]!) <= 12))?.[0]
+  ?? `#${c.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+
+/** 칸의 네 귀퉁이에서 안쪽 n px인 점: 왼쪽 위, 오른쪽 위, 오른쪽 아래, 왼쪽 아래. */
+const cornersIn = (w: number, h: number, n: number): [number, number][] =>
+  [[n, n], [w - 1 - n, n], [w - 1 - n, h - 1 - n], [n, h - 1 - n]];
+
+/** "칸 전체": 네 귀퉁이와 네 변의 가운데에서 안쪽 4px인 점들, 그리고 칸의 가운데. */
+const insidePoints = (w: number, h: number): [number, number][] => {
+  const [l, t, r, b, cx, cy] = [4, 4, w - 5, h - 5, Math.floor(w / 2), Math.floor(h / 2)];
+  return [[l, t], [cx, t], [r, t], [r, cy], [r, b], [cx, b], [l, b], [l, cy], [cx, cy]];
+};
+
+const one = (over: Partial<PhotoItem>): Block => bundle('p', [photoItem('a', over)]);
 
 test('two paragraphs in one text block are one blank line apart', async () => {
   await show([
@@ -105,4 +156,58 @@ test('a long label in a 300px photo wraps inside the photo, wherever it sits', a
   expect(got.mid.align).toBe('center');
   // 오른쪽 가장자리 가까이 두어도 더 좁게 접히지 않는다(자리와 상관없이 같은 크기).
   expect([got.edge.w, got.edge.h]).toEqual([got.mid.w, got.mid.h]);
+}, 30_000);
+
+test('the empty place in a free bundle is white paper', async () => {
+  await show([freeBundle('p', { a: B(0, 0, 400, 300), b: B(800, 0, 400, 300) })]);
+  const at = async (x: number, y: number) => {
+    const png = await page.screenshot({ clip: { x, y, width: 1, height: 1 } });
+    const { data } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+    return [data[0], data[1], data[2]];
+  };
+  expect(await at(600, 12 + 150)).toEqual([255, 255, 255]);
+  expect(await at(200, 12 + 150)).toEqual([0x40, 0x60, 0x80]);
+}, 30_000);
+
+// 사진 quadUrl: 600×400, 왼쪽 위 빨강, 오른쪽 위 초록, 왼쪽 아래 파랑, 오른쪽 아래 노랑.
+// "칸 전체가 X"는 insidePoints(각 변에서 안쪽 4px인 점들과 가운데)가 X라는 뜻이다: 색의 경계가 칸의 가장자리에 걸리면
+// (3배로 그려 원본 200행이 화면 y 600에 온다) 가장자리 줄은 섞인다.
+
+test('turn 90 shows the bottom-left of the photo at the top-left', async () => {
+  const box = B(0, 0, 400, 600);
+  await show([one({ box, turn: 90 })], quadUrl);
+  expect((await coloursIn(box, cornersIn(400, 600, 20))).map(nameOf)).toEqual(['blue', 'red', 'green', 'yellow']);
+}, 30_000);
+
+test('zoom 2 at the centre shows the middle of the photo (예 13)', async () => {
+  const box = B(0, 0, 600, 600);
+  // 그림 1800×1200이 (−600, −300)에: 원본의 가운데 200×200이 칸을 채운다
+  await show([one({ box, zoom: 2 })], quadUrl);
+  expect((await coloursIn(box, cornersIn(600, 600, 20))).map(nameOf)).toEqual(['red', 'green', 'yellow', 'blue']);
+  await show([one({ box, zoom: 2, focus: { x: 0, y: 0 } })], quadUrl);
+  expect((await coloursIn(box, insidePoints(600, 600))).map(nameOf)).toEqual(Array(9).fill('red'));
+}, 30_000);
+
+test('turn 90, zoom 2, focus 0/0 fills the box with what is top-left after turning', async () => {
+  const box = B(0, 0, 600, 600);
+  await show([one({ box, turn: 90, zoom: 2, focus: { x: 0, y: 0 } })], quadUrl);
+  expect((await coloursIn(box, insidePoints(600, 600))).map(nameOf)).toEqual(Array(9).fill('blue'));
+}, 30_000);
+
+test.each([90, 180, 270] as const)('a photo turned %i leaves no grey at the inside edges of an odd-sized box', async (turn) => {
+  // 새 탭에서 그린다. 내보내기도 내보낼 때마다 새 브라우저의 새 페이지에 문서를 한 번 그린다(export.ts의 shootStory).
+  // 같은 탭에서 확대한 사진을 그린 뒤로는 Chrome이 돌린 사진의 가장자리를 다르게 그려 반 px의 섞임이 가려지므로,
+  // 새 탭이어야 내보내기와 같은 처음 그림을 잰다
+  const shared = page;
+  page = await browser.newPage({ viewport: { width: 1200, height: 1000 } });
+  try {
+    const box = B(0, 0, 301, 500);
+    await show([one({ box, turn })]);
+    // 네 변 가운데의 안쪽 첫 픽셀(위, 오른쪽, 아래, 왼쪽)이 사진 색이다: 회색(#E6E6E6)도, 회색이 반쯤 섞인 색도 아니다
+    const got = await coloursIn(box, [[150, 0], [300, 250], [150, 499], [0, 250]]);
+    expect(got.map(nameOf)).toEqual(Array(4).fill('photo'));
+  } finally {
+    await page.close();
+    page = shared;
+  }
 }, 30_000);
