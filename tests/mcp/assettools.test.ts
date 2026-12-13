@@ -57,6 +57,11 @@ it('lists assets with numbers and members', async () => {
   expect(text).toContain('1. [사진] 티샷 사진/IMG 0001.JPG');
   expect(text).toContain('[영상] 스윙 영상.mp4');
   expect(text).toContain('회원:');
+  // 사진은 크기를 적고, 크기를 모르는 영상(0×0)은 크기를 뺀다.
+  expect(text).toMatch(/\[사진\] 티샷 사진\/IMG 0001\.JPG · [^\n]+ · 4000×3000(\n| ·)/);
+  const video = text.split('\n').find((l) => l.includes('[영상] 스윙 영상.mp4'))!;
+  expect(video).toMatch(/^\d+\. \[영상\] 스윙 영상\.mp4 · \d{4}-\d\d-\d\d \d\d:\d\d$/);
+  expect(text).not.toContain('0×0');
 });
 
 it('looks at photos by number', async () => {

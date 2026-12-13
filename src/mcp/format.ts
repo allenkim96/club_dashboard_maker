@@ -16,9 +16,10 @@ export function takenText(takenAt: number | null): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** 자료 한 줄: `1. [사진] 경로 · 시각 · 가로×세로 · 이야기에 씀` */
+/** 자료 한 줄: `1. [사진] 경로 · 시각 · 가로×세로 · 이야기에 씀`. 크기를 모르면(영상은 0×0) 크기를 뺀다. */
 export function assetLine(n: number, a: AssetInfo, used: boolean): string {
-  return `${n}. [${KIND[a.kind]}] ${a.ref.path} · ${takenText(a.takenAt)} · ${a.width}×${a.height}${used ? ' · 이야기에 씀' : ''}`;
+  const size = a.width > 0 && a.height > 0 ? ` · ${a.width}×${a.height}` : '';
+  return `${n}. [${KIND[a.kind]}] ${a.ref.path} · ${takenText(a.takenAt)}${size}${used ? ' · 이야기에 씀' : ''}`;
 }
 
 /** 번호(1부터)나 경로 문자열을 경로로 바꾼다. 번호는 마지막 자료 목록의 순번이다. */
