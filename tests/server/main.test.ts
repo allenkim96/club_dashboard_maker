@@ -2,10 +2,12 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import Fastify from 'fastify';
 import { afterAll, expect, test, vi } from 'vitest';
 import { runFfmpeg, stopAllFfmpeg, VideoError } from '../../src/core/ffmpeg';
 import { buildApp } from '../../src/server/app';
-import { STOP_SIGNALS, stopOnSignals } from '../../src/server/main';
+import { OLD_TOOL } from '../../src/server/discovery';
+import { start, STOP_SIGNALS, stopOnSignals } from '../../src/server/main';
 import { makeVideo } from '../helpers/video';
 import { ffmpegProcessesUsing } from '../helpers/processes';
 
@@ -21,6 +23,41 @@ function fakeProcess() {
 afterAll(async () => {
   await stopAllFfmpeg();
   if (tmp) await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+test('start opens the tool that is already running instead of listening again', async () => {
+  const running = await buildApp();
+  await running.listen({ host: '127.0.0.1', port: 0 });
+  const p = (running.server.address() as { port: number }).port;
+  const before = process.env.CLUB_POST_MAKER_NO_OPEN;
+  process.env.CLUB_POST_MAKER_NO_OPEN = '1';
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  try {
+    await start({ ports: [p] });
+    expect(log).toHaveBeenCalledWith(`이미 켜져 있습니다: http://127.0.0.1:${p}`);
+  } finally {
+    log.mockRestore();
+    if (before === undefined) delete process.env.CLUB_POST_MAKER_NO_OPEN; else process.env.CLUB_POST_MAKER_NO_OPEN = before;
+    await running.close();
+  }
+});
+
+test('start refuses, without stopping it, when an older tool is running', async () => {
+  const old = Fastify();
+  old.get('/api/folders', async () => []);
+  await old.listen({ host: '127.0.0.1', port: 0 });
+  const p = (old.server.address() as { port: number }).port;
+  const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  try {
+    await start({ ports: [p] });
+    expect(err).toHaveBeenCalledWith(OLD_TOOL);
+    expect(process.exitCode).toBe(1);
+    expect(old.server.listening).toBe(true);
+  } finally {
+    err.mockRestore();
+    process.exitCode = undefined;
+    await old.close();
+  }
 });
 
 test('stopOnSignals listens to Ctrl+C, terminate and console close, once per target', async () => {
