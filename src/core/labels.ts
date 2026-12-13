@@ -94,6 +94,9 @@ const LABELS: Record<string, Namer> = {
     const to = cmd.to as { blockId?: unknown } | undefined;
     return to && to.blockId !== undefined ? '사진을 다른 묶음으로 옮김' : '사진을 새 묶음으로 옮김';
   },
+  applyTemplate: '틀로 시작함',
+  // 사진 자리는 넣은 장수까지(넘친 사진도 같은 일에서 바로 아래 새 묶음이 된다), 연속 컷 자리는 그대로
+  fillBlank: (cmd) => (cmd.photos !== undefined ? `빈 자리에 사진 ${count(cmd.photos)}장 넣음` : '빈 자리에 연속 컷 넣음'),
 };
 
 export function commandLabel(before: Story, cmd: { type: string; [key: string]: unknown }): string {
