@@ -320,6 +320,7 @@ Expected: FAIL
 - `types.ts`: `Story.version`은 `1 | 2 | 3`, 스키마도. `docVersion`은 사진이 5장 이상인 묶음이나 `NEW_LAYOUTS` 배치 묶음이 있으면 3, 아니면 지금 규칙.
 - `store.ts`: `KNOWN_VERSION = 3`.
 - `src/web/bundle.ts`: `canTidy`는 `circles` 묶음이면 `false`다(도구 막대의 빈틈 정리 단추가 저절로 꺼진다).
+- `src/web/bundle.ts`의 `orderStep`: 큰 사진 자리가 규칙으로 정해지는 배치도 꺼진 순서 단추의 까닭을 알린다. 풀린 배치가 `bigSide`면 `BIGSIDE_ORDER = '이 배치에서는 가로 사진이 늘 왼쪽에 크게 놓입니다'`, `bigCenter`면 `BIGCENTER_ORDER = '이 배치에서는 세로 사진이 늘 가운데 크게 놓입니다'`(`BIGTOP_ORDER`와 같은 조건). 시험: 그 두 배치에서 옮겨지지 않는 순서 단추의 `why`.
 - `src/web/StoryPane.tsx`: "사진 4장이 다 찼습니다"를 `` `사진 ${MAX_PER_BLOCK}장이 다 찼습니다` ``로.
 - 4장 한도를 확인하던 지금 시험은 새 한도로 고친다. 고친 시험 이름을 보고서에 적는다.
 
