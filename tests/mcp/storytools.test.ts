@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import { afterEach, expect, it } from 'vitest';
+import { pickLayout } from '../../src/core/layout';
 import { placeholderSentence } from '../../src/core/placeholders';
 import { NOT_CLAUDE_STEP, NOTHING_TO_UNDO, STALE_STORY } from '../../src/core/store';
 import type { Story } from '../../src/core/types';
@@ -301,4 +302,25 @@ it('the instructions carry the fixed lines', async () => {
     expect(got).toContain(`## ${part}\n`);
   }
   expect(INSTRUCTIONS.length).toBeLessThanOrEqual(4000);
+});
+
+it('the instructions do not stack a second draft and match the auto layout', () => {
+  const step5 = INSTRUCTIONS.split('\n').find((l) => l.startsWith('5. '))!;
+  expect(step5).toContain('블록이 없으면 초안 전체를 한 번의 edit_story(continue: false)로 넣는다');
+  expect(step5).toContain('블록이 이미 있으면 새 초안을 위에 쌓지 말고, 있는 것을 고치거나 사용자에게 묻는다');
+  // 다듬기는 시킨 것만 고친다: 초안을 넣는 5단계로 돌아가지 않는다.
+  const polish = INSTRUCTIONS.split('\n').find((l) => l.startsWith('다듬어 달라는 말'))!;
+  expect(polish).toContain('시킨 것만 고친 뒤(그 시킴의 첫 edit_story는 continue: false) 6~8을 한다');
+  expect(polish).not.toContain('5~8');
+  expect(draftPostPrompt('x')).toContain(step5);
+  expect(INSTRUCTIONS).toContain('"시각 없음"인 자료는 파일 이름 순서나 사진에 보이는 장면으로');
+  // 안내의 배치 줄은 배치 auto(pickLayout)가 실제로 고르는 것과 같다.
+  const L = 4 / 3;
+  const P = 3 / 4;
+  expect(INSTRUCTIONS).toContain('  - 가로가 섞인 3장: 큰 사진 1장 + 아래 2장(가로 사진이 위로 간다)');
+  expect([pickLayout([P, L, P]), pickLayout([L, L, L])]).toEqual(['bigTop', 'bigTop']);
+  expect(INSTRUCTIONS).toContain('  - 세로 3~4장: 가로 한 줄');
+  expect([pickLayout([P, P, P]), pickLayout([P, P, P, P])]).toEqual(['row', 'row']);
+  expect(INSTRUCTIONS).toContain('  - 세로 2장: 좌우로');
+  expect(pickLayout([P, P])).toBe('row');
 });
