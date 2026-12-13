@@ -7,7 +7,7 @@ import { afterAll, expect, test, vi } from 'vitest';
 import { runFfmpeg, stopAllFfmpeg, VideoError } from '../../src/core/ffmpeg';
 import { buildApp } from '../../src/server/app';
 import { OLD_TOOL } from '../../src/server/discovery';
-import { start, STOP_SIGNALS, stopOnSignals } from '../../src/server/main';
+import { recordServer, start, STOP_SIGNALS, stopOnSignals } from '../../src/server/main';
 import { makeVideo } from '../helpers/video';
 import { ffmpegProcessesUsing } from '../helpers/processes';
 
@@ -57,6 +57,33 @@ test('start refuses, without stopping it, when an older tool is running', async 
     err.mockRestore();
     process.exitCode = undefined;
     await old.close();
+  }
+});
+
+test('a server.json that cannot be written does not stop the start', async () => {
+  const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), '서버 기록 '));
+  try {
+    // 쓰는 쪽이 실패해도 start()를 끊지 않고 표준 오류에만 남긴다.
+    await expect(recordServer({ port: 1, pid: 2, version: 1 }, async () => { throw new Error('디스크가 가득 찼습니다'); })).resolves.toBeUndefined();
+    expect(err).toHaveBeenLastCalledWith(expect.stringContaining('server.json'), '디스크가 가득 찼습니다');
+
+    // 진짜로 쓰지 못하는 곳: 사용자 폴더 자리에 파일이 있다.
+    const blocker = path.join(home, '파일');
+    await fs.writeFile(blocker, 'x');
+    vi.stubEnv('CLUB_POST_MAKER_HOME', blocker);
+    err.mockClear();
+    await expect(recordServer({ port: 1, pid: 2, version: 1 })).resolves.toBeUndefined();
+    expect(err).toHaveBeenCalledTimes(1);
+
+    // 쓸 수 있으면 그대로 적는다.
+    vi.stubEnv('CLUB_POST_MAKER_HOME', home);
+    await recordServer({ port: 1, pid: 2, version: 1 });
+    expect(JSON.parse(await fs.readFile(path.join(home, 'server.json'), 'utf8'))).toEqual({ port: 1, pid: 2, version: 1 });
+  } finally {
+    vi.unstubAllEnvs();
+    err.mockRestore();
+    await fs.rm(home, { recursive: true, force: true });
   }
 });
 

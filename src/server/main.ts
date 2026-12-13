@@ -6,7 +6,7 @@ import { stopAllFfmpeg, stopFfmpegForGood } from '../core/ffmpeg';
 import { pruneVideoCache } from '../core/video';
 import { buildApp } from './app';
 import { openBrowser } from './browser';
-import { API_VERSION, findRunningTool, LISTEN, removeServerFile, startDecision, writeServerFile } from './discovery';
+import { API_VERSION, findRunningTool, LISTEN, removeServerFile, startDecision, writeServerFile, type ServerInfo } from './discovery';
 
 export { LISTEN };
 
@@ -47,6 +47,18 @@ export function stopOnSignals(app: FastifyInstance, target: StopTarget = process
   return stop;
 }
 
+/**
+ * 켜진 도구의 포트를 server.json에 적는다. 적지 못해도 도구는 계속 켜 둔다:
+ * MCP와 다음 시작은 4300~4320을 차례로 물어 도구를 찾는다. write는 시험용이다.
+ */
+export async function recordServer(info: ServerInfo, write: (info: ServerInfo) => Promise<void> = writeServerFile): Promise<void> {
+  try {
+    await write(info);
+  } catch (e) {
+    console.error('server.json을 쓰지 못했습니다. 포트를 차례로 찾아 도구를 찾습니다:', e instanceof Error ? e.message : e);
+  }
+}
+
 /** opts.ports는 시험용: 켜진 도구를 찾을 포트를 직접 정한다. 실제로는 쓰지 않는다. */
 export async function start(opts?: { ports?: number[] }): Promise<void> {
   // 한 PC에 도구는 하나만 켠다. 이미 켜져 있으면 그것을 열고, 옛 판이면 알리기만 한다(끄지 않는다).
@@ -69,7 +81,7 @@ export async function start(opts?: { ports?: number[] }): Promise<void> {
   // 훅은 듣기 전에 달아야 한다(듣기 시작한 뒤에는 Fastify가 받지 않는다).
   app.addHook('onClose', () => removeServerFile(process.pid));
   const port = await listenOnFreePort(app, LISTEN.host, LISTEN.port, LISTEN.lastPort);
-  await writeServerFile({ port, pid: process.pid, version: API_VERSION });
+  await recordServer({ port, pid: process.pid, version: API_VERSION });
   const url = `http://${LISTEN.host}:${port}`;
   console.log(`동호회 글 만들기가 준비되었습니다: ${url}`);
   console.log('끝내려면 이 창에서 Ctrl+C를 누르세요.');
