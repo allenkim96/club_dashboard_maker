@@ -97,7 +97,13 @@ export function registerStoryTools(server: McpServer, deps: StoryToolDeps): void
     const { rev, created } = await tool.post<{ rev: number; created: string[][] }>(`${base(folder)}/commands/batch`, body);
     const lines = [edited(rev)];
     if (created.some((ids) => ids.length > 0)) {
-      const story = await tool.get<Story>(`${base(folder)}/story`);
+      let story: Story;
+      try {
+        story = await tool.get<Story>(`${base(folder)}/story`);
+      } catch {
+        // 고침은 이미 적용됐다. 거절처럼 보이지 않게 새 판 줄만 돌려준다(블록 id는 read_story로 읽을 수 있다).
+        return text(lines.join('\n'));
+      }
       created.forEach((ids, k) => { for (const id of ids) lines.push(createdLine(k + 1, id, story)); });
     }
     return text(lines.join('\n'));

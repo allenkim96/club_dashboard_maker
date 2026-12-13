@@ -8,7 +8,7 @@ import { NOT_CLAUDE_STEP, NOTHING_TO_UNDO, STALE_STORY } from '../../src/core/st
 import type { Story } from '../../src/core/types';
 import { ToolClient } from '../../src/mcp/client';
 import { draftPostPrompt, INSTRUCTIONS } from '../../src/mcp/guide';
-import { AT_RULE, previewTruncated } from '../../src/mcp/storyTools';
+import { AT_RULE, edited, previewTruncated } from '../../src/mcp/storyTools';
 import { connectMcp } from '../helpers/mcp';
 
 type Ctx = Awaited<ReturnType<typeof connectMcp>>;
@@ -90,6 +90,27 @@ it('drafts, refines as one step and undoes it', async () => {
   const after = await getStory(c);
   expect(after.rev).toBe(rev + 3);
   expect({ ...after, rev: 0 }).toEqual({ ...before, rev: 0 });
+});
+
+it('an applied edit is not reported as failed when the follow-up read fails', async () => {
+  let applied = false;
+  const c = await up({
+    client: (base) => new ToolClient(base, (url, init) => {
+      const u = String(url);
+      if (u.endsWith('/commands/batch')) applied = true;
+      // 고친 뒤 이야기를 다시 읽는 GET만 실패시킨다.
+      else if (applied && u.endsWith('/story') && (init?.method ?? 'GET') === 'GET') return Promise.resolve(new Response('boom', { status: 500 }));
+      return fetch(url, init);
+    }),
+  });
+  const rev = await readRev(c);
+  const r = await call(c, 'edit_story', draft(c, rev));
+  expect(r.isError, r.text).toBe(false);
+  expect(r.text).toBe(edited(rev + 1));
+  // 고침은 실제로 적용됐다.
+  const story = await getStory(c);
+  expect(story.rev).toBe(rev + 1);
+  expect(story.blocks).toHaveLength(2);
 });
 
 it('reads the story as text', async () => {
