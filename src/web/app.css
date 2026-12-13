@@ -4168,3 +4168,15 @@ button:active:not(:disabled) {
 .tpl-text-seg {
   justify-self: start;
 }
+
+.tpl-main {
+  display: grid;
+  min-width: 0;
+}
+.tpl-outline {
+  color: var(--text-dim);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

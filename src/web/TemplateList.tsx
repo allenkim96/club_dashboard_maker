@@ -112,7 +112,10 @@ export function TemplateList(): React.JSX.Element {
                 </form>
               ) : (
                 <>
-                  <span className="tpl-name">{t.name}</span>
+                  <span className="tpl-main">
+                    <span className="tpl-name">{t.name}</span>
+                    {t.outline !== '' && <span className="tpl-outline" title={t.outline}>{t.outline}</span>}
+                  </span>
                   <span className="tpl-meta num">{t.builtIn ? BUILTIN_LABEL : t.savedAt ? `${dateClockText(t.savedAt)}에 저장` : ''}</span>
                   {!t.builtIn && asking !== t.id && (
                     <span className="tpl-actions">

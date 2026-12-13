@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { api } from '../../src/web/api';
 import { addMembers, Settings } from '../../src/web/Settings';
 
-const MINE = { id: 'abcdefghij12', name: '봄 모임', builtIn: false, savedAt: '2026-12-13T00:00:00.000Z', outline: '' };
+const MINE = { id: 'abcdefghij12', name: '봄 모임', builtIn: false, savedAt: '2026-12-13T00:00:00.000Z', outline: '제목, 사진 3, 글' };
 const BUILT = { id: 'golf-round', name: '골프 라운드', builtIn: true, outline: '' };
 
 beforeEach(() => {
@@ -92,6 +92,12 @@ describe('Settings', () => {
       expect(within(rows[0]!).queryByRole('button')).toBeNull();
       expect(within(rows[1]!).getByRole('button', { name: '봄 모임 이름 바꾸기' })).toBeTruthy();
       expect(within(rows[1]!).getByRole('button', { name: '봄 모임 지우기' })).toBeTruthy();
+    });
+
+    test('사용자 틀 줄에 뼈대 한 줄이 보인다', async () => {
+      const section = await open();
+      const row = (await within(section).findByText('봄 모임')).closest('li')!;
+      expect(within(row).getByText('제목, 사진 3, 글')).toBeTruthy();
     });
 
     test('이름 바꾸기: 입력에서 Enter로 renameTemplate, 목록에 반영', async () => {
