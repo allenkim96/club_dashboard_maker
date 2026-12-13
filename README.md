@@ -35,20 +35,22 @@ npm start
 
 ## Claude와 함께 쓰기
 
-Claude가 이 도구로 활동 폴더의 사진과 영상을 살펴보고 등록 글 초안을 만들게 할 수 있습니다. 먼저 Claude에 이 도구를 등록합니다. 아래 `<저장소 폴더>`는 이 저장소를 내려받은 폴더의 경로로 바꿉니다.
+Claude가 이 도구로 활동 폴더의 사진과 영상을 살펴보고 등록 글 초안을 만들게 할 수 있습니다. 먼저 저장소 폴더에서 `npm install`을 한 번 실행한 뒤, Claude에 이 도구를 등록합니다.
+
+아래 예의 `C:/Users/이름/club-post-maker`는 이 저장소를 내려받은 폴더의 경로로 바꿉니다. 경로는 예처럼 `/`로 적습니다. Windows에서도 Node는 `/`로 적은 경로를 그대로 읽습니다. 탐색기에서 복사한 `\` 경로를 JSON에 넣으려면 `\`를 모두 두 번씩 적어야 합니다(`C:\\Users\\이름\\…`). 한 번만 적으면 설정 파일이 깨집니다.
 
 Claude 데스크톱 앱: 설정 → 개발자 → 설정 편집으로 `claude_desktop_config.json`을 열고 다음을 넣은 뒤 앱을 다시 시작합니다.
 
 ```json
-{ "mcpServers": { "club-post-maker": { "command": "node", "args": ["<저장소 폴더>\\bin\\mcp.mjs"] } } }
+{ "mcpServers": { "club-post-maker": { "command": "node", "args": ["C:/Users/이름/club-post-maker/bin/mcp.mjs"] } } }
 ```
 
-`node`를 찾지 못한다고 나오면 `command`에 `node.exe`의 전체 경로를 적습니다.
+`node`를 찾지 못한다고 나오면 `command`에 `node.exe`의 전체 경로를 적습니다(예: `C:/Program Files/nodejs/node.exe`).
 
-Claude Code:
+Claude Code: 경로에 공백이 있어도 되도록 경로를 따옴표로 감쌉니다.
 
 ```
-claude mcp add club-post-maker -- node <저장소 폴더>/bin/mcp.mjs
+claude mcp add club-post-maker -- node "C:/Users/이름/club-post-maker/bin/mcp.mjs"
 ```
 
 쓰는 법: Claude 대화에서 "등록 초안 만들기" 바로가기를 고르거나, "○○ 폴더로 등록 초안 만들어 줘"라고 말합니다.
@@ -56,7 +58,7 @@ Claude가 고친 내용은 화면에 바로 나타납니다. 사람이 화면에
 
 사진이 Claude로 나가는 때는 사진·영상을 살펴보거나 미리볼 때뿐이고, 크기를 줄여서 보냅니다. 모아 보기는 긴 변 1568px, 한 장 보기는 긴 변 1024px, 미리보기는 폭 800px입니다. 그 밖의 도구는 글자만 줍니다.
 
-도구가 꺼져 있으면 Claude가 최소화된 "동호회 글 만들기" 창으로 켭니다. 끄려면 그 창을 닫습니다.
+도구가 꺼져 있으면 Claude가 최소화된 "동호회 글 만들기" 창으로 켭니다. 코드를 새로 받았으면 켜기 전에 화면을 다시 만들어서 조금 더 걸립니다. 끄려면 그 창을 닫습니다.
 이전 판의 도구가 켜져 있으면 Claude에게 "이전 판의 도구가 켜져 있습니다. 도구 창에서 Ctrl+C로 끄고 다시 켜 주세요."라고 알립니다. 그 창에서 Ctrl+C로 끄고 다시 시도하세요.
 
 ## 사진 폴더 열기
