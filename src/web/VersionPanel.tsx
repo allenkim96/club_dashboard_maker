@@ -11,6 +11,7 @@ const TAGS: Record<VersionReason, string | null> = {
   export: '이미지로 저장함',
   restore: '되돌리기 전',
   import: '불러오기 전',
+  claude: 'Claude가 고치기 전',
 };
 
 export const versionSize = (v: { blocks: number; photos: number }) => `블록 ${v.blocks}개, 사진 ${v.photos}장`;

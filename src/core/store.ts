@@ -20,17 +20,44 @@ export const VERSION_INTERVAL_MS = 10 * 60 * 1000;
 /** 버전은 이만큼까지 남기고, 넘으면 가장 오래된 것부터 지운다. */
 export const VERSION_LIMIT = 100;
 
-/** 기록 한 칸: 그 칸의 문서, 그 문서에서 다음 상태로 간 일의 이름, 그 일을 받은 시각(ISO). */
-type Step = { story: Story; label: string; at: string };
+/** Claude 단계의 기록 이름 앞말. */
+export const CLAUDE_PREFIX = 'Claude: ';
+/** Claude가 준 이름(label)은 이 글자 수(코드 포인트)까지만 쓴다. */
+export const LABEL_MAX = 40;
+/** Claude가 읽은 뒤 문서 판(rev)이 바뀌었다. */
+export const STALE_STORY = '그사이 화면에서 이야기가 바뀌었습니다. read_story로 다시 읽고 고쳐 주세요.';
+/** Claude의 되돌리기: 가장 최근 단계가 사람의 것이다. */
+export const NOT_CLAUDE_STEP = '가장 최근 고침은 화면에서 한 것입니다. 되돌리려면 화면에서 Ctrl+Z를 눌러 주세요.';
+/** Claude의 되돌리기: 되돌릴 단계가 하나도 없다. */
+export const NOTHING_TO_UNDO = '되돌릴 단계가 없습니다.';
+
+/**
+ * Claude가 보낸 명령 묶음의 머리. label: 기록 이름(앞말 없이). rev: Claude가 마지막으로 읽거나 고친 문서 판.
+ * continue: 같은 시킴을 마무리하는 고침이면 true(가장 최근 단계가 Claude의 것이면 거기에 합친다).
+ */
+export type BatchRequest = { label: string; rev: number; continue: boolean };
+
+/**
+ * 기록 한 칸: 그 칸의 문서, 그 문서에서 다음 상태로 간 일의 이름, 그 일을 받은 시각(ISO).
+ * by: 그 일을 Claude가 했으면 'claude'. 없으면 사람(화면)이 한 일이다.
+ */
+type Step = { story: Story; label: string; at: string; by?: 'claude' };
 /** 화면에 주는 기록 한 칸. */
 export type StepInfo = { label: string; at: string };
-/** rev: story.json에 쓴 가장 높은 rev. exports: 문서의 exports 목록을 따라간다. undo·redo는 오래된 것부터. */
-type History = { rev: number; exports: string[]; undo: Step[]; redo: Step[] };
+/**
+ * rev: story.json에 쓴 가장 높은 rev. exports: 문서의 exports 목록을 따라간다. undo·redo는 오래된 것부터.
+ * claudeRev: 마지막 Claude 묶음이 쓴 문서 판. 지금 문서의 판과 같아야 다음 묶음이 그 단계에 합쳐진다.
+ * 사람의 고침·되돌리기·다시 하기는 판을 올리고 이 값을 쓰지 않는다(빠지면 합치지 않을 뿐이다). 저장 파일 기록은 둘 다 그대로 둔다.
+ */
+type History = { rev: number; exports: string[]; undo: Step[]; redo: Step[]; claudeRev?: number };
 type Side = 'undo' | 'redo';
 
-const StepSchema = z.object({ story: StorySchema, label: z.string(), at: z.string() });
+/** by가 없는 옛 기록 칸도 그대로 읽힌다. */
+const StepSchema = z.object({ story: StorySchema, label: z.string(), at: z.string(), by: z.literal('claude').optional() });
 /** 이름 없는 옛 기록 칸의 이름. */
 const OLD_STEP_LABEL = '고침';
+/** Claude가 이름을 비워 보냈을 때 앞말 뒤에 붙이는 이름. */
+const BLANK_CLAUDE_LABEL = '고침';
 
 export type StoreOptions = {
   /** 지금 시각. 테스트가 기다리지 않고 시간을 옮기려고 바꾼다. */
@@ -130,8 +157,64 @@ export class StoryStore {
     });
   }
 
+  /**
+   * Claude의 명령 묶음을 기록 한 단계로 적용한다. run은 지금 문서에 묶음을 적용한 결과를 준다(runBatch).
+   * 판이 다르거나 run이 거절하면 아무것도 쓰지 않는다.
+   * continue이고, 가장 최근 단계가 Claude의 것이고, 그 뒤에 사람이 아무것도 하지 않았으면(문서 판이 마지막 Claude 묶음의 판 그대로)
+   * 그 단계에 합친다: 되돌리면 돌아갈 문서는 그대로, 이름과 시각만 새것이다.
+   * 그 밖에는 새 단계이고, 그 전에 지금 문서를 'claude' 버전으로 남긴다(합칠 때는 남기지 않는다).
+   */
+  applyBatch(
+    req: BatchRequest, run: (current: Story) => { story: Story; created: string[][] },
+  ): Promise<{ story: Story; created: string[][] }> {
+    return this.enqueue(async () => {
+      const at = this.now();
+      const current = await this.read();
+      // 그사이 화면에서 고쳤다: Claude의 고침이 사람의 고침을 덮지 않게 run도 부르지 않는다
+      if (current.rev !== req.rev) throw new RefusedError(409, STALE_STORY);
+      const history = await this.readHistory();
+      const result = run(current); // 실패하면 아무것도 쓰지 않는다
+      const name = Array.from(req.label.trim()).slice(0, LABEL_MAX).join('');
+      const label = CLAUDE_PREFIX + (name || BLANK_CLAUDE_LABEL);
+      const last = history.undo.at(-1);
+      let undo: Step[];
+      // 사람이 Ctrl+Z로 Claude 단계를 되돌리면 그 앞의 다른 Claude 단계가 맨 끝에 드러난다: 판이 달라 합치지 않는다
+      if (req.continue && last?.by === 'claude' && history.claudeRev === current.rev) {
+        undo = [...history.undo.slice(0, -1), { ...last, label, at: at.toISOString() }];
+      } else {
+        // 버전을 남기지 못해도 고침은 막지 않는다(autoVersion과 같다)
+        try {
+          await this.writeVersion('claude', current);
+        } catch (e) {
+          this.log(e);
+        }
+        undo = capped([...history.undo, { story: current, label, at: at.toISOString(), by: 'claude' }]);
+      }
+      const rev = Math.max(current.rev, history.rev) + 1;
+      const next = { ...result.story, rev };
+      await this.writeHistory({ rev, exports: next.exports, undo, redo: [], claudeRev: rev });
+      await this.writeStory(next);
+      return { story: next, created: result.created };
+    });
+  }
+
   undo(): Promise<Story | null> { return this.enqueue(() => this.move('undo', 1)); }
   redo(): Promise<Story | null> { return this.enqueue(() => this.move('redo', 1)); }
+
+  /**
+   * Claude의 되돌리기: 가장 최근 단계가 Claude의 것일 때만 한 단계 되돌린다.
+   * 사람의 단계를 되돌려 다시 하기 목록으로 보냈다가 다음 고침이 지워 버리는 일을 막는다.
+   */
+  undoClaude(): Promise<Story> {
+    return this.enqueue(async () => {
+      const current = await this.read(); // 깨진 문서는 여기서 기록으로 복구된다: 그 뒤의 기록을 본다
+      const history = await this.readHistory();
+      const last = history.undo.at(-1);
+      if (!last) throw new RefusedError(409, NOTHING_TO_UNDO);
+      if (last.by !== 'claude') throw new RefusedError(409, NOT_CLAUDE_STEP);
+      return (await this.shift(current, history, 'undo', 1))!;
+    });
+  }
 
   /** n단계를 한 번에 되돌리거나 다시 한다(rev는 한 번 오른다). 남은 단계보다 많으면 거절하고 아무것도 쓰지 않는다. */
   jump(side: Side, n: number): Promise<Story> {
@@ -279,6 +362,11 @@ export class StoryStore {
   private async move(side: Side, n: number): Promise<Story | null> {
     const current = await this.read();
     const history = await this.readHistory();
+    return this.shift(current, history, side, n);
+  }
+
+  /** 이미 읽은 문서와 기록에서 n단계를 옮긴다(move). 남은 단계가 모자라면 아무것도 쓰지 않고 null. */
+  private async shift(current: Story, history: History, side: Side, n: number): Promise<Story | null> {
     const other: Side = side === 'undo' ? 'redo' : 'undo';
     if (n > history[side].length) return null;
     const from = [...history[side]];
@@ -286,7 +374,8 @@ export class StoryStore {
     let story = current;
     for (let i = 0; i < n; i++) {
       const step = from.pop()!;
-      to.push({ story, label: step.label, at: step.at }); // 이름과 시각은 일을 따라 반대쪽으로 간다
+      // 이름과 시각, 누가 했는지(by)는 일을 따라 반대쪽으로 간다
+      to.push({ story, label: step.label, at: step.at, ...(step.by ? { by: step.by } : {}) });
       story = step.story;
     }
     const rev = Math.max(current.rev, history.rev) + 1;
@@ -410,7 +499,9 @@ export class StoryStore {
     const rev = Number.isInteger(obj.rev)
       ? (obj.rev as number)
       : Math.max(0, ...undo.map((x) => x.story.rev), ...redo.map((x) => x.story.rev));
-    return { rev, exports, undo, redo };
+    // 옛 기록 파일에는 없다: 없으면 합치지 않는다
+    const claudeRev = Number.isInteger(obj.claudeRev) ? (obj.claudeRev as number) : undefined;
+    return { rev, exports, undo, redo, ...(claudeRev === undefined ? {} : { claudeRev }) };
   }
 
   private writeStory(story: Story) { return this.atomicWrite(this.storyPath, story, { story }); }

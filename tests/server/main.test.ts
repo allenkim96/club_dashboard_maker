@@ -2,10 +2,12 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import Fastify from 'fastify';
 import { afterAll, expect, test, vi } from 'vitest';
 import { runFfmpeg, stopAllFfmpeg, VideoError } from '../../src/core/ffmpeg';
 import { buildApp } from '../../src/server/app';
-import { STOP_SIGNALS, stopOnSignals } from '../../src/server/main';
+import { OLD_TOOL } from '../../src/server/discovery';
+import { recordServer, start, STOP_SIGNALS, stopOnSignals } from '../../src/server/main';
 import { makeVideo } from '../helpers/video';
 import { ffmpegProcessesUsing } from '../helpers/processes';
 
@@ -21,6 +23,68 @@ function fakeProcess() {
 afterAll(async () => {
   await stopAllFfmpeg();
   if (tmp) await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+test('start opens the tool that is already running instead of listening again', async () => {
+  const running = await buildApp();
+  await running.listen({ host: '127.0.0.1', port: 0 });
+  const p = (running.server.address() as { port: number }).port;
+  const before = process.env.CLUB_POST_MAKER_NO_OPEN;
+  process.env.CLUB_POST_MAKER_NO_OPEN = '1';
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  try {
+    await start({ ports: [p] });
+    expect(log).toHaveBeenCalledWith(`이미 켜져 있습니다: http://127.0.0.1:${p}`);
+  } finally {
+    log.mockRestore();
+    if (before === undefined) delete process.env.CLUB_POST_MAKER_NO_OPEN; else process.env.CLUB_POST_MAKER_NO_OPEN = before;
+    await running.close();
+  }
+});
+
+test('start refuses, without stopping it, when an older tool is running', async () => {
+  const old = Fastify();
+  old.get('/api/folders', async () => []);
+  await old.listen({ host: '127.0.0.1', port: 0 });
+  const p = (old.server.address() as { port: number }).port;
+  const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  try {
+    await start({ ports: [p] });
+    expect(err).toHaveBeenCalledWith(OLD_TOOL);
+    expect(process.exitCode).toBe(1);
+    expect(old.server.listening).toBe(true);
+  } finally {
+    err.mockRestore();
+    process.exitCode = undefined;
+    await old.close();
+  }
+});
+
+test('a server.json that cannot be written does not stop the start', async () => {
+  const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), '서버 기록 '));
+  try {
+    // 쓰는 쪽이 실패해도 start()를 끊지 않고 표준 오류에만 남긴다.
+    await expect(recordServer({ port: 1, pid: 2, version: 1 }, async () => { throw new Error('디스크가 가득 찼습니다'); })).resolves.toBeUndefined();
+    expect(err).toHaveBeenLastCalledWith(expect.stringContaining('server.json'), '디스크가 가득 찼습니다');
+
+    // 진짜로 쓰지 못하는 곳: 사용자 폴더 자리에 파일이 있다.
+    const blocker = path.join(home, '파일');
+    await fs.writeFile(blocker, 'x');
+    vi.stubEnv('CLUB_POST_MAKER_HOME', blocker);
+    err.mockClear();
+    await expect(recordServer({ port: 1, pid: 2, version: 1 })).resolves.toBeUndefined();
+    expect(err).toHaveBeenCalledTimes(1);
+
+    // 쓸 수 있으면 그대로 적는다.
+    vi.stubEnv('CLUB_POST_MAKER_HOME', home);
+    await recordServer({ port: 1, pid: 2, version: 1 });
+    expect(JSON.parse(await fs.readFile(path.join(home, 'server.json'), 'utf8'))).toEqual({ port: 1, pid: 2, version: 1 });
+  } finally {
+    vi.unstubAllEnvs();
+    err.mockRestore();
+    await fs.rm(home, { recursive: true, force: true });
+  }
 });
 
 test('stopOnSignals listens to Ctrl+C, terminate and console close, once per target', async () => {

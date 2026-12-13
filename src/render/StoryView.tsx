@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import { computeLayout, type Rect } from '../core/layout';
-import { MISSING_ASPECT, bundleGeometry, isFree, turnFrame, turnedFocus, zoomOf } from '../core/place';
+import { bundleGeometry, isFree, turnFrame, turnedFocus, zoomOf } from '../core/place';
+import { assetAspect, assetKey } from '../core/assetIndex';
 import type { AssetInfo } from '../core/library';
 import type { AssetRef, Block, GifBlock, Label, Overlay, PhotoItem, PhotosBlock, SequenceBlock, Story, Turn } from '../core/types';
 
@@ -21,9 +22,7 @@ const LIGHT_TEXT = '#FFFFFF';
 const LIGHT_SHADOW = '0 1px 6px rgba(255, 255, 255, 0.7)';
 const DARK_SHADOW = '0 1px 6px rgba(0, 0, 0, 0.55)';
 
-export function assetKey(ref: AssetRef): string {
-  return `${ref.root}:${ref.path}`;
-}
+export { assetKey, assetAspect };
 
 export function resolveTitleColor(color: 'auto' | string, lumas: number[]): string {
   if (color !== 'auto') return color;
@@ -42,12 +41,6 @@ function colorLuma(color: string): number {
 }
 
 const shadowFor = (color: string) => (colorLuma(color) < 0.62 ? LIGHT_SHADOW : DARK_SHADOW);
-
-/** 자료 목록의 가로/세로. 자료가 없거나 크기가 쓸 수 없으면 MISSING_ASPECT. */
-export function assetAspect(src: AssetRef, assets: Map<string, AssetInfo>): number {
-  const a = assets.get(assetKey(src));
-  return a && a.width > 0 && a.height > 0 ? a.width / a.height : MISSING_ASPECT;
-}
 
 const px = (n: number) => `${n}px`;
 

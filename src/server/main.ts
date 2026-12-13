@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,9 +5,10 @@ import type { FastifyInstance } from 'fastify';
 import { stopAllFfmpeg, stopFfmpegForGood } from '../core/ffmpeg';
 import { pruneVideoCache } from '../core/video';
 import { buildApp } from './app';
+import { openBrowser } from './browser';
+import { API_VERSION, findRunningTool, LISTEN, removeServerFile, startDecision, writeServerFile, type ServerInfo } from './discovery';
 
-/** 이 PC 안에서만 듣는다. 4300이 쓰이는 중이면 4320까지 다음 번호를 쓴다. */
-export const LISTEN = { host: '127.0.0.1', port: 4300, lastPort: 4320 } as const;
+export { LISTEN };
 
 export async function listenOnFreePort(app: FastifyInstance, host: string, first: number, last: number): Promise<number> {
   for (let port = first; port <= last; port++) {
@@ -20,15 +20,6 @@ export async function listenOnFreePort(app: FastifyInstance, host: string, first
     }
   }
   throw new Error('사용할 수 있는 포트가 없습니다');
-}
-
-function openBrowser(url: string): void {
-  const [cmd, args]: [string, string[]] = process.platform === 'win32'
-    ? ['rundll32', ['url.dll,FileProtocolHandler', url]]
-    : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
-  const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
-  child.on('error', () => undefined);
-  child.unref();
 }
 
 /** Ctrl+C, 끝내라는 요청, 콘솔 창 닫기(Windows에서 SIGHUP). */
@@ -56,13 +47,41 @@ export function stopOnSignals(app: FastifyInstance, target: StopTarget = process
   return stop;
 }
 
-export async function start(): Promise<void> {
+/**
+ * 켜진 도구의 포트를 server.json에 적는다. 적지 못해도 도구는 계속 켜 둔다:
+ * MCP와 다음 시작은 4300~4320을 차례로 물어 도구를 찾는다. write는 시험용이다.
+ */
+export async function recordServer(info: ServerInfo, write: (info: ServerInfo) => Promise<void> = writeServerFile): Promise<void> {
+  try {
+    await write(info);
+  } catch (e) {
+    console.error('server.json을 쓰지 못했습니다. 포트를 차례로 찾아 도구를 찾습니다:', e instanceof Error ? e.message : e);
+  }
+}
+
+/** opts.ports는 시험용: 켜진 도구를 찾을 포트를 직접 정한다. 실제로는 쓰지 않는다. */
+export async function start(opts?: { ports?: number[] }): Promise<void> {
+  // 한 PC에 도구는 하나만 켠다. 이미 켜져 있으면 그것을 열고, 옛 판이면 알리기만 한다(끄지 않는다).
+  const decision = startDecision(await findRunningTool({ ports: opts?.ports }));
+  if (decision.kind === 'refuse') {
+    console.error(decision.message);
+    process.exitCode = 1;
+    return;
+  }
+  if (decision.kind === 'open') {
+    console.log(`이미 켜져 있습니다: ${decision.url}`);
+    if (process.env.CLUB_POST_MAKER_NO_OPEN !== '1') openBrowser(decision.url);
+    return;
+  }
   const webRoot = fileURLToPath(new URL('../../dist/web', import.meta.url));
   // 오래 쓰지 않은 영상 캐시를 지운다. 실패해도, 오래 걸려도 시작은 기다리지 않는다.
   void pruneVideoCache().catch(() => undefined);
   const app = await buildApp({ webRoot: fs.existsSync(path.join(webRoot, 'index.html')) ? webRoot : undefined });
   stopOnSignals(app);
+  // 훅은 듣기 전에 달아야 한다(듣기 시작한 뒤에는 Fastify가 받지 않는다).
+  app.addHook('onClose', () => removeServerFile(process.pid));
   const port = await listenOnFreePort(app, LISTEN.host, LISTEN.port, LISTEN.lastPort);
+  await recordServer({ port, pid: process.pid, version: API_VERSION });
   const url = `http://${LISTEN.host}:${port}`;
   console.log(`동호회 글 만들기가 준비되었습니다: ${url}`);
   console.log('끝내려면 이 창에서 Ctrl+C를 누르세요.');

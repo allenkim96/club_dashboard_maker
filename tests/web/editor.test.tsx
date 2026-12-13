@@ -58,6 +58,67 @@ describe('Editor asset list', () => {
   });
 });
 
+describe('Editor follows claude', () => {
+  test('reloads the asset list when the story shows a new cut', async () => {
+    const CUT = '등록/_도구/컷/스윙-abcdef-f00045.jpg';
+    const cut: AssetInfo = { ...photo('스윙-abcdef-f00045.jpg'), ref: ref(CUT), kind: 'cut', takenAt: null };
+    const video: AssetInfo = { ...photo('스윙.mp4'), kind: 'video', takenAt: null };
+    const empty: Story = { ...storyWith('a.jpg'), blocks: [] };
+    const withCut: Story = {
+      ...empty, rev: 2,
+      blocks: [{ id: 's1', type: 'sequence', video: ref('스윙.mp4'), cuts: [{ id: 'c1', src: ref(CUT), t: 1.5 }] }],
+    };
+    const assets = vi.spyOn(api, 'assets')
+      .mockResolvedValueOnce([photo('a.jpg'), video])
+      .mockResolvedValue([photo('a.jpg'), video, cut]);
+    const story = vi.spyOn(api, 'story').mockResolvedValue(empty);
+    let notify: (rev: number) => void = () => {};
+    vi.spyOn(api, 'onRev').mockImplementation((_a, cb) => { notify = cb; return () => {}; });
+    render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    await screen.findByRole('button', { name: /a\.jpg/ });
+    expect(assets).toHaveBeenCalledTimes(1);
+
+    story.mockResolvedValue(withCut);
+    await act(async () => notify(2));
+    await waitFor(() => expect(assets).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(document.querySelector('.paper img')).not.toBeNull());
+
+    // 같은 문서가 다시 와도(그리고 빠진 자료가 없으니) 더 읽지 않는다.
+    story.mockResolvedValue({ ...withCut, rev: 3 });
+    await act(async () => notify(3));
+    await waitFor(() => expect(story.mock.calls.length).toBeGreaterThanOrEqual(3));
+    expect(assets).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('Editor follows claude: a file that stays missing', () => {
+  test('re-reads the asset list once, not in a loop, while the cut is still missing', async () => {
+    const CUT = '등록/_도구/컷/스윙-abcdef-f00045.jpg';
+    const empty: Story = { ...storyWith('a.jpg'), blocks: [] };
+    const usesCut = (rev: number): Story => ({
+      ...empty, rev,
+      blocks: [{ id: 's1', type: 'sequence', video: ref('스윙.mp4'), cuts: [{ id: 'c1', src: ref(CUT), t: 1.5 }] }],
+    });
+    const assets = vi.spyOn(api, 'assets').mockImplementation(async () => [photo('a.jpg')]); // 컷은 끝내 목록에 없다
+    const story = vi.spyOn(api, 'story').mockResolvedValue(empty);
+    let notify: (rev: number) => void = () => {};
+    vi.spyOn(api, 'onRev').mockImplementation((_a, cb) => { notify = cb; return () => {}; });
+    render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    await screen.findByRole('button', { name: /a\.jpg/ });
+    expect(assets).toHaveBeenCalledTimes(1);
+
+    story.mockResolvedValue(usesCut(2));
+    await act(async () => notify(2));
+    await waitFor(() => expect(assets).toHaveBeenCalledTimes(2));
+    // 같은 빠진 자료를 담은 문서가 또 와도 더 읽지 않는다.
+    story.mockResolvedValue(usesCut(3));
+    await act(async () => notify(3));
+    await waitFor(() => expect(story.mock.calls.length).toBeGreaterThanOrEqual(3));
+    await act(async () => new Promise((r) => setTimeout(r, 200)));
+    expect(assets).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('Editor and cuts', () => {
   test('cuts are kept out of the asset pane', async () => {
     const cut: AssetInfo = { ...photo('스윙-abcdef-f00045.jpg'), ref: ref('등록/_도구/컷/스윙-abcdef-f00045.jpg'), kind: 'cut', takenAt: null };

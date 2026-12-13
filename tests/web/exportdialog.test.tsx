@@ -72,6 +72,30 @@ describe('ExportDialog', () => {
     expect(screen.queryByRole('textbox', { name: /최대 세로 길이/ })).toBeNull();
   });
 
+  test('shows the placeholder notice and still lets you save', async () => {
+    const user = userEvent.setup();
+    const found = Array.from({ length: 7 }, (_, i) => ({ where: `${i + 1}번째 블록 글`, text: `✍ 안내 ${i + 1}` }));
+    vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan({ placeholders: found }));
+    const commit = vi.spyOn(api, 'exportCommit').mockResolvedValue({ files: [`${OUT}\\a.png`], stale: [] });
+    open();
+    await screen.findByText('아직 채우지 않은 안내 7곳이 있습니다');
+    const list = screen.getByRole('list', { name: '채우지 않은 안내' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(5);
+    expect(within(list).getByText('1번째 블록 글: ✍ 안내 1')).toBeTruthy();
+    expect(screen.getByText('외 2곳')).toBeTruthy();
+    const save = screen.getByRole('button', { name: '저장' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    await user.click(save);
+    expect(commit).toHaveBeenCalled();
+  });
+
+  test('shows no placeholder notice when there are none', async () => {
+    vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan({ placeholders: [] }));
+    open();
+    await screen.findByRole('button', { name: '저장' });
+    expect(screen.queryByText(/아직 채우지 않은 안내/)).toBeNull();
+  });
+
   test('photos the export could not read are named before the save button, and saving still works', async () => {
     const user = userEvent.setup();
     vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan({ missing: ['사라진 사진.jpg', 'IMG_0002.jpg'] }));

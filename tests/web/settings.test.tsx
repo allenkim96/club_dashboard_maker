@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { api } from '../../src/web/api';
 import { addMembers, Settings } from '../../src/web/Settings';
 
+beforeEach(() => {
+  // 설정 아래의 "Claude와 연결"이 읽는 등록 내용
+  vi.spyOn(api, 'claudeSetup').mockResolvedValue({ mcpPath: 'C:/tool/bin/mcp.mjs', nodePath: 'C:/node.exe', desktopConfig: '{}', claudeCode: 'claude mcp add' });
+});
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -37,11 +41,12 @@ describe('Settings', () => {
     expect(onSaved).toHaveBeenCalledWith(['Theo', '김민수', '박서연', '이도현']);
   });
 
-  test('only member names are left: no steps, no folder to choose, no logo', () => {
+  test('member names and Claude connection are left: no steps, no folder to choose, no logo', () => {
     const dirs = vi.spyOn(api, 'dirs');
     render(<Settings members={['Theo']} onSaved={vi.fn()} onClose={vi.fn()} />);
     expect(screen.getByRole('heading', { level: 1, name: '설정' })).toBeTruthy();
     expect(screen.getByRole('heading', { level: 2, name: '회원 이름' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: 'Claude와 연결' })).toBeTruthy();
     expect(screen.queryByRole('navigation')).toBeNull();
     expect(screen.queryByText(/동호회 폴더|로고/)).toBeNull();
     expect(screen.queryByRole('group', { name: '드라이브' })).toBeNull();

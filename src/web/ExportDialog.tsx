@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { Story } from '../core/types';
 import { assetKey, StoryView, type RenderCtx } from '../render/StoryView';
+import { placeholderSentence } from '../core/placeholders';
 import { api, ApiError, type ExportPlan, type ExportResult } from './api';
 import { Icon } from './Icon';
 import { formatBytes, piecesOf, saveLabel, unsavedIn } from './pieces';
@@ -28,6 +29,8 @@ const isTokenGone = (e: unknown) => e instanceof ApiError && e.status === 400 &&
 const kindOfFile = (f: string) => (/\.gif$/i.test(f) ? '움짤' : '이미지');
 /** 이름을 늘어놓는 가장 많은 수. 더 있으면 "외 N개". */
 const STALE_SHOWN = 5;
+/** 채우지 않은 안내를 늘어놓는 가장 많은 수. 더 있으면 "외 N곳". */
+const PLACEHOLDERS_SHOWN = 5;
 
 /** 예전에 도구가 저장했고 아직 폴더에 남은 파일을 알리는 한 문장. 없으면 null. */
 export function staleSentence(names: string[]): string | null {
@@ -120,6 +123,7 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
     if (phase === 'saved') closeButton.current?.focus();
   }, [phase]);
 
+  const placeholders = plan?.placeholders ?? [];
   const validHeight = /^\d+$/.test(maxHeight) && Number(maxHeight) > 0;
   const saving = phase === 'saving';
 
@@ -278,6 +282,15 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
               <ul className="export-files" aria-label="읽지 못한 움짤">
                 {plan.missingGifs.map((name, i) => <li key={`${i}-${name}`}>{name}</li>)}
               </ul>
+            </div>
+          )}
+          {placeholders.length > 0 && (
+            <div className="export-missing export-placeholders">
+              <p className="export-missing-title">{placeholderSentence(placeholders.length)}</p>
+              <ul className="export-files" aria-label="채우지 않은 안내">
+                {placeholders.slice(0, PLACEHOLDERS_SHOWN).map((p, i) => <li key={`${i}-${p.where}`}>{`${p.where}: ${p.text}`}</li>)}
+              </ul>
+              {placeholders.length > PLACEHOLDERS_SHOWN && <p className="export-note">{`외 ${placeholders.length - PLACEHOLDERS_SHOWN}곳`}</p>}
             </div>
           )}
           {countNote && <p className="export-notice">{countNote}</p>}

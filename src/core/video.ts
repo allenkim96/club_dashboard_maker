@@ -23,7 +23,7 @@ export type VideoSheet = {
 
 const TOO_LONG = '2분보다 긴 영상은 펼칠 수 없습니다. 필요한 부분만 잘라 낸 영상을 쓰세요.';
 const NOT_VIDEO = '영상을 읽을 수 없습니다. 파일이 깨졌거나 영상이 아닙니다.';
-const OUT_OF_RANGE = '영상 길이를 벗어난 프레임은 볼 수 없습니다.';
+export const OUT_OF_RANGE = '영상 길이를 벗어난 프레임은 볼 수 없습니다.';
 const CUT_COUNT = '컷은 한 번에 1~6개까지 뽑을 수 있습니다.';
 /** 영상에 없는 프레임을 고른 컷 요청에 쓰는 문장(움짤 구간은 gif.ts의 문장). */
 const CUT_RANGE = '영상 길이를 벗어난 컷입니다.';

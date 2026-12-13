@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { findBursts, motionScores, pickCandidates } from '../../src/core/motion';
+import { findBursts, framesAround, motionScores, pickCandidates } from '../../src/core/motion';
 
 const W = 64;
 const H = 112;
@@ -160,5 +160,54 @@ describe('pickCandidates', () => {
     const c = pickCandidates(pulse(100, 40, 50, 40), 10);
     expect(c).toHaveLength(5);
     expect([...new Set(c)].sort((a, b) => a - b)).toEqual(c);
+  });
+});
+
+describe('framesAround', () => {
+  /** 모두 다르고 오름차순인지, 후보를 모두 담는지. */
+  const check = (out: number[], candidates: number[], frameCount: number, count = 12) => {
+    expect(out).toHaveLength(Math.min(count, frameCount));
+    expect([...new Set(out)].sort((a, b) => a - b)).toEqual(out);
+    for (const c of candidates) expect(out).toContain(c);
+    out.forEach((f) => { expect(f).toBeGreaterThanOrEqual(0); expect(f).toBeLessThan(frameCount); });
+  };
+
+  test('keeps every candidate and fills evenly within 0.4 s around them', () => {
+    // 몸통을 이루는 프레임(움직임 덩어리)으로 고른 후보와 같은 꼴.
+    const candidates = pickCandidates(pulse(600, 300, 330, 40), 30);
+    const out = framesAround(candidates, 600, 30);
+    check(out, candidates, 600);
+    expect(out[0]).toBe(candidates[0]! - 12);
+    expect(out[out.length - 1]).toBe(candidates[candidates.length - 1]! + 12);
+    // 고르게: 이웃한 두 프레임 사이가 범위를 칸 수로 나눈 것의 두 배를 넘지 않는다.
+    const span = out[out.length - 1]! - out[0]!;
+    for (let i = 1; i < out.length; i++) expect(out[i]! - out[i - 1]!).toBeLessThanOrEqual(Math.ceil((2 * span) / 11));
+  });
+
+  test('stays inside the video at both ends', () => {
+    check(framesAround([0, 1, 2, 3, 4], 60, 30), [0, 1, 2, 3, 4], 60);
+    expect(Math.max(...framesAround([0, 1, 2, 3, 4], 60, 30))).toBeLessThanOrEqual(4 + 12);
+    check(framesAround([55, 56, 57, 58, 59], 60, 30), [55, 56, 57, 58, 59], 60);
+    expect(Math.min(...framesAround([55, 56, 57, 58, 59], 60, 30))).toBeGreaterThanOrEqual(55 - 12);
+  });
+
+  test('a short video gives every frame', () => {
+    expect(framesAround([1, 2, 3, 4, 5], 8, 30)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(framesAround([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], 12, 30)).toHaveLength(12);
+    expect(framesAround([], 0, 30)).toEqual([]);
+  });
+
+  test('widens a narrow range at a low frame rate', () => {
+    // 5fps면 0.4초는 2프레임이다. 후보 둘레 범위가 12프레임보다 좁으면 넓힌다.
+    check(framesAround([50, 51, 52], 100, 5), [50, 51, 52], 100);
+    check(framesAround([0, 1], 13, 5), [0, 1], 13);
+  });
+
+  test('without candidates it spreads over the whole video', () => {
+    const out = framesAround([], 300, 30);
+    check(out, [], 300);
+    expect(out).toEqual([0, 27, 54, 82, 109, 136, 163, 190, 217, 245, 272, 299]);
+    expect(out[0]).toBe(0);
+    expect(out[out.length - 1]).toBe(299);
   });
 });

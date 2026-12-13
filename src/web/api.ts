@@ -1,12 +1,15 @@
 import type { Command } from '../core/commands';
 import type { GifFile, GifSpeed } from '../core/gifRules';
 import type { AssetInfo } from '../core/library';
+import type { Placeholder } from '../core/placeholders';
 import type { AssetRef, Story } from '../core/types';
 import type { CutFile, VideoSheet } from '../core/video';
 
 /** 회원 이름은 이 PC의 도구 설정 폴더에 하나뿐이다(약속: docs/superpowers/specs/2026-12-12-photo-folder-design.md 6절). */
 export type ClubView = { members: string[] };
 export type ConfigView = { club: ClubView };
+/** 설정의 "Claude와 연결"에 보일 것: 이 PC의 경로가 채워진 등록 내용(서버 src/server/claudeSetup.ts). */
+export type ClaudeSetup = { mcpPath: string; nodePath: string; desktopConfig: string; claudeCode: string };
 /**
  * 최근 연 사진 폴더. 고른 폴더 하나가 글 하나다. id는 경로로 정해지고(같은 폴더는 늘 같은 id) 편집 화면의 주소와 `/api/activities/:a`에 쓴다.
  * openedAt: 마지막으로 연 때(ms). exists: 지금 폴더가 있는가. hasStory: 만들던 글이 있는가(화면의 "만드는 중").
@@ -27,6 +30,8 @@ export type ExportResult = { files: string[]; stale: string[] };
 export type ExportPlan = {
   token: string; width: number; height: number; bytes: { png: number; jpg: number };
   missing: string[]; missingGifs: string[]; parts: PlanPart[];
+  /** 아직 채우지 않은 ✍ 안내. 저장을 막지 않고 알리기만 한다. */
+  placeholders?: Placeholder[];
 };
 export type ExportOptions = { format: 'png' | 'jpg'; maxHeight: number | null };
 
@@ -38,7 +43,7 @@ export type HistoryStep = { label: string; at: string };
 /** undo[0]: Ctrl+Z가 되돌릴 일(가장 최근). redo[0]: Ctrl+Y가 다시 할 일(가장 가까운 것). */
 export type HistoryView = { undo: HistoryStep[]; redo: HistoryStep[] };
 export type JumpTo = { undo: number } | { redo: number };
-export type VersionReason = 'auto' | 'restore' | 'import' | 'export';
+export type VersionReason = 'auto' | 'restore' | 'import' | 'export' | 'claude';
 export type VersionInfo = { id: string; at: string; reason: VersionReason; blocks: number; photos: number };
 /** name은 확장자(.cpm.json)를 뺀 이름. */
 export type WorkFile = { name: string; savedAt: string; activity: string; blocks: number; photos: number };
@@ -117,6 +122,7 @@ export const api = {
   config: () => get<ConfigView>('/api/config'),
   dirs: (p: string) => get<DirListing>(`/api/dirs?path=${encodeURIComponent(p)}`),
   setMembers: (m: string[]) => withJson<ClubView>('PUT', '/api/club', { members: m }),
+  claudeSetup: () => get<ClaudeSetup>('/api/claude/setup'),
   /** 최근 연 폴더(최근 것이 먼저, 최대 20개). */
   folders: () => get<Folder[]>('/api/folders'),
   /** 폴더를 연다: 최근 목록의 맨 위로 올린다. 없는 폴더면 400 `폴더를 찾을 수 없습니다`. */
