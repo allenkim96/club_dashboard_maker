@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import type { Story } from '../core/types';
 import { assetKey, StoryView, type RenderCtx } from '../render/StoryView';
 import { placeholderSentence } from '../core/placeholders';
-import { api,ApiError, type ExportPlan, type ExportResult } from './api';
+import { api, ApiError, type ExportPlan, type ExportResult } from './api';
 import { Icon } from './Icon';
 import { formatBytes, piecesOf, saveLabel, unsavedIn } from './pieces';
 
@@ -124,7 +124,7 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
   }, [phase]);
 
   const placeholders = plan?.placeholders ?? [];
-  const validHeight =/^\d+$/.test(maxHeight) && Number(maxHeight) > 0;
+  const validHeight = /^\d+$/.test(maxHeight) && Number(maxHeight) > 0;
   const saving = phase === 'saving';
 
   async function save() {
@@ -294,7 +294,7 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
             </div>
           )}
           {countNote && <p className="export-notice">{countNote}</p>}
-          {saving &&<p className="export-progress" role="status">저장하는 중입니다</p>}
+          {saving && <p className="export-progress" role="status">저장하는 중입니다</p>}
         </form>
       )}
 
