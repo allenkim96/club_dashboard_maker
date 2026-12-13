@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { BatchError, runBatch, type BatchCommand } from '../../src/core/batch';
 import { CommandError } from '../../src/core/commands';
 import { RefusedError } from '../../src/core/errors';
-import type { Roots } from '../../src/core/paths';
+import { toolDir, type Roots } from '../../src/core/paths';
 import {
   CLAUDE_PREFIX, LABEL_MAX, NOT_CLAUDE_STEP, NOTHING_TO_UNDO, STALE_STORY, StoryStore,
 } from '../../src/core/store';
@@ -197,9 +199,50 @@ it('undo then redo keeps the Claude owner', async () => {
   await batch('A', false);
   await store.undo();
   await store.redo();
-  await batch('B', true); // 다시 한 Claude 단계에도 합쳐진다
+  await batch('B', true); // 사람의 되돌리기·다시 하기가 끼었으니 합치지 않고 새 단계다
+  expect(await labels()).toEqual(['Claude: B', 'Claude: A']);
+  expect(texts(await store.undoClaude())).toEqual(['A']);
+  expect((await store.undoClaude()).blocks).toEqual(before.blocks); // 다시 한 A도 Claude의 단계다
+});
+
+it('continue after a human undo of a Claude step does not merge into the older Claude step', async () => {
+  await batch('A', false);
+  const b = await batch('B', false);
+  await store.undo(); // 사람이 화면에서 B를 되돌린다
+  // Claude는 B의 판으로 보냈다가 거절되고, 다시 읽어 continue로 보낸다
+  const stale = await refusal(store.applyBatch({ label: 'C', rev: b.story.rev, continue: true }, run([insertText('C')])));
+  expect([stale.status, stale.message]).toEqual([409, STALE_STORY]);
+  await batch('C', true);
+  expect(await labels()).toEqual(['Claude: C', 'Claude: A']);
+  expect(texts((await store.undo())!)).toEqual(['A']); // C만 되돌아가고 A는 남는다
+});
+
+it('continue after undoClaude makes a new step', async () => {
+  await batch('A', false);
+  await batch('B', false);
+  await store.undoClaude();
+  await batch('C', true);
+  expect(await labels()).toEqual(['Claude: C', 'Claude: A']);
+});
+
+it('an export between two Claude batches still lets continue merge', async () => {
+  const before = await store.load();
+  const a = await batch('A', false);
+  await store.recordExport('a.png');
+  const b = await store.applyBatch({ label: 'B', rev: a.story.rev, continue: true }, run([insertText('B')]));
+  expect(b.story.exports).toEqual(['a.png']);
   expect(await labels()).toEqual(['Claude: B']);
-  expect((await store.undoClaude()).blocks).toEqual(before.blocks);
+  expect((await store.undo())!.blocks).toEqual(before.blocks);
+});
+
+it('a history file without the Claude rev still reads and does not merge', async () => {
+  await batch('A', false);
+  const file = path.join(toolDir(roots.activityDir), 'story.history.json');
+  const { claudeRev, ...old } = JSON.parse(await fs.readFile(file, 'utf8'));
+  expect(claudeRev).toBe((await store.load()).rev);
+  await fs.writeFile(file, JSON.stringify(old), 'utf8'); // 이 값이 없던 때의 기록 파일
+  await batch('B', true);
+  expect(await labels()).toEqual(['Claude: B', 'Claude: A']);
 });
 
 it('the Claude owner survives a fresh store on the same folder', async () => {
