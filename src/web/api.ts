@@ -8,6 +8,8 @@ import type { CutFile, VideoSheet } from '../core/video';
 /** 회원 이름은 이 PC의 도구 설정 폴더에 하나뿐이다(약속: docs/superpowers/specs/2026-12-12-photo-folder-design.md 6절). */
 export type ClubView = { members: string[] };
 export type ConfigView = { club: ClubView };
+/** 설정의 "Claude와 연결"에 보일 것: 이 PC의 경로가 채워진 등록 내용(서버 src/server/claudeSetup.ts). */
+export type ClaudeSetup = { mcpPath: string; nodePath: string; desktopConfig: string; claudeCode: string };
 /**
  * 최근 연 사진 폴더. 고른 폴더 하나가 글 하나다. id는 경로로 정해지고(같은 폴더는 늘 같은 id) 편집 화면의 주소와 `/api/activities/:a`에 쓴다.
  * openedAt: 마지막으로 연 때(ms). exists: 지금 폴더가 있는가. hasStory: 만들던 글이 있는가(화면의 "만드는 중").
@@ -120,6 +122,7 @@ export const api = {
   config: () => get<ConfigView>('/api/config'),
   dirs: (p: string) => get<DirListing>(`/api/dirs?path=${encodeURIComponent(p)}`),
   setMembers: (m: string[]) => withJson<ClubView>('PUT', '/api/club', { members: m }),
+  claudeSetup: () => get<ClaudeSetup>('/api/claude/setup'),
   /** 최근 연 폴더(최근 것이 먼저, 최대 20개). */
   folders: () => get<Folder[]>('/api/folders'),
   /** 폴더를 연다: 최근 목록의 맨 위로 올린다. 없는 폴더면 400 `폴더를 찾을 수 없습니다`. */

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, explain } from './api';
+import { ClaudeConnect } from './ClaudeConnect';
 import { Icon } from './Icon';
 
 /** 적거나 붙여 넣은 이름(줄·쉼표로 나눔)을 목록 끝에 더한다. 이미 있는 이름은 더하지 않는다. */
@@ -10,7 +11,7 @@ export function addMembers(current: string[], typed: string): string[] {
 }
 
 /**
- * 설정: 회원 이름만 남았다(약속: docs/superpowers/specs/2026-12-12-photo-folder-design.md 7절). 회원 이름은 이 PC의 도구 설정 폴더에 하나뿐이다.
+ * 설정: 회원 이름(약속: docs/superpowers/specs/2026-12-12-photo-folder-design.md 7절)과 Claude와 연결. 회원 이름은 이 PC의 도구 설정 폴더에 하나뿐이다.
  * 동호회 폴더 단계는 없어졌고(사진 폴더는 시작 화면에서 연다), 로고 단계는 그 전에 뺐다.
  */
 export function Settings(props: { members: string[]; onSaved(members: string[]): void; onClose(): void }): React.JSX.Element {
@@ -112,6 +113,7 @@ export function Settings(props: { members: string[]; onSaved(members: string[]):
             {saved && <span className="step-done" role="status">저장했습니다.</span>}
           </div>
         </section>
+        <ClaudeConnect />
       </div>
     </div>
   );

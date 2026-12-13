@@ -163,6 +163,87 @@ ol {
   font-weight: 600;
   animation: rise-in var(--t-mid) var(--ease-out) both;
 }
+
+/* 설정의 둘째 칸: Claude와 연결. 등록할 글은 이 PC의 경로가 채워진 그대로 복사한다 */
+.settings-body + .settings-body {
+  border-top: 1px solid var(--edge);
+}
+.connect {
+  gap: 18px;
+}
+.connect-way {
+  display: grid;
+  gap: 10px;
+}
+.connect-name {
+  margin: 0;
+  font-size: var(--fs-15);
+  font-weight: 700;
+}
+.connect-steps {
+  display: grid;
+  gap: 4px;
+  counter-reset: step;
+  color: var(--text-dim);
+  font-size: var(--fs-14);
+  word-break: keep-all;
+}
+/* 번호는 왼쪽에 따로 매달고, 글은 이어 흐른다(파일 이름이 섞여도 한 줄로 이어지게) */
+.connect-steps li {
+  position: relative;
+  padding-left: 22px;
+  counter-increment: step;
+}
+.connect-steps li::before {
+  position: absolute;
+  left: 0;
+  content: counter(step) '.';
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+/* 파일 이름·항목 이름: 앞뒤 글과 구별되게 밝게 */
+.connect-file {
+  color: var(--text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.connect-code {
+  position: relative;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-control);
+  background: var(--chrome);
+}
+.connect-code pre {
+  margin: 0;
+  padding: 12px 112px 12px 14px;
+  border-radius: inherit;
+  color: var(--text);
+  font-family: 'Cascadia Mono', Consolas, 'D2Coding', monospace;
+  font-size: var(--fs-13);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.connect-code pre:focus-visible {
+  outline-offset: -2px;
+}
+.connect-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  height: 30px;
+  background: var(--panel);
+}
+.connect-copy.is-done {
+  color: var(--go);
+}
+.connect-failed {
+  font-size: var(--fs-13);
+}
+.connect .step-note {
+  max-width: 60ch;
+  word-break: keep-all;
+}
 .path-row {
   display: flex;
   gap: 8px;

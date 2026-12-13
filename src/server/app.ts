@@ -17,6 +17,7 @@ import { describeListed, listAssets, listedVideoPath } from '../core/library';
 import { outputDir, PathError, resolveAsset, type Roots } from '../core/paths';
 import { HISTORY_LIMIT, StoryStore, StoryVersionError } from '../core/store';
 import { claudeRoutes } from './claude';
+import { claudeSetup, TOOL_ROOT } from './claudeSetup';
 import { findPlaceholders } from '../core/placeholders';
 import type { AssetRef, Story } from '../core/types';
 import { extractCuts, openVideo, previewFrame, videoPoster, videoSheet } from '../core/video';
@@ -226,6 +227,8 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
 
   // ---------- 설정 ----------
   app.get('/api/config', async () => ({ club: await readClub() }));
+  // 설정 화면의 "Claude와 연결": 이 PC의 도구 폴더 경로가 채워진 등록 내용
+  app.get('/api/claude/setup', async () => claudeSetup(TOOL_ROOT, process.execPath));
 
   // ---------- 최근 연 폴더 ----------
   app.get('/api/folders', async () => listFolders());
