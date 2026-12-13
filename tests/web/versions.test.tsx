@@ -64,6 +64,14 @@ describe('VersionPanel', () => {
     expect(within(aside).getByText('이미지로 저장함')).toBeTruthy();
   });
 
+  test('tags a claude version', async () => {
+    vi.spyOn(api, 'versions').mockResolvedValue([{ id: 'v9', at: iso(12, 15, 0), reason: 'claude', blocks: 4, photos: 8 }]);
+    panel();
+    const aside = screen.getByRole('complementary', { name: '버전 기록' });
+    expect(await within(aside).findByText('Claude가 고치기 전')).toBeTruthy();
+    expect(within(aside).getByRole('button', { name: '15:00 버전, Claude가 고치기 전, 블록 4개, 사진 8장' })).toBeTruthy();
+  });
+
   test('keeps the server order (newest id first) even when the PC clock went backwards; days are not merged across it', async () => {
     const skewed: VersionInfo[] = [
       { id: 'v3', at: iso(12, 9, 0), reason: 'auto', blocks: 3, photos: 3 },

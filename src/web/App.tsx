@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { indexAssets } from '../core/assetIndex';
+import { indexAssets, storyRefs } from '../core/assetIndex';
 import type { AssetInfo } from '../core/library';
 import type { Command } from '../core/commands';
 import type { GifFile } from '../core/gifRules';
@@ -539,6 +539,21 @@ export function Editor(props: {
 
   // 내용이 같은 복사본의 경로로도 사진을 찾는다(내보내기와 같은 표).
   const assetIndex = useMemo(() => indexAssets(assets ?? []), [assets]);
+
+  // 문서에 목록에 없는 자료가 나타나면(Claude가 방금 만든 컷 등) 자료 목록을 다시 읽는다.
+  // 같은 빠진 자료 때문에 되풀이해서 읽지 않는다. 실패하면 있던 목록을 그대로 둔다(창 초점 다시 읽기와 같다).
+  const reloadedMissing = useRef('');
+  useEffect(() => {
+    reloadedMissing.current = '';
+  }, [activity]);
+  useEffect(() => {
+    if (story === null || assets === null) return;
+    const missing = storyRefs(story).map(assetKey).filter((k) => !assetIndex.has(k)).sort().join('\n');
+    if (missing === '' || missing === reloadedMissing.current) return;
+    reloadedMissing.current = missing;
+    // 문서가 또 바뀌어도 이 읽기를 버리지 않는다(빠진 자료는 이미 적어 두었으니 다시 읽지 않는다).
+    api.assets(activity).then(setAssets, () => undefined);
+  }, [story, assets, assetIndex, activity]);
   // 영상에서 뽑은 컷은 문서가 쓰는 그림이지 고를 자료가 아니다: 왼쪽 자료 칸에는 넘기지 않는다.
   const paneAssets = useMemo(() => assets?.filter((a) => a.kind === 'photo' || a.kind === 'video') ?? null, [assets]);
 

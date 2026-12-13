@@ -1,9 +1,19 @@
 import type { AssetInfo } from './library';
 import { MISSING_ASPECT } from './place';
-import type { AssetRef } from './types';
+import type { AssetRef, Story } from './types';
 
 export function assetKey(ref: AssetRef): string {
   return `${ref.root}:${ref.path}`;
+}
+
+/** 이야기의 사진 칸, 연속 컷, 움짤이 가리키는 경로를 순서대로(같은 것은 한 번) 모은다. */
+export function storyRefs(story: Story): AssetRef[] {
+  const seen = new Map<string, AssetRef>();
+  for (const b of story.blocks) {
+    const refs = b.type === 'photos' ? b.items.map((it) => it.src) : b.type === 'sequence' ? b.cuts.map((c) => c.src) : b.type === 'gif' ? [b.src] : [];
+    for (const r of refs) if (!seen.has(assetKey(r))) seen.set(assetKey(r), r);
+  }
+  return [...seen.values()];
 }
 
 /** 자료 목록의 가로/세로. 자료가 없거나 크기가 쓸 수 없으면 MISSING_ASPECT. */

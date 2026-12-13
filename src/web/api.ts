@@ -41,7 +41,7 @@ export type HistoryStep = { label: string; at: string };
 /** undo[0]: Ctrl+Z가 되돌릴 일(가장 최근). redo[0]: Ctrl+Y가 다시 할 일(가장 가까운 것). */
 export type HistoryView = { undo: HistoryStep[]; redo: HistoryStep[] };
 export type JumpTo = { undo: number } | { redo: number };
-export type VersionReason = 'auto' | 'restore' | 'import' | 'export';
+export type VersionReason = 'auto' | 'restore' | 'import' | 'export' | 'claude';
 export type VersionInfo = { id: string; at: string; reason: VersionReason; blocks: number; photos: number };
 /** name은 확장자(.cpm.json)를 뺀 이름. */
 export type WorkFile = { name: string; savedAt: string; activity: string; blocks: number; photos: number };

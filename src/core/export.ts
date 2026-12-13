@@ -5,7 +5,7 @@ import { chromium, type Browser, type Page, type Route } from 'playwright-core';
 import sharp from 'sharp';
 import { renderStoryHtml } from '../render/html';
 import { assetAspect, assetKey, type RenderCtx } from '../render/StoryView';
-import { indexAssets } from './assetIndex';
+import { indexAssets, storyRefs } from './assetIndex';
 import { RefusedError } from './errors';
 import { gifFilePath } from './gif';
 import { listAssets, type AssetInfo } from './library';
@@ -154,16 +154,6 @@ async function renderContext(story: Story, roots: Roots): Promise<{ story: Story
 
   // 동호회 로고는 더 이상 쓰지 않는다. 옛 문서의 로고 칸은 그림 없이 그대로 지나간다.
   return { story, ctx: { assets, urlFor: refUrl, logoUrl: null }, allowed };
-}
-
-/** 이야기의 사진 칸, 연속 컷, 움짤이 가리키는 경로를 순서대로(같은 것은 한 번) 모은다. */
-function storyRefs(story: Story): AssetRef[] {
-  const seen = new Map<string, AssetRef>();
-  for (const b of story.blocks) {
-    const refs = b.type === 'photos' ? b.items.map((it) => it.src) : b.type === 'sequence' ? b.cuts.map((c) => c.src) : b.type === 'gif' ? [b.src] : [];
-    for (const r of refs) if (!seen.has(assetKey(r))) seen.set(assetKey(r), r);
-  }
-  return [...seen.values()];
 }
 
 /** 움짤 폴더 바로 아래의 GIF 파일을 바이트 그대로 읽는다. 없거나, 그 폴더의 파일이 아니거나, GIF가 아니면 null. */
