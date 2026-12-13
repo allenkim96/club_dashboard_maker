@@ -63,12 +63,16 @@ export function SizePicker(props: { label: string; value: number; range: { min: 
   );
 }
 
+/** 동그라미 얼굴 카드의 이름 판 아래 글 */
+export const FACE_NOTE = '동그라미 아래에 이 사진의 제목으로 들어갑니다.';
+
 /**
  * 도구 띠의 `제목`이 여는 작은 판: 제목 글, 회원 이름 딱지, 색, 크기, 글로 내리기.
  * 글은 칸을 떠나거나 Enter를 누를 때 한 번 보낸다.
+ * face(동그라미 얼굴 카드): 사진 제목이 동그라미 아래 이름이 된다. 딱지는 이름 앞에 붙이지 않고 이름 자체가 되며, 쓰는 글과 맞는 딱지가 밝아진다.
  */
 export function TitlePanel(props: {
-  legend: '묶음 제목' | '사진 제목';
+  legend: '묶음 제목' | '사진 제목' | '이름';
   overlay: Overlay | undefined;
   members: string[];
   /** 열릴 때 초점을 둘 곳 */
@@ -77,6 +81,8 @@ export function TitlePanel(props: {
   canLower: boolean;
   /** 빈 제목 칸의 안내 글. 기본 '사진 왼쪽 위에 얹을 제목' */
   placeholder?: string;
+  /** 동그라미 얼굴 카드의 이름 */
+  face?: boolean;
   onCommit(title: Overlay | null): void;
   onLower(): void;
   onClose(): void;
@@ -102,7 +108,7 @@ export function TitlePanel(props: {
   }, []);
 
   function pickMember(member: string) {
-    const next = withMember(text.draft, member, members);
+    const next = props.face ? member : withMember(text.draft, member, members);
     text.setDraft(next);
     text.commit(next);
     const el = field.current;
@@ -135,7 +141,7 @@ export function TitlePanel(props: {
         type="text"
         aria-label={props.legend}
         value={text.draft}
-        placeholder={props.placeholder ?? '사진 왼쪽 위에 얹을 제목'}
+        placeholder={props.placeholder ?? (props.face ? '이름' : '사진 왼쪽 위에 얹을 제목')}
         onChange={(e) => text.setDraft(e.target.value)}
         onBlur={() => !discard.current && text.commit(text.draft)}
         onKeyDown={(e) => {
@@ -146,14 +152,29 @@ export function TitlePanel(props: {
         }}
       />
       {members.length > 0 ? (
-        <div className="member-chips" ref={chips} role="group" aria-label="회원 이름 붙이기">
-          {members.map((m) => (
-            <button key={m} type="button" className="chip" onClick={() => pickMember(m)}>{m}</button>
-          ))}
+        <div className="member-chips" ref={chips} role="group" aria-label={props.face ? '회원 이름 고르기' : '회원 이름 붙이기'}>
+          {members.map((m) => {
+            const typed = text.draft.trim();
+            const hit = props.face === true && typed !== '' && typed !== m && m.toLowerCase().includes(typed.toLowerCase());
+            return (
+              <button
+                key={m}
+                type="button"
+                className={`chip${hit ? ' is-hit' : ''}`}
+                aria-pressed={props.face ? typed === m : undefined}
+                // 얼굴 카드: 이름 칸이 초점을 잃지 않게 한다(쓰던 글자가 먼저 이름으로 가지 않고, 고른 회원 이름 하나만 간다)
+                onMouseDown={props.face ? (e) => e.preventDefault() : undefined}
+                onClick={() => pickMember(m)}
+              >
+                {m}
+              </button>
+            );
+          })}
         </div>
       ) : (
         <p className="panel-note">설정에서 회원 이름을 넣으면 여기에서 골라 붙입니다.</p>
       )}
+      {props.face && <p className="panel-note">{FACE_NOTE}</p>}
       {/* 색과 크기는 제목이 생긴 뒤에 고른다 */}
       {overlay && (
         <div className="panel-row" role="group" aria-label={`${props.legend} 설정`}>

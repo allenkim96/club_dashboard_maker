@@ -4,6 +4,7 @@ import { registerAssetTools, type ToolResult } from './assetTools';
 import { ToolError, type ToolClient } from './client';
 import { draftPostPrompt, INSTRUCTIONS } from './guide';
 import { registerStoryTools } from './storyTools';
+import { registerTemplateTools } from './templateTools';
 
 export type McpDeps = { tool(): Promise<ToolClient>; forget(): void; openBrowser(url: string): void };
 
@@ -27,6 +28,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
   };
   registerAssetTools(server, { tool: deps.tool, openBrowser: deps.openBrowser, guard });
   registerStoryTools(server, { tool: deps.tool, guard });
+  registerTemplateTools(server, { tool: deps.tool, guard });
 
   server.registerPrompt('draft_post', {
     title: '등록 초안 만들기',

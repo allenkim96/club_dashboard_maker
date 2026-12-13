@@ -115,7 +115,10 @@ export const SCRIPT: Command[] = [
   /* id15 새 컷 */ { type: 'setSequenceCuts', blockId: 'id10', cuts: [cut(0, 0.5), cut(1, 1.5), cut(2, 2.5), cut(3, 3.5), cut(0, 4.5)] },
   /* id16 움짤 */ { type: 'insertGif', at: 4, gif: gif(0, 59, 1) },
   { type: 'setGifRange', blockId: 'id16', gif: gif(30, 89, 0.5) },
-  /* id17·18 사진, id19 새 블록, id20 사진 */ { type: 'addPhotosToBlock', blockId: 'id6', photos: ['a.jpg', 'b.jpg', 'c.jpg'].map(photo) },
+  // 4단계 전에는 한 묶음이 4장까지여서 id6(2장)에 셋을 더하면 c.jpg가 바로 아래 새 블록이 되었다. 한도가 12장인 지금(설계 5.2)은
+  // 같은 문서를 두 명령으로 만든다: 묶음에 둘을 더하고, 바로 아래(경계 2)에 c.jpg 한 장짜리 새 블록을 넣는다(id는 그때와 같다).
+  /* id17·18 사진 */ { type: 'addPhotosToBlock', blockId: 'id6', photos: ['a.jpg', 'b.jpg'].map(photo) },
+  /* id19 새 블록, id20 사진 */ { type: 'insertPhotos', at: 2, photos: ['c.jpg'].map(photo) },
   { type: 'setTitle', blockId: 'id1', title: overlay('봄 라운딩') },
   { type: 'setTitle', blockId: 'id1', itemId: 'id2', title: overlay('첫 홀') },
   { type: 'setLayout', blockId: 'id1', layout: 'grid' },

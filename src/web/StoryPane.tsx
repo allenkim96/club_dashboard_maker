@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
 import type { PhotoInput } from '../core/arrange';
-import { applyCommand, type Aspects, type Command } from '../core/commands';
+import { applyCommand, MAX_PER_BLOCK, type Aspects, type Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
+import { looksOf, pictureArea } from '../core/looks';
 import { bundleBottom, bundleBoxes, bundleGeometry, cleanZoom, cropNudge, cropZoom, guidesOn, isFree, moveStep, readingOrder, sameBox, snapMove, stuckReason, swapChangesOrder, zoomOf, type Guides } from '../core/place';
 import { pullEdges, resizeLead, resizeLimits, resizeStep, snapResize, type Handle } from '../core/place';
 import type { AssetRef, Block, GifBlock, Label, PhotoItem, PhotosBlock, SequenceBlock, Story, Turn } from '../core/types';
@@ -17,11 +18,18 @@ import { barPosition, TILT } from './fields';
 import { EASE_OUT, flyPhoto, reducedMotion, slideFrom } from './motion';
 import { carriesOutside, outsideIsVideo, readOutside, type OutsideDrop } from './outsideDrop';
 import { HANDLE_CURSOR, PhotoHandles } from './PhotoHandles';
+import { blockersFor, FACE_CORNER_TITLE, ratioLocked } from './dragRules';
+import { faceCard } from '../core/looks';
 import { formatBytes, piecesOf, unsavedIn, type Piece } from './pieces';
 import { Toolbar } from './Toolbar';
-import { DRAG_PX, dragMaxY, dragZone, dropFor, nextPlace, sameDrop, SNAP_PX, swapMate, type DropTarget, type MoveDrop } from './photoDrag';
+import { blankTakes, DRAG_PX, dragMaxY, dragZone, dropFor, nextPlace, sameDrop, SNAP_PX, swapMate, type Carried, type DropTarget, type MoveDrop, type MoveTarget } from './photoDrag';
 
 export type Selection = { blockId: string; itemId?: string; labelId?: string } | null;
+
+/** 빈 자리를 채우는 단추와 놓을 곳의 글(설계 6.5): 필름 띠의 넣기, 자료 칸의 넣기, 끄는 동안 포인터 아래의 빈 자리. */
+export const FILL_HERE = '이 자리에 넣기';
+/** 빈 연속 컷 자리를 고른 동안 그 자리의 작은 띠가 알리는 글. */
+export const PICK_VIDEO = '왼쪽에서 영상을 누르면 이 자리에 넣을 컷을 고릅니다';
 export type Found = { block: Exclude<Block, { type: 'logo' }>; item?: PhotoItem; label?: Label };
 
 /** 문서 안에서 고른 것을 찾는다. 블록·사진·글자 중 하나라도 없으면 null. */
@@ -95,6 +103,18 @@ export type PieceBox = Piece & { top: number; height: number };
 type Entry = { kind: 'insert'; at: number } | { kind: 'edit'; blockId: string };
 type LabelMove = Extract<Command, { type: 'updateLabel' }>;
 
+/** 얼굴 카드 이름 자리(이야기 px) 안쪽의 점선 칸: 이름 자리 높이 84를 기준으로 옆 16, 위아래 12 안쪽, 글자 30(종이 배율 s를 따른다) */
+function faceSlotStyle(at: Box, s: number): CSSProperties {
+  const u = at.h / 84;
+  return {
+    left: (at.x + 16 * u) * s,
+    top: (at.y + 12 * u) * s,
+    width: Math.max(0, at.w - 32 * u) * s,
+    height: Math.max(0, at.h - 24 * u) * s,
+    fontSize: `${Math.max(11, 30 * u * s)}px`,
+  };
+}
+
 /** 묶음 안에서 끄는 사진(자유 배치 설계 7.3, 9.1) 가운데 화면에 그릴 것: 끄는 사진, 묶음의 종이 위 자리(이야기 px)와 높이, 안내선. */
 type MoveView = {
   blockId: string; itemId: string; origin: { x: number; y: number }; height: number; guides: Guides;
@@ -127,6 +147,10 @@ type PhotoDrag = {
   boxes: Box[];
   start: Box;
   others: Box[];
+  /** 끄는 사진이 부딪히는 칸(흰 테두리 사진은 빠진다: blockersFor). 묶음 높이는 others로 잰다 */
+  blockers: Box[];
+  /** 크기를 바꿀 때 늘 비율을 지킨다(동그라미 얼굴 카드) */
+  locked: boolean;
   maxY: number;
   width: number;
   aspects: Aspects;
@@ -308,6 +332,7 @@ function readRefs(e: DragEvent): AssetRef[] | null {
 /** 목록의 사진·영상이거나 브라우저 밖의 파일(놓을 곳은 둘 다 받는다). */
 const carriesAssets = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes(DRAG_TYPE) || carriesOutside(e);
 const carriesVideo = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes(VIDEO_DRAG_TYPE) || outsideIsVideo(e);
+const carriedBy = (e: DragEvent): Carried => (carriesVideo(e) ? 'video' : 'photos');
 
 export function isTextField(t: EventTarget | null): boolean {
   if (!(t instanceof HTMLElement)) return false;
@@ -386,12 +411,14 @@ export function StoryPane(props: {
   writeKey?: number;
   /** 종이를 보여 주는 배율(0.25~1). 저장되는 이미지와는 상관없다. 없으면 1. */
   scale?: number;
-  /** key가 바뀔 때마다 이 사진들을 이야기 끝에 넣는다(자료 칸의 "이야기 끝에 넣기"). */
-  insertRequest?: { key: number; refs: AssetRef[] } | null;
+  /** key가 바뀔 때마다 이 사진들을 이야기 끝에 넣는다(자료 칸의 "이야기 끝에 넣기"). blank가 있으면 그 빈 사진 자리를 채운다(설계 6.5). */
+  insertRequest?: { key: number; refs: AssetRef[]; blank?: string } | null;
   /** 잰 높이와 블록의 자리, 파일 조각의 자리(이미지 px)가 바뀔 때마다 알린다(미니맵). */
   onGeometry?(g: { total: number; blockTops: number[]; pieces: PieceBox[] }): void;
   /** 영상 칸을 넣기 자리(at번째 블록 앞)에 놓았을 때: 그 자리에 넣을 필름 띠를 연다. */
   onOpenVideo?(video: AssetInfo, at: number): void;
+  /** 영상을 빈 연속 컷 자리에 놓았을 때: 그 자리를 채울 필름 띠를 연다(설계 6.5). */
+  onFillVideo?(video: AssetInfo, blockId: string): void;
   /**
    * 브라우저 밖의 파일을 놓았을 때: 편집 화면이 먼저 연 폴더에 복사하고, 받은 자료로 place를 부른다.
    * place는 목록의 사진·영상을 그 자리에 놓았을 때와 같은 일을 한다.
@@ -419,6 +446,8 @@ export function StoryPane(props: {
   onCancelReplace?(): void;
   /** 도구 띠의 `바꾸기` */
   onReplace?(): void;
+  /** 빈 이야기의 `틀로 시작하기` */
+  onStartTemplate?(): void;
 }): React.JSX.Element {
   const { story, ctx, run, onSelect } = props;
   const root = useRef<HTMLDivElement>(null);
@@ -426,6 +455,8 @@ export function StoryPane(props: {
   const [hover, setHover] = useState<number | null>(null);
   const [geo, setGeo] = useState<Geometry>(EMPTY_GEO);
   const [drop, setDrop] = useState<DropTarget | null>(null);
+  /** 종이 위로 끌고 있는 것의 종류(drop이 있는 동안만 뜻이 있다): 그것을 받는 빈 자리가 밝아진다(설계 6.5) */
+  const [carried, setCarried] = useState<Carried | null>(null);
   const [entry, setEntry] = useState<Entry | null>(null);
   const [railTarget, setRailTarget] = useState<number | null>(null);
   const [near, setNear] = useState<number | null>(null);
@@ -438,6 +469,16 @@ export function StoryPane(props: {
     setLiveState(on);
   }, []);
   const [cropping, setCropping] = useState<string | null>(null); // 자르는 사진의 itemId
+  // 동그라미 얼굴 카드의 "이름 넣기"로 고른 사진(`블록 id/사진 id`): 도구 띠가 그 사진의 이름 판을 연다
+  const [nameFor, setNameFor] = useState<string | null>(null);
+  // 고른 것이 다른 것으로 바뀌면 거둔다(같은 사진을 나중에 다시 골라도 판이 저절로 열리지 않게). 고르기가 아직 오지 않은 동안은 둔다
+  const selectedKey = props.selected?.itemId !== undefined ? `${props.selected.blockId}/${props.selected.itemId}` : null;
+  const lastSelectedKey = useRef(selectedKey);
+  useEffect(() => {
+    const changed = lastSelectedKey.current !== selectedKey;
+    lastSelectedKey.current = selectedKey;
+    if (changed && nameFor !== null && selectedKey !== nameFor) setNameFor(null);
+  }, [selectedKey, nameFor]);
   const [wheeling, setWheeling] = useState(false); // 자르기에서 휠이 도는 중: 그림이 바로 따라온다
   const focusSlider = useRef(false); // 키로 자르기에 들어왔다: 그려지면 초점을 밀대로
   const barFocus = useRef(false); // 초점이 도구 띠 안에 있다(나갈 때 초점을 `자르기`로 돌려줄지)
@@ -533,18 +574,20 @@ export function StoryPane(props: {
   const docBlock = found?.block.type === 'photos' ? (found.block as PhotosBlock) : undefined;
   const shownItem = docItem ? findSelection(display, { blockId: selected!.blockId, itemId: docItem.id })?.item : undefined;
   const itemBox = docItem ? geo.items[docItem.id] : undefined;
+  /** 사진을 그리는 자리: 얼굴 카드는 동그라미 정사각, 흰 테두리는 안쪽. 자르기 층과 자르기 셈이 이 자리를 쓴다. */
+  const cropArea = docBlock && docItem && itemBox ? pictureArea(looksOf(docBlock)[docBlock.items.findIndex((i) => i.id === docItem.id)] ?? 'plain', itemBox, story.width) : undefined;
   /** 자르기 상태: 자르기로 들어간 사진이 (글자가 아니라) 사진째 골라져 있는 동안. */
   const cropOn = cropping !== null && docBlock !== undefined && docItem?.id === cropping && selected?.labelId === undefined;
   /** 자르기의 셈에 쓰는 값. 키·휠·띠가 늘 지금 값을 읽도록 ref에 둔다. */
   const cropState = useRef<{ blockId: string; itemId: string; doc: CropValue; shown: CropValue; w: number; h: number; aspect: number; turn?: Turn } | null>(null);
-  cropState.current = cropOn && docBlock && docItem && itemBox
+  cropState.current = cropOn && docBlock && docItem && cropArea
     ? {
         blockId: docBlock.id,
         itemId: docItem.id,
         doc: { zoom: zoomOf(docItem), focus: docItem.focus },
         shown: { zoom: zoomOf(shownItem ?? docItem), focus: (shownItem ?? docItem).focus },
-        w: itemBox.w,
-        h: itemBox.h,
+        w: cropArea.w,
+        h: cropArea.h,
         aspect: assetAspect(docItem.src, ctx.assets),
         turn: docItem.turn,
       }
@@ -838,7 +881,7 @@ export function StoryPane(props: {
    * 새 묶음이면 사진 넣기처럼 settle 기록을 남겨 화면 밖이면 그리로 굴리고 자리를 잡게 한다. 거절되거나 문서가 오지 않으면 둘 다 잊는다.
    * 놓을 곳은 부르는 쪽이 dropFor로 이미 걸렀다(명령이 거절할 곳은 오지 않는다).
    */
-  function sendMove(blockId: string, itemId: string, to: DropTarget, from: DOMRect | null): Promise<boolean> {
+  function sendMove(blockId: string, itemId: string, to: MoveTarget, from: DOMRect | null): Promise<boolean> {
     const block = story.blocks.find((b) => b.id === blockId);
     const item = block?.type === 'photos' ? block.items.find((it) => it.id === itemId) : undefined;
     if (!item) return Promise.resolve(false);
@@ -1137,26 +1180,38 @@ export function StoryPane(props: {
       }
     : null;
 
-  /** known: 막 폴더에 복사해 아직 화면의 자료 목록(ctx.assets)에 없는 자료. */
-  const placePhotos = useCallback((target: DropTarget, refs: AssetRef[], known?: AssetInfo[]) => {
+  /**
+   * known: 막 폴더에 복사해 아직 화면의 자료 목록(ctx.assets)에 없는 자료. 빈 자리(설계 6.5)에 놓으면 fillBlank: 그 자리가 그사이 사진 묶음이 되었으면
+   * (채운 뒤 다시 넣기) 그 묶음에 더하고, 사진을 받지 않는 자리(연속 컷 자리)나 없어진 자리면 그 바로 아래(없으면 맨 끝)에 새 묶음으로 넣는다.
+   */
+  const placePhotos = useCallback((asked: DropTarget, refs: AssetRef[], known?: AssetInfo[]) => {
     const photos = toPhotoInputs(refs, known ? new Map(known.map((a) => [assetKey(a.ref), a])) : ctx.assets);
     if (photos.length === 0) return;
+    let target = asked;
+    if (asked.kind === 'blank') {
+      const i = editable.findIndex((b) => b.id === asked.blockId);
+      const spot = editable[i];
+      if (spot?.type === 'photos') target = { kind: 'block', blockId: spot.id };
+      else if (!spot || !blankTakes(spot, 'photos')) target = { kind: 'slot', index: i < 0 ? editable.length : i + 1 };
+    }
     const record: typeof settle.current = {
       before: new Set(story.blocks.map((b) => b.id)),
-      also: target.kind === 'block' ? target.blockId : null,
+      also: target.kind === 'slot' ? null : target.blockId, // 채운 자리는 id가 그대로다: 사진이 날아와 앉을 블록이다
       items: new Set(story.blocks.flatMap((b) => (b.type === 'photos' ? b.items.map((i) => i.id) : []))),
     };
     settle.current = record;
     props.onPlaced?.();
     void send(target.kind === 'slot'
       ? { type: 'insertPhotos', at: target.index, photos }
-      : { type: 'addPhotosToBlock', blockId: target.blockId, photos }).then(() => {
+      : target.kind === 'blank'
+        ? { type: 'fillBlank', blockId: target.blockId, photos }
+        : { type: 'addPhotosToBlock', blockId: target.blockId, photos }).then(() => {
       // 실패하면 새 블록이 오지 않는다: 남겨 두면 다음의 다른 변경(되돌리기 등)이 움직인다.
       setTimeout(() => {
         if (settle.current === record) settle.current = null;
       }, SETTLE_FORGET_MS);
     });
-  }, [ctx.assets, send, story.blocks, props.onPlaced]);
+  }, [ctx.assets, send, story.blocks, editable, props.onPlaced]);
 
   const commitEntry = useCallback((e: Entry, text: string) => {
     setEntry(null);
@@ -1182,7 +1237,7 @@ export function StoryPane(props: {
     setEntry({ kind: 'insert', at: i >= 0 ? i + 1 : count });
   }, [props.writeKey]);
 
-  // ---------- 자료 칸의 "이야기 끝에 넣기", "묶음으로 넣기" ----------
+  // ---------- 자료 칸의 "이야기 끝에 넣기", "묶음으로 넣기", 빈 사진 자리를 고른 동안의 "이 자리에 넣기" ----------
   const placeRef = useRef(placePhotos);
   placeRef.current = placePhotos;
   const seenInsert = useRef(props.insertRequest?.key);
@@ -1190,7 +1245,7 @@ export function StoryPane(props: {
     const req = props.insertRequest;
     if (!req || req.key === seenInsert.current) return;
     seenInsert.current = req.key;
-    placeRef.current({ kind: 'slot', index: writeAt.current.count }, req.refs);
+    placeRef.current(req.blank !== undefined ? { kind: 'blank', blockId: req.blank } : { kind: 'slot', index: writeAt.current.count }, req.refs);
   }, [props.insertRequest]);
 
   // ---------- 키보드: 지우기, 옮기기, 글자 옮기기, 고른 것 풀기 ----------
@@ -1235,7 +1290,7 @@ export function StoryPane(props: {
       burst = { blockId: sel.blockId, itemId, start: cur, ...resizeLimits(cur, boxes) };
       keyBurst.current = burst;
     }
-    const others = boxes.filter((_, i) => i !== index);
+    const others = blockersFor(shownBlock, boxes, index);
     const width = story.width;
     const { start, min, maxBottom } = burst;
     let want: Box;
@@ -1243,12 +1298,14 @@ export function StoryPane(props: {
     if ('move' in k) {
       want = { ...cur, x: cur.x + k.move[0], y: cur.y + k.move[1] };
       next = moveStep(others, cur, want, width);
-    } else if ('edge' in k) {
+    } else if ('edge' in k && !ratioLocked(shownBlock)) {
       want = k.edge === 'e' ? { ...cur, w: cur.w + k.by } : { ...cur, h: cur.h + k.by };
       next = resizeStep(others, cur, k.edge, want, width, { min, maxBottom });
     } else {
+      // 비율을 지키는 크기 바꾸기(동그라미 얼굴 카드는 변 키도 이것: 높이 키는 같은 비율의 폭으로 바꾼다)
       const ratio = start.w / start.h;
-      const w = cur.w + k.ratio;
+      const by = 'ratio' in k ? k.ratio : k.edge === 'e' ? k.by : Math.round(k.by * ratio);
+      const w = cur.w + by;
       want = { ...cur, w, h: w / ratio };
       next = resizeStep(others, cur, 'se', want, width, { min, maxBottom, keepRatio: ratio, start });
     }
@@ -1291,7 +1348,7 @@ export function StoryPane(props: {
     const figure = root.current?.querySelector<HTMLElement>(`figure[data-item-id="${itemId}"]`);
     // 알림은 명령이 받아들여진 뒤에만(거절됐으면 옮기지 않은 일을 말하지 않는다)
     void sendMove(blockId, itemId, place.target, figure?.getBoundingClientRect() ?? null).then((ok) => {
-      if (ok && place.passedFull) say('사진 4장이 다 찬 묶음을 지나 새 묶음으로 옮겼습니다.');
+      if (ok && place.passedFull) say(`사진 ${MAX_PER_BLOCK}장이 다 찬 묶음을 지나 새 묶음으로 옮겼습니다.`);
     });
   }
 
@@ -1437,8 +1494,8 @@ export function StoryPane(props: {
       return;
     }
     const want = { ...d.start, x: d.start.x + p.x - d.p0.x, y: d.start.y + p.y - d.p0.y };
-    const snapped = alt ? { box: want, guides: NO_GUIDES } : snapMove(d.others, want, d.width, SNAP_PX / k);
-    const next = moveStep(d.others, d.current, snapped.box, d.width, { maxY: d.maxY });
+    const snapped = alt ? { box: want, guides: NO_GUIDES } : snapMove(d.blockers, want, d.width, SNAP_PX / k);
+    const next = moveStep(d.blockers, d.current, snapped.box, d.width, { maxY: d.maxY });
     // 안·밖(설계 9.2): 재는 곳은 지금 그려진 묶음(.photos)의 화면 위 끝과, 안이면 이 걸음이 그릴 높이, 밖이면 나간 순간의 높이로 셈한 아래 끝이다
     // (틈을 벌리는 끌기에서 포인터는 이 걸음이 내린 사진 안에 있다: 한 프레임 늦게 그려진 높이로 재면 빠르게 끌 때 "밖"이 되어 버린다)
     const inHeight = bundleBottom([...d.others, next]);
@@ -1529,10 +1586,11 @@ export function StoryPane(props: {
    */
   function stepResize(d: PhotoDrag, r: ResizeDrag, p: { x: number; y: number }, k: number, alt: boolean, shift: boolean) {
     const want = pullEdges(d.start, r.handle, p.x - d.p0.x, p.y - d.p0.y);
-    const keepRatio = shift && r.handle.length === 2 ? d.start.w / d.start.h : undefined; // Shift는 변 손잡이에서 아무 일도 하지 않는다
+    // Shift는 변 손잡이에서 아무 일도 하지 않는다. 동그라미 얼굴 카드는 Shift 없이도 비율을 지킨다(모서리 손잡이만 있다)
+    const keepRatio = (shift || d.locked) && r.handle.length === 2 ? d.start.w / d.start.h : undefined;
     const lead = keepRatio === undefined ? undefined : resizeLead(d.start, r.handle, want);
-    const snapped = alt ? { box: want, guides: NO_GUIDES } : snapResize(d.others, want, r.handle, d.width, SNAP_PX / k, r.min, lead);
-    const next = resizeStep(d.others, d.current, r.handle, snapped.box, d.width, { min: r.min, maxBottom: r.maxBottom, keepRatio, start: d.start });
+    const snapped = alt ? { box: want, guides: NO_GUIDES } : snapResize(d.blockers, want, r.handle, d.width, SNAP_PX / k, r.min, lead);
+    const next = resizeStep(d.blockers, d.current, r.handle, snapped.box, d.width, { min: r.min, maxBottom: r.maxBottom, keepRatio, start: d.start });
     d.current = next;
     const was = d.cmd; // 같은 칸이면 그 객체를 그대로 둔다: 포인터가 움직일 때마다 미리 보기를 다시 얹지 않게
     if (sameBox(next, d.start)) d.cmd = null;
@@ -1671,6 +1729,8 @@ export function StoryPane(props: {
       boxes,
       start,
       others: boxes.filter((_, i) => i !== index),
+      blockers: blockersFor(shownBlock, boxes, index),
+      locked: ratioLocked(shownBlock),
       maxY: dragMaxY(bundleBottom(boxes), start.h),
       width: story.width,
       aspects: aspectsOf(docBlock, ctx.assets),
@@ -1851,17 +1911,41 @@ export function StoryPane(props: {
     };
   }, [heldBlock, heldHeight, remeasure]);
 
+  /**
+   * 고른 빈 연속 컷 자리: 도구 띠 대신 작은 띠(BlankBar)가 영상 고르기를 알리고 복제·지우기를 주며, 칸은 영상을 기다린다(설계 6.5).
+   * 그래서 고른 블록마다 띠는 하나다: 빈 사진 자리는 Toolbar의 "빈 사진 자리 도구"(배치·복제·제목·지우기), 빈 연속 컷 자리는 BlankBar,
+   * 나머지는 Toolbar. 옮기기·빼기는 어느 블록이든 블록 손잡이와 키(Alt+↑/↓, Delete)로도 한다.
+   */
+  const seqBlank = found?.block.type === 'blank' && found.block.want === 'sequence' ? found.block : null;
+  // 자료를 종이 위로 끄는 동안(설계 6.5) 그것을 받는 빈 자리는 점선이 밝아지고(is-fillable), 포인터 아래의 자리는 옅은 파랑이 깔린다(is-filling).
+  // 고른 연속 컷 자리도 영상을 기다리는 동안 밝다(is-waiting). 빈 자리는 저장될 이미지에 없는 칸이라 StoryView는 끌기도 고르기도 모른다:
+  // 그 칸에 표시만 달고, 모양은 app.css가 종이 위에서만 칠한다.
+  const fillable = drop !== null ? carried : null;
+  const filling = drop?.kind === 'blank' ? drop.blockId : null;
+  const waiting = seqBlank?.id ?? null;
+  useLayoutEffect(() => {
+    const sections = paper.current?.querySelectorAll<HTMLElement>('section[data-block-type="blank"]') ?? [];
+    for (const el of sections) {
+      const block = display.blocks.find((b) => b.id === el.dataset.blockId);
+      el.classList.toggle('is-fillable', fillable !== null && block !== undefined && blankTakes(block, fillable));
+      el.classList.toggle('is-filling', el.dataset.blockId === filling);
+      el.classList.toggle('is-waiting', el.dataset.blockId === waiting);
+    }
+  }, [fillable, filling, waiting, display]);
+
   // ---------- 끌어 놓기 ----------
   /** 종이 위의 어디에 놓이는지: 사진 묶음 가운데면 그 묶음, 가장자리나 글 블록이면 가까운 경계. */
   function targetAt(e: DragEvent): DropTarget {
-    return targetAtPoint(e.target as Element, e.clientY, carriesVideo(e));
+    return targetAtPoint(e.target as Element, e.clientY, carriedBy(e));
   }
 
   /**
-   * targetAt의 몸: 요소 el(포인터 아래) 위, 화면 높이 clientY의 놓을 곳. video(영상을 끄는 중)면 사진 묶음 위에서도 경계다.
-   * 자료 칸에서 끌어온 것(targetAt)과 밖으로 끄는 사진(pointTarget)이 함께 쓴다.
+   * targetAt의 몸: 요소 el(포인터 아래) 위, 화면 높이 clientY의 놓을 곳. 자료 칸에서 끌어온 것(targetAt)과 밖으로 끄는 사진(pointTarget)이 함께 쓴다.
+   * what: 끌어오는 것('video'면 사진 묶음 위에서도 경계다), 'move'는 이야기 안의 사진(밖으로 끄는 사진)이다.
+   * 빈 자리(설계 6.5)는 그것을 받으면(blankTakes: 사진 자리는 사진, 연속 컷 자리는 영상) 칸 전체가 놓을 곳이다. 받지 않는 빈 자리와
+   * 이야기 안의 사진에게는 글 블록처럼 가까운 경계다(이미 이야기에 있는 사진으로 빈 자리를 채우지는 않는다).
    */
-  function targetAtPoint(el: Element | null, clientY: number, video: boolean): DropTarget {
+  function targetAtPoint(el: Element | null, clientY: number, what: Carried | 'move'): DropTarget {
     const t = el;
     let section = t?.closest?.('section[data-block-id]') as HTMLElement | null;
     if (!section) {
@@ -1873,8 +1957,10 @@ export function StoryPane(props: {
     if (!section || index < 0) return { kind: 'slot', index: slotAtY(clientY) };
     const rect = section.getBoundingClientRect();
     const rel = rect.height > 0 ? (clientY - rect.top) / rect.height : null;
+    const block = editable[index]!;
+    if (what !== 'move' && blankTakes(block, what)) return { kind: 'blank', blockId: block.id };
     // 영상은 묶음에 더할 수 없다: 사진 묶음 위에서도 가까운 경계(넣기 자리)로 본다.
-    if (editable[index]!.type === 'photos' && !video) {
+    if (block.type === 'photos' && what !== 'video') {
       if (rel !== null && rel < EDGE_BAND) return { kind: 'slot', index };
       if (rel !== null && rel > 1 - EDGE_BAND) return { kind: 'slot', index: index + 1 };
       return { kind: 'block', blockId: section.dataset.blockId! };
@@ -1893,7 +1979,7 @@ export function StoryPane(props: {
     const slot = (el.closest('[data-slot-index]') as HTMLElement | null)?.dataset.slotIndex;
     if (slot !== undefined) return { kind: 'slot', index: Number(slot) };
     if (!el.closest('.paper-box')) return null;
-    return targetAtPoint(el, clientY, false);
+    return targetAtPoint(el, clientY, 'move');
   }
 
   /**
@@ -1921,15 +2007,30 @@ export function StoryPane(props: {
     e.stopPropagation();
     e.dataTransfer.dropEffect = 'copy';
     if (!sameTarget(drop, target)) setDrop(target);
+    const what = carriedBy(e);
+    if (what !== carried) setCarried(what);
   }
 
   function leave(e: DragEvent) {
     const next = e.relatedTarget as Node | null;
     if (next && (e.currentTarget as Node).contains(next)) return;
     setDrop(null);
+    setCarried(null);
   }
 
-  // 밖에서 끌어 와 폴더에 복사한 자료를 놓는다: 사진은 목록의 사진처럼, 사진 없이 영상이면 목록의 영상처럼(그 자리의 필름 띠).
+  /** 영상 하나를 놓은 곳: 그 영상을 받는 빈 연속 컷 자리면 그 자리를 채울 필름 띠를, 아니면 그 자리(블록이면 그 바로 아래)에 넣을 띠를 연다. */
+  function openVideoOn(target: DropTarget, video: AssetInfo) {
+    if (target.kind === 'slot') {
+      props.onOpenVideo?.(video, target.index);
+      return;
+    }
+    const i = editable.findIndex((b) => b.id === target.blockId);
+    const spot = editable[i];
+    if (target.kind === 'blank' && spot && blankTakes(spot, 'video')) props.onFillVideo?.(video, spot.id);
+    else props.onOpenVideo?.(video, i + 1);
+  }
+
+  // 밖에서 끌어 와 폴더에 복사한 자료를 놓는다: 사진은 목록의 사진처럼, 사진 없이 영상이면 목록의 영상처럼(그 자리의 필름 띠, 빈 연속 컷 자리면 채울 띠).
   // 복사가 끝난 때의 문서로 놓도록 그리기마다 새로 둔다.
   const placeCopied = useRef<(target: DropTarget, copied: AssetInfo[]) => void>(() => undefined);
   placeCopied.current = (target, copied) => {
@@ -1939,14 +2040,14 @@ export function StoryPane(props: {
       return;
     }
     const clip = copied.find((a) => a.kind === 'video');
-    if (!clip) return;
-    props.onOpenVideo?.(clip, target.kind === 'slot' ? target.index : editable.findIndex((b) => b.id === target.blockId) + 1);
+    if (clip) openVideoOn(target, clip);
   };
 
   function dropOn(e: DragEvent, target: DropTarget) {
     e.preventDefault();
     e.stopPropagation();
     setDrop(null);
+    setCarried(null);
     if (carriesOutside(e)) {
       // 브라우저 밖의 파일: 먼저 폴더에 복사하고(편집 화면이 한다), 받은 자료를 목록에서 끌어 온 것처럼 놓는다.
       props.onDropFiles?.(readOutside(e), (copied) => placeCopied.current(target, copied));
@@ -1955,9 +2056,9 @@ export function StoryPane(props: {
     const refs = readRefs(e);
     if (!refs) return;
     if (carriesVideo(e)) {
-      // 영상 하나: 놓은 자리에서 필름 띠를 연다(넣는 것은 띠에서 고른 뒤).
+      // 영상 하나: 놓은 자리에서 필름 띠를 연다(넣는 것은 띠에서 고른 뒤). 빈 연속 컷 자리면 그 자리를 채울 띠다.
       const video = refs.map((r) => ctx.assets.get(assetKey(r))).find((a) => a?.kind === 'video');
-      if (video && target.kind === 'slot') props.onOpenVideo?.(video, target.index);
+      if (video) openVideoOn(target, video);
       return;
     }
     placePhotos(target, refs);
@@ -2040,6 +2141,8 @@ export function StoryPane(props: {
     return outline({ ...b, y: b.y - (above ? g : 0), h: b.h + (above ? g : 0) + (below ? g : 0) });
   })();
   const dropBox = drop?.kind === 'block' ? outline(geo.blocks[drop.blockId]) : undefined;
+  // 포인터 아래의 빈 자리(설계 6.5): 칸은 제 점선이 밝아지고(아래 효과), 이 틀은 그 위 가운데의 "이 자리에 넣기"만 단다
+  const fillBox = drop?.kind === 'blank' ? outline(geo.blocks[drop.blockId]) : undefined;
   const mateBox = moving?.mate ? outline({ x: moving.origin.x + moving.mate.x, y: moving.origin.y + moving.mate.y, w: moving.mate.w, h: moving.mate.h }) : undefined;
   const lineAt = drop?.kind === 'slot' && drop.index < editable.length ? drop.index : railTarget;
   // 밖으로 끄는 사진의 놓을 곳(설계 9.2): 다른 묶음은 틀, 경계는 선(끝의 경계까지), 꽉 찬 묶음은 틀 없이 글만
@@ -2215,6 +2318,19 @@ export function StoryPane(props: {
   // 고른 사진 위의 장치 자리
   const itemStyle = itemBox && { left: itemBox.x * s, top: itemBox.y * s, width: itemBox.w * s, height: itemBox.h * s };
 
+  // 동그라미 얼굴 카드의 빈 이름 자리(편집 화면에만): 누르면 그 사진을 고르고 회원 이름부터 고르는 이름 판을 연다
+  const faceSlots = useMemo(() => {
+    if (entry !== null || cropOn) return [];
+    return editable.flatMap((b) =>
+      b.type === 'photos' && b.layout === 'circles'
+        ? b.items.flatMap((it) => {
+            const r = geo.items[it.id];
+            return it.title || !r ? [] : [{ blockId: b.id, itemId: it.id, at: faceCard(r, story.width).name }];
+          })
+        : [],
+    );
+  }, [editable, geo.items, entry, cropOn, story.width]);
+
   return (
     <div className="story-pane" ref={root} onClick={() => onSelect(null)}>
       <div className="paper-holder" ref={holder} style={{ width: `${paperW}px` }} onPointerLeave={() => setHover(null)}>
@@ -2275,6 +2391,11 @@ export function StoryPane(props: {
               <span className="mark-note">이 묶음에 더하기</span>
             </div>
           )}
+          {fillBox && (
+            <div key={`fill-${filling}`} className="mark mark-fill" style={fillBox} aria-hidden="true">
+              <span className="mark-note">{FILL_HERE}</span>
+            </div>
+          )}
           {mateBox && (
             <div className="mark mark-drop mark-swap" style={mateBox} aria-hidden="true">
               <span className="mark-note">자리 바꾸기</span>
@@ -2297,17 +2418,17 @@ export function StoryPane(props: {
           )}
           {fullBox && (
             <div className="mark mark-full" style={fullBox} aria-hidden="true">
-              <span className="mark-note">사진 4장이 다 찼습니다</span>
+              <span className="mark-note">{`사진 ${MAX_PER_BLOCK}장이 다 찼습니다`}</span>
             </div>
           )}
 
-          {cropOn && docBlock && docItem && itemBox && itemStyle && (
+          {cropOn && docBlock && docItem && cropArea && (
             <CropLayer
               key={docItem.id}
-              style={itemStyle}
+              style={{ left: cropArea.x * s, top: cropArea.y * s, width: cropArea.w * s, height: cropArea.h * s }}
               blockId={docBlock.id}
-              width={itemBox.w}
-              height={itemBox.h}
+              width={cropArea.w}
+              height={cropArea.h}
               scale={s}
               aspect={assetAspect(docItem.src, ctx.assets)}
               turn={docItem.turn}
@@ -2345,7 +2466,15 @@ export function StoryPane(props: {
           )}
           {/* 크기 손잡이: 사진째 고른 동안만(글자를 고르면 글자의 손잡이만, 자르는 동안에는 없다) */}
           {!cropOn && docBlock && docItem && itemBox && selected?.labelId === undefined && (
-            <PhotoHandles key={docItem.id} rect={itemBox} scale={s} blockId={docBlock.id} active={moving?.resize?.handle} onStart={startResize} />
+            <PhotoHandles
+              key={docItem.id}
+              rect={itemBox}
+              scale={s}
+              blockId={docBlock.id}
+              active={moving?.resize?.handle}
+              onStart={startResize}
+              {...(ratioLocked(docBlock) ? { cornersOnly: true, cornerTitle: FACE_CORNER_TITLE } : {})}
+            />
           )}
           {/* 사진 고르기 단추: 묶음이나 그 안의 사진을 골랐을 때만. Tab으로 가고(보이는 순서), 마우스는 지나간다(초점 테두리만 보인다) */}
           {picks.map(({ id, at }, n) => (
@@ -2361,6 +2490,23 @@ export function StoryPane(props: {
                 if (selected?.itemId !== id || selected.labelId !== undefined) onSelect({ blockId: selected!.blockId, itemId: id });
               }}
             />
+          ))}
+          {!moving && faceSlots.map(({ blockId, itemId, at }) => (
+            <button
+              key={itemId}
+              type="button"
+              className="face-slot"
+              data-overlay-block={blockId}
+              title="이 사진의 제목이 동그라미 아래 이름이 됩니다"
+              style={faceSlotStyle(at, s)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect({ blockId, itemId });
+                setNameFor(`${blockId}/${itemId}`);
+              }}
+            >
+              이름 넣기
+            </button>
           ))}
           {moving?.resize && (
             <span
@@ -2449,6 +2595,7 @@ export function StoryPane(props: {
               index={editable.length}
               variant="end"
               empty={isEmpty}
+              onTemplate={props.onStartTemplate}
               active={drop?.kind === 'slot' && drop.index === editable.length}
               pendingCount={pendingCount}
               {...slotHandlers(editable.length)}
@@ -2465,13 +2612,14 @@ export function StoryPane(props: {
               if (!e.currentTarget.contains(e.relatedTarget as Node | null)) barFocus.current = false;
             }}
           >
-            <Toolbar
+            {seqBlank ? <BlankBar blockId={seqBlank.id} run={sendFromBar} /> : <Toolbar
               story={story}
               selected={selected}
               members={props.members ?? NO_MEMBERS}
               run={sendFromBar}
               onSelect={onSelect}
               assets={ctx.assets}
+              urlFor={ctx.urlFor}
               onEditText={(blockId) => setEntry({ kind: 'edit', blockId })}
               onChangeCuts={props.onChangeCuts}
               onChangeGif={props.onChangeGif}
@@ -2479,6 +2627,7 @@ export function StoryPane(props: {
               remakingGifs={props.remakingGifs}
               gifErrors={props.gifErrors}
               openTitleFor={props.openTitleFor}
+              openNameFor={nameFor}
               crop={cropOn ? { itemId: cropping!, zoom: cropState.current?.shown.zoom ?? zoomOf(shownItem ?? docItem!) } : null}
               onCrop={(itemId, fromKeys) => {
                 if (itemId === null) leaveCrop();
@@ -2489,9 +2638,33 @@ export function StoryPane(props: {
               onResetCrop={resetCrop}
               onReplace={props.onReplace}
               replacing={props.replacing}
-            />
+            />}
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 고른 빈 연속 컷 자리의 작은 띠(설계 6.5): 왼쪽에서 영상을 누르면 이 자리를 채운다는 알림, 복제, 지우기. 옮기기는 블록 손잡이와 Alt+↑/↓다.
+ * 도구 띠(Toolbar)는 빈 자리를 모른다. 빈 사진 자리의 띠(배치 고르기 판, 복제, 지우기)는 UI 세션의 도구 띠가 맡는다.
+ */
+function BlankBar(props: { blockId: string; run(cmd: Command): unknown }): React.JSX.Element {
+  const { blockId, run } = props;
+  return (
+    <div className="toolbar-wrap" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+      <div className="toolbar float blank-bar" role="toolbar" aria-label="연속 컷 자리 도구">
+        <span className="bar-status bar-waiting" role="status">{PICK_VIDEO}</span>
+        <span className="bar-sep" aria-hidden="true" />
+        <button type="button" className="bar-btn" title="이 자리를 바로 아래에 하나 더 만듭니다" onClick={() => run({ type: 'duplicateBlock', blockId })}>
+          <Icon name="copy" />
+          복제
+        </button>
+        <span className="bar-sep" aria-hidden="true" />
+        <button type="button" className="icon-btn is-danger" aria-label="빈 자리 지우기" title="빈 자리 지우기 (Delete)" onClick={() => run({ type: 'removeBlock', blockId })}>
+          <Icon name="trash" />
+        </button>
       </div>
     </div>
   );

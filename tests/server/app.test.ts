@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { readUserConfig, writeUserConfig } from '../../src/core/config';
 import { folderId, openFolder } from '../../src/core/folders';
 import { StoryStore } from '../../src/core/store';
+import { GOLF_ROUND } from '../../src/core/templates';
 import { buildApp } from '../../src/server/app';
 import { LISTEN, listenOnFreePort } from '../../src/server/main';
 import { makeClub } from '../helpers/fixtures';
@@ -182,7 +183,7 @@ describe('activities', () => {
     const { c, app, base } = await setup();
     const file = path.join(c.roots.activityDir, '등록', '_도구', 'story.json');
     await fs.mkdir(path.dirname(file), { recursive: true });
-    const raw = JSON.stringify({ version: 3, rev: 9, title: 't', width: 1200, blocks: [], exports: [] });
+    const raw = JSON.stringify({ version: 4, rev: 9, title: 't', width: 1200, blocks: [], exports: [] });
     await fs.writeFile(file, raw);
     const sentence = '이 문서는 더 새로운 도구로 만든 것입니다. 도구를 업데이트한 뒤 다시 여세요.';
     const story = await app.inject({ url: `${base}/story` });
@@ -495,6 +496,34 @@ describe('events cleanup', () => {
 });
 
 describe('export', () => {
+  test('/export/prepare는 blanks를 돌려준다', async () => {
+    const { app, base } = await setup({ photos: [{ name: '빨강.jpg', width: 800, height: 600, color: '#ff0000' }] });
+    const post = (url: string, payload: unknown) => app.inject({ method: 'POST', url: `${base}${url}`, payload: payload as object });
+    await post('/commands', { type: 'insertPhotos', at: 0, photos: [{ src: { root: 'activity', path: '빨강.jpg' }, takenAt: 1, aspect: 4 / 3 }] });
+    const none = (await post('/export/prepare', undefined)).json();
+    expect(none.blanks).toEqual([]);
+    await post('/commands', { type: 'applyTemplate', at: 1, members: [], blocks: [{ type: 'blank', want: 'photos', layout: 'row', hint: '식사' }] });
+    const prep = await post('/export/prepare', undefined);
+    expect(prep.statusCode).toBe(200);
+    expect(prep.json().blanks).toEqual([{ where: '2번째 블록', hint: '식사', name: '식사' }]);
+    expect(prep.json().parts).toHaveLength(1);
+  }, 60_000);
+
+  test('/export/prepare의 ✍ 안내는 빈 자리 제목을 세지 않는다: 빈 자리는 저장할 때 통째로 빠진다', async () => {
+    const { app, base } = await setup();
+    const post = (url: string, payload: unknown) => app.inject({ method: 'POST', url: `${base}${url}`, payload: payload as object });
+    // 골프 라운드에 회원 하나, 아무것도 채우지 않았다: 회원 연속 컷 자리의 제목 "Theo : ✍ 한 줄 평"은 빈 자리에 있다.
+    expect((await post('/commands', { type: 'applyTemplate', at: 0, members: ['Theo'], blocks: GOLF_ROUND.blocks })).statusCode).toBe(200);
+    const prep = await post('/export/prepare', undefined);
+    expect(prep.statusCode).toBe(200);
+    const plan = prep.json() as { blanks: { where: string }[]; placeholders: { where: string; text: string }[] };
+    expect(plan.blanks.map((b) => b.where)).toEqual(['2번째 블록', '3번째 블록', '4번째 블록', '5번째 블록', '6번째 블록']);
+    expect(plan.placeholders).toEqual([
+      { where: '1번째 블록 글', text: '✍ 골프장을 소개해 주세요' },
+      { where: '7번째 블록 글', text: '✍ 마무리 인사를 써 주세요' },
+    ]);
+  }, 60_000);
+
   test('export prepare/commit writes file into 등록', async () => {
     const { c, app, base } = await setup({ photos: [{ name: '빨강.jpg', width: 1600, height: 1200, color: '#ff0000' }] });
     const post = (url: string, payload: unknown) => app.inject({ method: 'POST', url: `${base}${url}`, payload: payload as object });

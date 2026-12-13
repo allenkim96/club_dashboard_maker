@@ -82,7 +82,7 @@ test('parse: broken JSON, not a work file, newer tool, bad story', () => {
   refuse(file({ savedAt: 5 }), 400, '파일이 깨져서 읽을 수 없습니다');
   refuse(file({ version: 'x' }), 400, '파일이 깨져서 읽을 수 없습니다');
   expect(() => parseWorkFile(file({ version: 2 }), roots)).toThrow(StoryVersionError);
-  expect(() => parseWorkFile(file({ story: { ...emptyStory('t'), version: 3 } }), roots)).toThrow(StoryVersionError);
+  expect(() => parseWorkFile(file({ story: { ...emptyStory('t'), version: 4 } }), roots)).toThrow(StoryVersionError);
   expect(() => parseWorkFile(file({ story: { ...emptyStory('t'), blocks: [{ id: 'v', type: 'video' }] } }), roots)).toThrow(StoryVersionError);
   const tooBig = file({ pad: 'x'.repeat(WORK_CONTENT_LIMIT) });
   expect(() => parseWorkFile(tooBig, roots)).toThrow(RefusedError);
@@ -128,7 +128,7 @@ test('parse: values a command would never produce are refused as broken, nothing
     src: { root: 'activity', path: '등록/_도구/움짤/a.gif' }, width: 360, height: 640, bytes: 1000, ...over,
   });
   const bad = [
-    [photosBlock('p', [1, 2, 3, 4, 5].map((k) => ({ id: `i${k}` })))],
+    [photosBlock('p', Array.from({ length: 13 }, (_, k) => ({ id: `i${k}` })))], // 한 묶음은 12장까지(설계 5.2)
     [photosBlock('p', [])],
     [photosBlock('p', [{ id: 'i', focus: { x: 1.5, y: 0.5 } }])],
     [photosBlock('p', [{ id: 'i', title: overlay(500) }])],
@@ -145,7 +145,7 @@ test('parse: values a command would never produce are refused as broken, nothing
   ];
   for (const blocks of bad) expect(() => parseWorkFile(withBlocks(blocks), roots), JSON.stringify(blocks)).toThrow('파일이 깨져서 읽을 수 없습니다');
   const good = [
-    photosBlock('p', [1, 2, 3, 4].map((k) => ({ id: `i${k}`, focus: { x: 0, y: 1 }, labels: [label(`l${k}`, { x: 0, y: 1, rotate: -45, size: 8 })] })), { title: overlay(200) }),
+    photosBlock('p', Array.from({ length: 12 }, (_, k) => ({ id: `i${k}`, focus: { x: 0, y: 1 }, labels: [label(`l${k}`, { x: 0, y: 1, rotate: -45, size: 8 })] })), { title: overlay(200) }),
     seq(4), seq(6), gif({}), { id: 't', type: 'text', paragraphs: ['글'] }, { id: 'l', type: 'logo' },
   ].map((b, k) => ({ ...b, id: `b${k}`, ...(b.type === 'sequence' ? { cuts: (b as ReturnType<typeof seq>).cuts.map((c) => ({ ...c, id: `${k}${c.id}` })) } : {}) }));
   expect(parseWorkFile(withBlocks(good), roots).story.blocks).toHaveLength(6);

@@ -355,6 +355,15 @@ describe('story.css wrapping rules', () => {
     expect(rule('.story .text-block p + p')).toContain('margin-top: 1.7em');
   });
 
+  test('a framed photo whose file is missing keeps its white frame', () => {
+    // .framed.missing를 고르는 규칙의 배경: 흰 테두리(#FFFFFF)만 있어야 한다. 회색은 안쪽 칸(.missing-fill)이 깐다.
+    const backgrounds = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+      .filter(([, sel]) => sel!.split(',').some((s) => s.trim() === '.story figure.framed.missing'))
+      .flatMap(([, , body]) => [...body!.matchAll(/(?:^|;)\s*background\s*:\s*([^;]+)/g)].map((m) => m[1]!.trim()));
+    expect(backgrounds).toEqual(['#FFFFFF']);
+    expect(rule('.story figure .missing-fill')).toContain('background: #EEEEEE');
+  });
+
   test('labels are centred, may wrap, and are not narrowed by their position', () => {
     const label = rule('.story .label');
     expect(label).not.toContain('nowrap');
@@ -478,5 +487,153 @@ describe('zoom and turn', () => {
     const figs = [...d.querySelectorAll('figure')] as HTMLElement[];
     expect(figs.map(place)).toEqual(layout.rects.map((r) => [`${r.x}px`, `${r.y}px`, `${r.w}px`, `${r.h}px`]));
     expect((d.querySelector('.photos') as HTMLElement).style.height).toBe(`${layout.height}px`);
+  });
+});
+
+describe('looks: face cards and framed photos', () => {
+  const infos = [info('a.jpg', 800, 600), info('b.jpg', 800, 600), info('c.jpg', 800, 600)];
+  const named = (id: string, p: string, extra: Partial<PhotoItem> = {}) => item(id, p, extra);
+
+  test('circles bundle: photo inside a circle, name under it', () => {
+    const story = storyOf([{
+      id: 'b1', type: 'photos', layout: 'circles',
+      items: [
+        named('i1', 'a.jpg'),
+        named('i2', 'b.jpg', { title: { text: '테디', color: 'auto', size: 40 } }),
+        named('i3', 'c.jpg'),
+      ],
+    }]);
+    const d = view(story, ctxOf(infos));
+    const faces = [...d.querySelectorAll('figure.face')] as HTMLElement[];
+    expect(faces).toHaveLength(3);
+    const circles = faces.map(f => f.querySelector('.face-circle') as HTMLElement);
+    expect(circles.map(c => [c.style.width, c.style.height])).toEqual([['336px', '336px'], ['336px', '336px'], ['336px', '336px']]);
+    expect(circles.every(c => c.style.left === '0px' && c.style.top === '0px' && c.querySelector('img'))).toBe(true);
+    const names = [...d.querySelectorAll('.face-name')] as HTMLElement[];
+    expect(names).toHaveLength(1); // 제목이 없으면 이름 자리를 그리지 않는다
+    expect(names[0].textContent).toBe('테디');
+    expect(names[0].style.color).toBe('rgb(17, 17, 17)'); // auto = #111111
+    expect(names[0].style.top).toBe('336px');
+    expect(names[0].style.height).toBe('84px');
+    expect(d.querySelector('.item-title')).toBeNull();
+  });
+
+  test('a chosen name color is kept', () => {
+    const story = storyOf([{ id: 'b1', type: 'photos', layout: 'circles', items: [named('i1', 'a.jpg', { title: { text: '이름', color: '#F2792B', size: 30 } })] }]);
+    const name = view(story, ctxOf(infos)).querySelector('.face-name') as HTMLElement;
+    expect(name.style.color).toBe('rgb(242, 121, 43)');
+  });
+
+  test('a turned face card turns its picture inside the circle square', () => {
+    const story = storyOf([{ id: 'b1', type: 'photos', layout: 'circles', items: [named('i1', 'a.jpg', { turn: 90 })] }]);
+    const circle = view(story, ctxOf(infos)).querySelector('.face-circle') as HTMLElement;
+    const turn = circle.querySelector('.turn') as HTMLElement;
+    expect(turn.style.transform).toBe('rotate(90deg)');
+    expect(turn.style.width).toBe(circle.style.width);
+    expect(turn.style.height).toBe(circle.style.height);
+  });
+
+  test('a missing photo in a face card is a gray circle', () => {
+    const story = storyOf([{ id: 'b1', type: 'photos', layout: 'circles', items: [named('i1', 'gone.jpg')] }]);
+    const d = view(story, ctxOf([]));
+    const circle = d.querySelector('figure.face.missing .face-circle.missing-fill') as HTMLElement;
+    expect(circle.textContent).toContain('사진을 찾을 수 없습니다');
+  });
+
+  test('inset: photos 2 and 3 are framed and drawn after every plain photo, whatever the items order', () => {
+    const tp = storyOf([{ id: 'b1', type: 'photos', layout: 'inset', items: [named('i1', 'a.jpg'), named('i2', 'b.jpg'), named('i3', 'c.jpg')] }]);
+    const d = view(tp, ctxOf(infos));
+    expect([...d.querySelectorAll('figure')].map(f => f.getAttribute('data-item-id'))).toEqual(['i1', 'i2', 'i3']);
+    expect([...d.querySelectorAll('figure.framed')].map(f => f.getAttribute('data-item-id'))).toEqual(['i2', 'i3']);
+
+    // 직접 놓은 속 사진 5장: items[1], items[2]가 떠 있는 사진(framed)이고 items 차례로는 plain인 p4, p5보다 앞이다.
+    // 나중에 그린 사진이 위에 오므로 떠 있는 사진은 plain 사진을 모두 그린 뒤에 그려야 바탕 위에 보인다.
+    const five = [...infos, info('d.jpg', 800, 600), info('e.jpg', 800, 600)];
+    const free = storyOf([{
+      id: 'b1', type: 'photos', layout: 'inset',
+      items: [
+        named('base', 'a.jpg', { box: B(0, 0, 1200, 800) }),
+        named('f1', 'b.jpg', { box: B(788, 268, 360, 480) }),
+        named('f2', 'c.jpg', { box: B(52, 600, 360, 480) }), // 바탕과 p4에 함께 걸친다
+        named('p4', 'd.jpg', { box: B(0, 800, 600, 400) }),
+        named('p5', 'e.jpg', { box: B(600, 800, 600, 400) }),
+      ],
+    }]);
+    const fd = view(free, ctxOf(five));
+    expect([...fd.querySelectorAll('figure')].map(f => f.getAttribute('data-item-id'))).toEqual(['base', 'p4', 'p5', 'f1', 'f2']);
+    expect([...fd.querySelectorAll('figure.framed')].map(f => f.getAttribute('data-item-id'))).toEqual(['f1', 'f2']);
+  });
+
+  test('a framed photo draws its img 14px inside every side', () => {
+    const tp = storyOf([{ id: 'b1', type: 'photos', layout: 'inset', items: [named('i1', 'a.jpg'), named('i2', 'b.jpg')] }]);
+    const f = view(tp, ctxOf(infos)).querySelector('figure.framed') as HTMLElement;
+    const w = parseFloat(f.style.width);
+    const h = parseFloat(f.style.height);
+    const pic = f.querySelector('.pic') as HTMLElement;
+    expect([pic.style.left, pic.style.top]).toEqual(['14px', '14px']);
+    expect([parseFloat(pic.style.width), parseFloat(pic.style.height)]).toEqual([w - 28, h - 28]);
+    expect(pic.querySelector('img')).not.toBeNull();
+  });
+
+  test('a framed photo keeps its title overlay on the whole card', () => {
+    const tp = storyOf([{ id: 'b1', type: 'photos', layout: 'inset', items: [named('i1', 'a.jpg'), named('i2', 'b.jpg', { title: { text: '속', color: '#111111', size: 30 } })] }]);
+    const f = view(tp, ctxOf(infos)).querySelector('figure.framed') as HTMLElement;
+    expect(f.querySelector('.item-title')?.textContent).toBe('속');
+  });
+
+  test('old bundles carry no face or framed classes and no wrappers', () => {
+    for (const layout of ['auto', 'row', 'column', 'bigTop', 'grid', 'half', 'inset'] as const) {
+      const n = layout === 'inset' ? 1 : 3;
+      const story = storyOf([{ id: 'b1', type: 'photos', layout, items: infos.slice(0, n).map((a, i) => named(`i${i}`, a.ref.path)) }]);
+      const d = view(story, ctxOf(infos));
+      expect(d.querySelector('.face, .framed, .face-circle, .pic, .face-name')).toBeNull();
+      expect(d.querySelector('figure > img')).not.toBeNull();
+    }
+  });
+});
+
+describe('빈 자리', () => {
+  const title = { text: 'Theo : ✍ 한 줄 평', color: 'auto', size: 34 };
+  const text = (el: Element | null) => el?.textContent ?? null;
+
+  test('BlankView: 점선 칸, 안내·"사진을 끌어 놓으세요"·배치 이름이 보인다', () => {
+    const story = storyOf([
+      { id: 'x', type: 'blank', want: 'photos', layout: 'circles', hint: '조 편성' },
+      { id: 'y', type: 'blank', want: 'photos', layout: 'grid3', hint: '', title: { ...title, text: '✍ 제목' } },
+    ]);
+    const d = view(story, ctxOf([]));
+    const x = d.querySelector('section[data-block-id="x"]') as HTMLElement;
+    expect(x.getAttribute('data-block-type')).toBe('blank');
+    expect(x.className).toBe('blank');
+    expect((x.querySelector('.blank-box') as HTMLElement).style.height).toBe('360px');
+    expect(text(x.querySelector('.blank-hint'))).toBe('조 편성');
+    expect(text(x.querySelector('.blank-do'))).toBe('사진을 끌어 놓으세요');
+    expect(text(x.querySelector('.blank-layout'))).toBe('동그라미 얼굴');
+    expect(x.querySelector('.blank-title')).toBeNull();
+    expect(x.querySelector('figure, img')).toBeNull();
+    // 안내가 없으면 배치 이름이 안내 자리에 온다(두 번 쓰지 않는다). 제목이 있으면 보인다
+    const y = d.querySelector('section[data-block-id="y"]') as HTMLElement;
+    expect(text(y.querySelector('.blank-hint'))).toBe('3열 격자');
+    expect(y.querySelector('.blank-layout')).toBeNull();
+    expect(text(y.querySelector('.blank-title'))).toBe('✍ 제목');
+  });
+
+  test('BlankView: 연속 컷 자리는 안내·제목 글·"눌러서 영상을 고르세요", 높이는 폭에 비례', () => {
+    const story = storyOf([
+      { id: 's', type: 'blank', want: 'sequence', hint: '회원별 스윙', title },
+      { id: 'z', type: 'blank', want: 'sequence', hint: '' },
+      { id: 'p', type: 'blank', want: 'photos', layout: 'row', hint: '' },
+    ], 600);
+    const d = view(story, ctxOf([]));
+    const s = d.querySelector('section[data-block-id="s"]') as HTMLElement;
+    expect((s.querySelector('.blank-box') as HTMLElement).style.height).toBe('120px'); // 240 × 600 / 1200
+    expect(text(s.querySelector('.blank-hint'))).toBe('회원별 스윙');
+    expect(text(s.querySelector('.blank-title'))).toBe('Theo : ✍ 한 줄 평');
+    expect(text(s.querySelector('.blank-do'))).toBe('눌러서 영상을 고르세요');
+    expect(s.querySelector('.blank-layout')).toBeNull();
+    const z = d.querySelector('section[data-block-id="z"]') as HTMLElement;
+    expect(text(z.querySelector('.blank-hint'))).toBe('연속 컷');
+    expect(z.querySelector('.blank-title')).toBeNull();
+    expect((d.querySelector('section[data-block-id="p"] .blank-box') as HTMLElement).style.height).toBe('180px');
   });
 });

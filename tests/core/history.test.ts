@@ -608,8 +608,8 @@ test('setLayout on a free bundle, then undo: every box and the order of items ar
   expect(bundleOf(back).items.map((i) => i.box)).toEqual(bundleOf(moved).items.map((i) => i.box));
 });
 
-test('a story file with version 3 is refused and nothing is written', async () => {
-  await writeStoryFile({ ...v2(), version: 3 });
+test('a story file with version 4 is refused and nothing is written', async () => {
+  await writeStoryFile({ ...v2(), version: 4 });
   const before = (await fs.readdir(toolDir(roots.activityDir))).sort();
   await expect(store.load()).rejects.toThrow(StoryVersionError);
   await expect(store.apply({ type: 'setTitleText', title: 'x' })).rejects.toThrow(StoryVersionError);

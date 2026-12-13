@@ -3,13 +3,13 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { applyCommand, type Command } from '../../src/core/commands';
+import { applyCommand, MAX_PER_BLOCK, type Command } from '../../src/core/commands';
 import { MAX_BUNDLE_HEIGHT, MISSING_ASPECT } from '../../src/core/place';
 import type { Block, Label, PhotoItem, Story } from '../../src/core/types';
 import { api } from '../../src/web/api';
 import { Editor } from '../../src/web/App';
 import { flyPhoto } from '../../src/web/motion';
-import { DRAG_PX, LEAVE_PX, SNAP_PX, dragMaxY, dragZone, dropFor, nextPlace, swapMate, type DropTarget } from '../../src/web/photoDrag';
+import { DRAG_PX, LEAVE_PX, SNAP_PX, dragMaxY, dragZone, dropFor, nextPlace, swapMate, type MoveTarget } from '../../src/web/photoDrag';
 import { B, bundle, ids, photoItem, ref, storyOf } from '../helpers/bundles';
 import { ctxOf, fakeLayout, fig, photoAsset, pull, renderPane } from '../helpers/weblayout';
 
@@ -17,6 +17,8 @@ import { ctxOf, fakeLayout, fig, photoAsset, pull, renderPane } from '../helpers
 const ctx = ctxOf([photoAsset('세로반.jpg', 800, 1600), photoAsset('가로.jpg', 1600, 1200), photoAsset('세로.jpg', 750, 1000), photoAsset('넓은.jpg', 1500, 1000)]);
 const half = (id: string, over: Partial<PhotoItem> = {}) => photoItem(id, { src: ref('세로반.jpg'), ...over });
 const text = (id: string, line = '베르힐 첫 홀'): Block => ({ id, type: 'text', paragraphs: [line] });
+/** 꽉 찬 묶음(MAX_PER_BLOCK장)의 사진 id: 앞의 것들 뒤에 f0, f1, …를 채운다. */
+const fullIds = (first: string[]) => [...first, ...Array.from({ length: MAX_PER_BLOCK - first.length }, (_, i) => `f${i}`)];
 
 function rowStory(over: { b?: Partial<PhotoItem>; t1?: string } = {}): Story {
   return storyOf(bundle('p', [half('a'), half('b', over.b), half('c')], 'row'), text('t1', over.t1));
@@ -751,10 +753,10 @@ describe('nextPlace', () => {
   const photos = (id: string, n: number) => bundle(id, Array.from({ length: n }, (_, i) => photoItem(`${id}${i}`)));
   const t = (id = 't') => text(id);
   test('nextPlace (설계 9.8의 예)', () => {
-    // [A(3장), B(4장), 글]: 바로 옆 경계
-    expect(nextPlace(storyOf(photos('A', 3), photos('B', 4), t()), 'A', 1)).toEqual({ target: { kind: 'slot', index: 1 }, passedFull: false });
-    // [A(2장), N(1장), B(4장), 글]: N의 바로 옆 경계는 옮겨도 같다: 건너뛰고, 꽉 찬 B도 건너뛰어 B 뒤의 경계
-    expect(nextPlace(storyOf(photos('A', 2), photos('N', 1), photos('B', 4), t()), 'N', 1)).toEqual({ target: { kind: 'slot', index: 3 }, passedFull: true });
+    // [A(3장), B(12장), 글]: 바로 옆 경계
+    expect(nextPlace(storyOf(photos('A', 3), photos('B', MAX_PER_BLOCK), t()), 'A', 1)).toEqual({ target: { kind: 'slot', index: 1 }, passedFull: false });
+    // [A(2장), N(1장), B(12장), 글]: N의 바로 옆 경계는 옮겨도 같다: 건너뛰고, 꽉 찬 B도 건너뛰어 B 뒤의 경계
+    expect(nextPlace(storyOf(photos('A', 2), photos('N', 1), photos('B', MAX_PER_BLOCK), t()), 'N', 1)).toEqual({ target: { kind: 'slot', index: 3 }, passedFull: true });
     // 위쪽: 한 장뿐인 N의 바로 위 경계를 건너뛰고 3장 이하의 사진 묶음 A
     expect(nextPlace(storyOf(photos('A', 2), photos('N', 1)), 'N', -1)).toEqual({ target: { kind: 'block', blockId: 'A' }, passedFull: false });
     // 끝: 놓을 곳이 없다
@@ -772,13 +774,13 @@ describe('nextPlace', () => {
     // 여러 장인 묶음은 바로 위 경계가 놓을 곳이다(묶음 맨 앞으로 새 묶음)
     expect(nextPlace(storyOf(t(), photos('A', 2)), 'A', -1)).toEqual({ target: { kind: 'slot', index: 1 }, passedFull: false });
     // 위로 꽉 찬 묶음을 지나 맨 위 경계
-    expect(nextPlace(storyOf(photos('F', 4), photos('N', 1)), 'N', -1)).toEqual({ target: { kind: 'slot', index: 0 }, passedFull: true });
+    expect(nextPlace(storyOf(photos('F', MAX_PER_BLOCK), photos('N', 1)), 'N', -1)).toEqual({ target: { kind: 'slot', index: 0 }, passedFull: true });
     // 사진 묶음이 아닌 블록이거나 없는 블록
     expect(nextPlace(storyOf(t(), photos('N', 1)), 't', 1)).toBeNull();
     expect(nextPlace(storyOf(photos('N', 1)), 'zz', 1)).toBeNull();
   });
   test('nextPlace never offers a place dropFor refuses', () => {
-    const s = storyOf(photos('A', 3), photos('N', 1), photos('F', 4), t(), photos('G', 2), photos('H', 1));
+    const s = storyOf(photos('A', 3), photos('N', 1), photos('F', MAX_PER_BLOCK), t(), photos('G', 2), photos('H', 1));
     for (const b of s.blocks) {
       if (b.type !== 'photos') continue;
       for (const dir of [-1, 1] as const) {
@@ -803,7 +805,7 @@ describe('drag-out rules', () => {
   });
 
   test('dropFor', () => {
-    const quad = bundle('p4', ['q', 'r', 's', 'u'].map((id) => photoItem(id)));
+    const quad = bundle('p4', fullIds(['q', 'r', 's', 'u']).map((id) => photoItem(id)));
     const s = storyOf(bundle('p1', [photoItem('x'), photoItem('y')]), text('t'), bundle('p2', [photoItem('z')]), quad);
     const from = { blockId: 'p1', itemId: 'x' };
     expect(dropFor(s, from, { kind: 'block', blockId: 'p2' })).toEqual({ kind: 'block', blockId: 'p2' });
@@ -823,7 +825,7 @@ describe('drag-out rules', () => {
 
   test('dropFor offers exactly the places movePhoto accepts (the command and the screen share one rule)', () => {
     const stories = [
-      storyOf(bundle('p1', [photoItem('x'), photoItem('y')]), text('t'), bundle('p2', [photoItem('z')]), bundle('p4', ['q', 'r', 's', 'u'].map((id) => photoItem(id)))),
+      storyOf(bundle('p1', [photoItem('x'), photoItem('y')]), text('t'), bundle('p2', [photoItem('z')]), bundle('p4', fullIds(['q', 'r', 's', 'u']).map((id) => photoItem(id)))),
       storyOf(text('t0'), bundle('p1', [photoItem('x')]), text('t2'), bundle('p3', [photoItem('z'), photoItem('w')])),
       storyOf(bundle('p1', [photoItem('x')]), { id: 'L', type: 'logo' }),
     ];
@@ -833,7 +835,7 @@ describe('drag-out rules', () => {
       for (const b of s.blocks) {
         if (b.type !== 'photos') continue;
         for (const it of b.items) {
-          const targets: DropTarget[] = [
+          const targets: MoveTarget[] = [
             ...editable.map((d) => ({ kind: 'block' as const, blockId: d.id })),
             ...Array.from({ length: editable.length + 1 }, (_, index) => ({ kind: 'slot' as const, index })),
           ];
@@ -875,7 +877,7 @@ describe('drag-out rules', () => {
 });
 
 /**
- * 밖으로 끄는 시험의 문서: p1 '한 줄' a, b, c(칸 400×800, 높이 800), 글 t1, p2 z 한 장(가로.jpg → 1200×900), p4 넉 장(꽉 찼다).
+ * 밖으로 끄는 시험의 문서: p1 '한 줄' a, b, c(칸 400×800, 높이 800), 글 t1, p2 z 한 장(가로.jpg → 1200×900), p4 열두 장(w, x, y, v, …: 꽉 찼다).
  * stackLayout(1)에서 p1은 y 0~800, t1 800~900, p2 900~1800, p4 1800~.
  */
 function outStory(): Story {
@@ -883,7 +885,7 @@ function outStory(): Story {
     bundle('p1', [half('a'), half('b'), half('c')], 'row'),
     text('t1'),
     bundle('p2', [photoItem('z', { src: ref('가로.jpg') })]),
-    bundle('p4', ['w', 'x', 'y', 'v'].map((id) => half(id))),
+    bundle('p4', fullIds(['w', 'x', 'y', 'v']).map((id) => half(id))),
   );
 }
 const TEXT_H = 100;
@@ -1033,6 +1035,24 @@ describe('dragging a photo out of its bundle (설계 9.2)', () => {
     await settle();
   });
 
+  test('a blank place is not where a photo of the story goes (설계 6.5): over a photo blank it is the nearer boundary, a new bundle', async () => {
+    unstack = stackLayout(1);
+    // p1 y 0~800, 빈 사진 자리 k1 800~900(글 블록처럼 TEXT_H), t1 900~1000
+    const story = storyOf(bundle('p1', [half('a'), half('b'), half('c')], 'row'), { id: 'k1', type: 'blank', want: 'photos', layout: 'grid', hint: '' }, text('t1'));
+    const { run } = renderPane(story, null, ctx);
+    pull(fig('b'), [500, 100], [[500, 50], [500, -100], [500, 870]], { up: false });
+    // 채우기 표시도 "이 묶음으로 옮기기"도 없고, 빈 자리 아래 경계에 새 묶음의 선이 뜬다
+    expect(document.querySelector('.mark-fill')).toBeNull();
+    expect(moveMark()).toBeNull();
+    expect(sectionOf('k1').classList.contains('is-filling')).toBe(false);
+    expect(lineNote()).toBe('여기에 새 묶음으로');
+    up(fig('b'), 500, 870);
+    fireEvent.click(fig('b'));
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith({ type: 'movePhoto', blockId: 'p1', itemId: 'b', to: { at: 2 }, aspect: 0.5 });
+    await settle();
+  });
+
   test('released over the middle of another bundle: movePhoto to that block, and the photo is still selected there', async () => {
     unstack = stackLayout(1);
     const story = outStory();
@@ -1132,13 +1152,13 @@ describe('dragging a photo out of its bundle (설계 9.2)', () => {
     await settle();
   });
 
-  test('over a full bundle: the note 사진 4장이 다 찼습니다, no frame, and releasing sends nothing', async () => {
+  test('over a full bundle: the note 사진 12장이 다 찼습니다, no frame, and releasing sends nothing', async () => {
     unstack = stackLayout(1);
     const { run } = renderPane(outStory(), null, ctx);
     const p4 = sectionOf('p4').getBoundingClientRect();
     const middle = p4.top + p4.height / 2;
     pull(fig('b'), [500, 100], [[500, -100], [500, middle]], { up: false });
-    expect(fullNote()).toBe('사진 4장이 다 찼습니다');
+    expect(fullNote()).toBe('사진 12장이 다 찼습니다');
     expect(moveMark()).toBeNull(); // 틀이 없다
     expect(lineNote()).toBeNull();
     // 꽉 찬 묶음의 위 18%는 다른 블록과 마찬가지로 경계다
@@ -1146,7 +1166,7 @@ describe('dragging a photo out of its bundle (설계 9.2)', () => {
     expect(fullNote()).toBeNull();
     expect(lineNote()).toBe('여기에 새 묶음으로');
     move(500, middle);
-    expect(fullNote()).toBe('사진 4장이 다 찼습니다');
+    expect(fullNote()).toBe('사진 12장이 다 찼습니다');
     up(fig('b'), 500, middle);
     fireEvent.click(fig('b'));
     expect(run).not.toHaveBeenCalled();

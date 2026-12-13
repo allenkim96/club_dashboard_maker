@@ -4,7 +4,8 @@ import { assetAspect, assetKey } from './assetIndex';
 import { applyCommand, CommandError, type Aspects, type Command, type CutInput } from './commands';
 import type { AssetInfo } from './library';
 import { MISSING_ASPECT } from './place';
-import type { AssetRef, Block, Story } from './types';
+import type { Template } from './templates';
+import { LAYOUT_KINDS, type AssetRef, type Block, type Story } from './types';
 
 /** 한 묶음에 담을 수 있는 명령 수의 한도(호출하는 쪽이 지킨다). */
 export const BATCH_LIMIT = 200;
@@ -18,7 +19,7 @@ const id = z.string();
 const blockRef = id;
 const path = z.string();
 const CutPathSchema = z.object({ path, t: z.number() });
-const LayoutSchema = z.enum(['auto', 'row', 'column', 'bigTop', 'grid', 'half']);
+const LayoutSchema = z.enum(LAYOUT_KINDS);
 const BoxSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
 const XY = z.object({ x: z.number(), y: z.number() });
 const TitleSchema = z.object({ text: z.string(), color: z.string().optional(), size: z.number().optional() });
@@ -71,6 +72,11 @@ export const BatchCommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('setZoom'), blockId: blockRef, itemId: id, zoom: z.number(), focus: XY.optional() }),
   z.object({ type: z.literal('turnPhoto'), blockId: blockRef, itemId: id }),
   z.object({ type: z.literal('duplicateBlock'), blockId: blockRef }),
+  z.object({ type: z.literal('applyTemplate'), at: z.number(), template: id, members: z.array(z.string()) }),
+  z.object({
+    type: z.literal('fillBlank'), blockId: blockRef,
+    photos: z.array(path).min(1).optional(), video: path.optional(), cuts: z.array(CutPathSchema).optional(),
+  }),
 ]);
 
 export type BatchCommand = z.infer<typeof BatchCommandSchema>;
@@ -93,6 +99,7 @@ const REF = /^#(\d+)$/;
  */
 export function runBatch(
   story: Story, commands: BatchCommand[], assets: Map<string, AssetInfo>, newId: () => string,
+  templates: ReadonlyMap<string, Template> = new Map(),
 ): { story: Story; created: string[][] } {
   const created: string[][] = [];
   let current = story;
@@ -174,6 +181,19 @@ export function runBatch(
           const item = from?.type === 'photos' ? from.items.find((it) => it.id === cmd.itemId) : undefined;
           const to = 'blockId' in cmd.to ? { blockId: block(cmd.to.blockId) } : cmd.to;
           return { type: 'movePhoto', blockId, itemId: cmd.itemId, to, aspect: item ? assetAspect(item.src, assets) : MISSING_ASPECT };
+        }
+        case 'applyTemplate': {
+          const t = templates.get(cmd.template);
+          if (!t) return fail(`없는 틀입니다: ${cmd.template}`);
+          return { type: 'applyTemplate', at: cmd.at, blocks: t.blocks, members: cmd.members };
+        }
+        case 'fillBlank': {
+          const blockId = block(cmd.blockId);
+          if (cmd.video !== undefined) {
+            const sequence = { video: asset(cmd.video, ['video'], '영상이 아닌 자료입니다'), cuts: cuts(cmd.cuts ?? []) };
+            return { type: 'fillBlank', blockId, ...(cmd.photos === undefined ? {} : { photos: cmd.photos.map(input) }), sequence };
+          }
+          return { type: 'fillBlank', blockId, ...(cmd.photos === undefined ? {} : { photos: cmd.photos.map(input) }) };
         }
         case 'insertText': case 'updateText': case 'removeBlock': case 'moveBlock': case 'removePhoto': case 'setLayout':
         case 'setFocus': case 'textToTitle': case 'titleToText': case 'updateLabel': case 'removeLabel': case 'setTitleText':

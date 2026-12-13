@@ -74,8 +74,8 @@ export class StoryVersionError extends Error {
   }
 }
 
-const KNOWN_VERSION = 2;
-const KNOWN_BLOCK_TYPES = new Set(['text', 'photos', 'sequence', 'gif', 'logo']);
+const KNOWN_VERSION = 3;
+const KNOWN_BLOCK_TYPES = new Set(['text', 'photos', 'sequence', 'gif', 'logo', 'blank']);
 const CORRUPT_PREFIX = 'story.corrupt-';
 const VERSION_NOT_FOUND = '버전을 찾을 수 없습니다';
 const HISTORY_UNREADABLE = '작업 기록을 읽지 못했습니다. 잠시 뒤 다시 시도하세요.';
@@ -398,7 +398,7 @@ export class StoryStore {
 
   /**
    * story.json을 읽는다. 없으면 빈 문서, 깨졌으면 기록에서 복구한다.
-   * 더 새로운 도구가 쓴 문서(version > KNOWN_VERSION(2), 모르는 블록 종류)는 깨진 것이 아니다: 아무것도 쓰지 않고 StoryVersionError.
+   * 더 새로운 도구가 쓴 문서(version > KNOWN_VERSION(3), 모르는 블록 종류)는 깨진 것이 아니다: 아무것도 쓰지 않고 StoryVersionError.
    */
   private async read(): Promise<Story> {
     let raw: string;

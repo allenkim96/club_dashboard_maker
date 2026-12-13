@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import crypto from 'node:crypto';
 import {
-  compose, composeParts, EXPORT_TIMEOUT_MS, ExportError, imageLimits, planPages, saveExport, shootBlocks, shootStory, staleExports, type ExportFile, type ExportOptions, type Shot,
+  compose, composeParts, EXPORT_TIMEOUT_MS, ExportError, imageLimits, planPages, saveExport, shootBlocks, shootStory, shotBlocks, staleExports, type ExportFile, type ExportOptions, type Shot,
 } from '../../src/core/export';
 import { computeLayout } from '../../src/core/layout';
 import { listAssets } from '../../src/core/library';
@@ -320,6 +320,33 @@ describe('shootBlocks', () => {
     } finally {
       reads.mockRestore();
     }
+  }, 60_000);
+
+  test('shotBlocks는 움짤과 빈 자리를 뺀다', () => {
+    const gif = { id: 'g1', type: 'gif', src: { root: 'activity', path: 'a.gif' }, width: 10, height: 10 } as unknown as Block;
+    const blank: Block = { id: 'b1', type: 'blank', want: 'photos', layout: 'row', hint: '' };
+    const blankSeq: Block = { id: 'b2', type: 'blank', want: 'sequence', hint: '' };
+    const blocks = [textBlock('t1'), gif, blank, blankSeq, { id: 'p1', type: 'photos', layout: 'auto', items: [item('i1', 'a.jpg')] } as Block];
+    expect(shotBlocks(blocks).map((b) => b.id)).toEqual(['t1', 'p1']);
+  });
+
+  test('빈 자리는 찍지 않고 짝도 어긋나지 않는다: 두 사진 묶음 사이의 빈 자리', async () => {
+    const c = await club({ photos: [{ name: 'a.jpg', width: 400, height: 300, color: '#ff0000' }] });
+    const s = story([
+      { id: 'p1', type: 'photos', layout: 'auto', items: [item('i1', 'a.jpg')] },
+      { id: 'b1', type: 'blank', want: 'photos', layout: 'row', hint: '나중에' },
+      { id: 'b2', type: 'blank', want: 'sequence', hint: '' },
+      { id: 'p2', type: 'photos', layout: 'auto', items: [item('i2', 'a.jpg')] },
+    ]);
+    const { shots, missing, parts } = await shootStory(s, c.roots);
+    expect(shots.map((x) => x.blockId)).toEqual(['p1', 'p2']);
+    expect(missing).toEqual([]);
+    expect(parts).toHaveLength(1);
+    expect(parts[0]!.kind === 'image' && parts[0]!.shots.map((x) => x.blockId)).toEqual(['p1', 'p2']);
+    const noBlanks = await shootStory(story([s.blocks[0]!, s.blocks[3]!]), c.roots);
+    expect(shots.map((x) => x.height)).toEqual(noBlanks.shots.map((x) => x.height)); // 점선 칸이 높이에도 남지 않는다
+    const files = await composeParts(parts, 1200, 'x', { format: 'png', maxHeight: null });
+    expect(files).toHaveLength(1);
   }, 60_000);
 
   test('shootStory reports nothing missing when every photo is there', async () => {
@@ -653,3 +680,24 @@ test('a wide photo in a 300×1200 box is exported with its stripes alive', async
   expect(min).toBeLessThan(64);
   expect(max).toBeGreaterThan(192);
 }, 120_000);
+
+describe('imageLimits on decorated photos', () => {
+  const info = (path: string, width: number, height: number): AssetInfo => ({
+    ref: { root: 'activity', path }, aliases: [], kind: 'photo', name: path, bytes: 1, width, height, takenAt: null, topLuma: 0.5,
+  });
+  const wide = new Map([[assetKey({ root: 'activity', path: 'w.jpg' }), info('w.jpg', 3000, 2000)]]);
+  const key = assetKey({ root: 'activity', path: 'w.jpg' });
+
+  test('imageLimits measures a face card by its circle', () => {
+    // 칸 300×384: 동그라미 300×300(이름 자리 84). 비율 1.5인 사진이 300×300을 덮으면 450×300, zoom 4 → 1800×1200
+    const s = storyOf(bundle('b', [photoItem('w', { box: B(0, 0, 300, 384), zoom: 4 })], 'circles'));
+    expect(imageLimits(s, wide).get(key)).toBe(2 * 1800);
+    // 칸 전체(300×384)로 쟀다면 덮는 그림은 576×384 → 4배 2304 → 4608이 나온다
+  });
+
+  test('imageLimits measures a framed photo by its inner area', () => {
+    // 직접 놓은 inset의 둘째 사진: 칸 400×300 → 안쪽 372×272, 덮는 그림 408×272, zoom 4 → 1632×1088
+    const s = storyOf(bundle('b', [photoItem('base', { box: B(0, 0, 1200, 800) }), photoItem('w', { box: B(100, 100, 400, 300), zoom: 4 })], 'inset'));
+    expect(imageLimits(s, wide).get(key)).toBe(2 * 1632);
+  });
+});

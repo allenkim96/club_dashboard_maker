@@ -126,3 +126,29 @@ it('counts editors watching a folder', async () => {
   while ((await count()) !== 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
   expect(await count()).toBe(0);
 });
+
+it('applyTemplate의 틀은 저장소에서 읽어 넘기고, 없는 틀은 그 명령 번호로 거절한다', async () => {
+  const rev = await getRev();
+  const bad = await batch({ label: '틀', rev, continue: false, commands: [insertText('가'), { type: 'applyTemplate', at: 0, template: 'nope', members: [] }] });
+  expect(bad.statusCode).toBe(400);
+  expect(bad.json().error).toContain('2번째 명령: 없는 틀입니다: nope');
+  expect(await getRev()).toBe(rev);
+  const ok = await batch({ label: '틀', rev, continue: false, commands: [{ type: 'applyTemplate', at: 0, template: 'golf-round', members: ['Theo', 'Teddy'] }] });
+  expect(ok.statusCode).toBe(200);
+  expect(ok.json().created[0].length).toBeGreaterThan(5);
+  const story = (await app.inject({ url: `${base}/story` })).json();
+  expect(story.blocks.some((b: { type: string }) => b.type === 'blank')).toBe(true);
+  const blank = story.blocks.find((b: { type: string; want?: string }) => b.type === 'blank' && b.want === 'photos');
+  const fill = await batch({ label: '채우기', rev: ok.json().rev, continue: false, commands: [{ type: 'fillBlank', blockId: blank.id, photos: [PHOTO] }] });
+  expect(fill.statusCode).toBe(200);
+});
+
+it('빈 자리가 있는 이야기의 미리보기는 빈 자리를 빼고 그린다', async () => {
+  const rev = await getRev();
+  await batch({ label: '틀', rev, continue: false, commands: [
+    { type: 'applyTemplate', at: 0, template: 'golf-round', members: [] },
+  ] });
+  const res = await app.inject({ method: 'POST', url: `${base}/preview`, payload: {} });
+  expect(res.statusCode).toBe(200);
+  expect(res.json().missing).toEqual([]);
+}, 60_000);

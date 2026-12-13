@@ -211,4 +211,23 @@ describe('AssetPane', () => {
     await user.click(screen.getByRole('button', { name: '이야기 끝에 넣기' }));
     expect(onInsert).toHaveBeenCalledWith([ref('a 1.jpg'), ref('d 4.jpg')]);
   });
+
+  // 빈 사진 자리를 고른 동안(설계 6.5): 고른 사진의 단추만 그 자리를 채운다. 시간 묶음의 "묶음으로 넣기"는 그대로 이야기 끝에 넣는다
+  test('with a blank to fill, only the picked-photos button fills it; 묶음으로 넣기 still inserts', async () => {
+    const user = userEvent.setup();
+    const onInsert = vi.fn();
+    const onFill = vi.fn();
+    render(<AssetPane activity={ACTIVITY} assets={assets} used={new Set()} onInsert={onInsert} fillPicked={{ label: '이 자리에 넣기', onFill }} />);
+    const add = screen.getByRole('button', { name: /묶음으로 넣기$/ });
+    expect(add.textContent).toBe('묶음으로 넣기');
+    await user.click(add);
+    expect(onInsert).toHaveBeenCalledWith([ref('a 1.jpg'), ref('b 2.jpg'), ref('c 3.jpg'), ref('d 4.jpg')]);
+    expect(onFill).not.toHaveBeenCalled();
+
+    await user.click(tile('b 2.jpg'));
+    expect(screen.queryByRole('button', { name: '이야기 끝에 넣기' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '이 자리에 넣기' }));
+    expect(onFill).toHaveBeenCalledWith([ref('b 2.jpg')]);
+    expect(onInsert).toHaveBeenCalledTimes(1);
+  });
 });

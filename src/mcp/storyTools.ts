@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { BATCH_LIMIT, BatchCommandSchema } from '../core/batch';
+import { LAYOUT_NAMES } from '../core/layout';
 import { isFree } from '../core/place';
-import { placeholderSentence, type Placeholder } from '../core/placeholders';
+import { blankLine, blankSentence, placeholderSentence, type Blank, type Placeholder } from '../core/placeholders';
 import { PREVIEW } from '../core/sheet';
 import type { Block, Overlay, Story } from '../core/types';
 import { FolderId, text, type AssetToolDeps, type ToolResult } from './assetTools';
@@ -19,7 +20,7 @@ export const undone = (rev: number): string => `되돌렸습니다. 새 판(rev)
 /** 화면의 저장 창(ExportDialog)의 기본값과 같다. */
 const SAVE = { format: 'png', maxHeight: 10000 } as const;
 
-const KIND: Record<Block['type'], string> = { text: '글', photos: '사진 묶음', sequence: '연속 컷', gif: '움짤', logo: '로고' };
+const KIND: Record<Block['type'], string> = { text: '글', photos: '사진 묶음', sequence: '연속 컷', gif: '움짤', logo: '로고', blank: '빈 자리' };
 const enc = encodeURIComponent;
 // 글은 줄바꿈과 앞뒤 공백이 보이게 따옴표로 감싼다.
 const quote = (s: string) => JSON.stringify(s);
@@ -45,6 +46,8 @@ function blockLines(b: Block, i: number): string[] {
       return [`${head} · 영상 ${b.video.path} · 프레임 ${b.from}~${b.to}`];
     case 'logo':
       return [head];
+    case 'blank':
+      return [`${head} · ${b.want === 'photos' ? `사진 · ${LAYOUT_NAMES[b.layout]}` : '연속 컷'} · 안내 ${quote(b.hint)}${titled('제목', b.title)}`];
   }
 }
 
@@ -65,7 +68,7 @@ function createdLine(index: number, id: string, story: Story): string {
   return `${index}번째 명령 → 블록 ${id} (${KIND[b.type]}${photos})`;
 }
 
-type Prepared = { token: string; missing: string[]; missingGifs: string[]; placeholders: Placeholder[] };
+type Prepared = { token: string; missing: string[]; missingGifs: string[]; placeholders: Placeholder[]; blanks: Blank[] };
 type Committed = { files: string[]; stale: string[] };
 type Preview = { pages: string[]; missing: string[]; truncated: boolean };
 
@@ -83,6 +86,7 @@ export function registerStoryTools(server: McpServer, deps: StoryToolDeps): void
       'at은 앞 명령까지 적용된 문서의 블록 번호입니다(0부터, 블록 수와 같으면 맨 끝).',
       '블록 id 자리에 "#n"을 쓰면 이 묶음의 n번째 명령이 만든 블록입니다(그 명령이 블록을 정확히 하나 만들었을 때만).',
       '사진·영상·컷은 폴더 기준 경로로 씁니다. 사진 하나(itemId)를 가리키는 명령은 답에서 itemId를 받은 뒤 다음 edit_story로 보내세요.',
+      'applyTemplate(at, template 틀 id, members 참석자 이름 목록)은 list_templates의 틀로 뼈대를 깔고, fillBlank(blockId, photos·video·cuts)는 빈 자리를 사진이나 연속 컷으로 채웁니다.',
       '답: 새 판(rev)과 명령마다 새로 생긴 블록 id, 사진 묶음이면 사진의 itemId=경로.',
     ].join(' '),
     inputSchema: z.object({
@@ -131,7 +135,7 @@ export function registerStoryTools(server: McpServer, deps: StoryToolDeps): void
   }));
 
   server.registerTool('save_image', {
-    description: '이야기를 긴 이미지(PNG, 한 파일 높이 10000px까지)로 활동 폴더의 등록 폴더에 저장합니다. 화면의 저장과 같습니다. 사용자가 저장하라고 할 때만 부르세요. 저장한 파일 경로와 아직 채우지 않은 ✍ 안내를 알려 줍니다.',
+    description: '이야기를 긴 이미지(PNG, 한 파일 높이 10000px까지)로 활동 폴더의 등록 폴더에 저장합니다. 화면의 저장과 같습니다. 사용자가 저장하라고 할 때만 부르세요. 저장한 파일 경로, 아직 채우지 않은 ✍ 안내, 채우지 않아 빠진 빈 자리를 알려 줍니다.',
     inputSchema: z.object({ folder: FolderId }),
   }, deps.guard(async ({ folder }) => {
     const tool = await deps.tool();
@@ -144,6 +148,7 @@ export function registerStoryTools(server: McpServer, deps: StoryToolDeps): void
     if (plan.placeholders.length > 0) {
       lines.push(placeholderSentence(plan.placeholders.length), ...plan.placeholders.map((p) => `${p.where}: ${p.text}`));
     }
+    if (plan.blanks.length > 0) lines.push(blankSentence(plan.blanks.length), ...plan.blanks.map(blankLine)); // 저장 창과 같은 줄
     return text(lines.join('\n'));
   }));
 }

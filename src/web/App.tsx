@@ -4,6 +4,7 @@ import type { AssetInfo } from '../core/library';
 import type { Command } from '../core/commands';
 import type { GifFile } from '../core/gifRules';
 import type { AssetRef, Block, GifBlock, SequenceBlock, Story } from '../core/types';
+import type { Template } from '../core/templates';
 import type { CutFile } from '../core/video';
 import { assetKey, type RenderCtx } from '../render/StoryView';
 import { api, ApiError, explain, type ConfigView, type Folder, type VersionInfo } from './api';
@@ -18,12 +19,14 @@ import { copyIntoFolder, LINK_ONLY_MESSAGE, refusalText, type OutsideDrop } from
 import { piecesOf, saveLabel, unsavedIn } from './pieces';
 import { Settings } from './Settings';
 import { splitActivityName, Start } from './Start';
-import { findSelection, isTextField, SPLIT_GAP, StoryPane, type PieceBox, type Selection } from './StoryPane';
+import { FILL_HERE, findSelection, isTextField, SPLIT_GAP, StoryPane, type PieceBox, type Selection } from './StoryPane';
 import { shortAt } from './timeText';
 import { useHistory } from './useHistory';
 import { useStory } from './useStory';
 import { useZoom } from './useZoom';
 import { VersionPanel, VersionPreview, type Viewing } from './VersionPanel';
+import { TemplatePicker } from './TemplatePicker';
+import { TemplateSaveDialog } from './TemplateSave';
 import { WorkExportDialog, WorkFileMenu, WorkImportDialog } from './WorkFiles';
 import { ZoomBar } from './ZoomBar';
 
@@ -166,8 +169,9 @@ const stepTitle = (verb: string, steps: { label: string }[] | undefined, key: st
 /**
  * 필름 띠로 연 영상. before: 넣을 자리 바로 뒤 블록의 id(null이면 맨 끝). 띠가 열린 동안 이야기가 바뀌어도
  * 그 블록을 따라가고, 그 블록이 없어졌으면 맨 끝에 넣는다. replace: 컷이나 구간을 바꿀 블록(넣지 않고 바꾼다).
+ * fill: 채울 빈 연속 컷 자리(설계 6.5). 넣지 않고 그 자리를 연속 컷으로 채운다(fillBlank).
  */
-type Film = { video: AssetInfo; before: string | null; replace?: SequenceBlock | GifBlock };
+type Film = { video: AssetInfo; before: string | null; replace?: SequenceBlock | GifBlock; fill?: { blockId: string } };
 const GIF_REMAKE_FAILED = '움짤을 만들지 못했습니다. 다시 시도하세요.';
 /** 움짤 블록이 같은 파일(같은 영상, 구간, 속도)을 가리키는가 */
 const sameGif = (a: GifBlock, b: GifBlock) =>
@@ -236,6 +240,7 @@ export function Editor(props: {
   const [videoSeconds, setVideoSeconds] = useState<ReadonlyMap<string, number>>(() => new Map());
   // 필름 띠가 넣은 블록: 문서가 그 블록을 담아 돌아오면 고른다(연속 컷이면 제목 판도 연다).
   const awaitBlock = useRef<{ before: Set<string>; type: Block['type'] } | null>(null);
+  const [pickingTemplate, setPickingTemplate] = useState(false);
   // 막 넣은 연속 컷: 이 블록을 고른 동안 도구 띠의 `제목` 판을 연다. 다른 것을 고르면 잊는다.
   const [titleFor, setTitleFor] = useState<string | null>(null);
   // 필름 띠로 넣은 블록: 화면 밖에 생겼으면 그리로 굴린다.
@@ -281,7 +286,7 @@ export function Editor(props: {
   }, [activity, viewing, adopt]);
 
   // 작업 파일 대화 상자. 닫히면 초점을 메뉴 단추로 돌린다.
-  const [workDialog, setWorkDialog] = useState<'export' | 'import' | null>(null);
+  const [workDialog, setWorkDialog] = useState<'export' | 'import' | 'template' | null>(null);
   const workButton = useRef<HTMLButtonElement>(null);
   const loadedWork = useCallback((s: Story) => {
     adopt(s);
@@ -307,6 +312,14 @@ export function Editor(props: {
 
   // 고른 것이 문서에서 사라지면(되돌리기, 지우기, 바깥 변경) 고른 것을 푼다. 함수로 푼다: 같은 그리기에서 편집 칸이 새로 고른 것(다른 묶음으로 옮긴 사진)은 두어야 한다.
   const live = story !== null && findSelection(story, selected) !== null ? selected : null;
+  // 고른 빈 자리(설계 6.5): 사진 자리면 자료 칸의 넣기가 그 자리를 채우고, 연속 컷 자리면 자료 칸의 영상이 그 자리를 채울 필름 띠를 연다.
+  const liveBlock = live !== null && live.itemId === undefined ? story?.blocks.find((b) => b.id === live.blockId) : undefined;
+  const photoBlank = liveBlock?.type === 'blank' && liveBlock.want === 'photos' ? liveBlock.id : null;
+  const sequenceBlank = liveBlock?.type === 'blank' && liveBlock.want === 'sequence' ? liveBlock.id : null;
+  // 연속 컷 자리를 고르면 영상을 고를 자료 칸을 연다(닫혀 있었으면)
+  useEffect(() => {
+    if (sequenceBlank !== null) setAssetsOpen(true);
+  }, [sequenceBlank]);
   useEffect(() => {
     if (story !== null && selected !== null && live === null) setSelected((cur) => (cur === selected ? null : cur));
   }, [story, selected, live]);
@@ -411,8 +424,31 @@ export function Editor(props: {
     });
   }, [story, runWithFreshAssets]);
 
-  // 영상 칸을 누르면 맨 끝에, 넣기 자리에 놓으면 그 자리에 넣을 띠를 연다. 컷 바꾸기는 그 블록의 영상과 컷으로 연다.
-  const openVideoAtEnd = useCallback((video: AssetInfo) => setFilm({ video, before: null }), []);
+  // 필름 띠의 컷으로 빈 연속 컷 자리를 채운다(id 그대로). 채운 자리를 고른 채 두고, 막 넣은 연속 컷처럼 제목 판을 연다.
+  const fillFromFilm = useCallback((blockId: string, video: AssetRef, cuts: CutFile[]) => {
+    setFilm(null);
+    void runWithFreshAssets({ type: 'fillBlank', blockId, sequence: { video, cuts: cuts.map((c) => ({ src: c.src, t: c.t })) } }).then((ok) => {
+      if (!ok) return;
+      setSelected({ blockId });
+      setTitleFor(blockId);
+    });
+  }, [runWithFreshAssets]);
+
+  // 틀로 시작: 넣은 뒤 첫 빈 자리를 고르고 화면에 보이게 한다(필름 띠로 넣은 블록과 같은 길).
+  const startFromTemplate = useCallback((t: Template, names: string[]) => {
+    const wait = { before: new Set(story?.blocks.map((b) => b.id) ?? []), type: 'blank' as const };
+    awaitBlock.current = wait;
+    void run({ type: 'applyTemplate', at: 0, blocks: t.blocks, members: names }).then((ok) => {
+      if (!ok && awaitBlock.current === wait) awaitBlock.current = null;
+    });
+  }, [story, run]);
+
+  // 영상 칸을 누르면 맨 끝에(빈 연속 컷 자리를 고른 동안은 그 자리를 채울), 넣기 자리에 놓으면 그 자리에 넣을 띠를 연다. 컷 바꾸기는 그 블록의 영상과 컷으로 연다.
+  const openVideoAtEnd = useCallback(
+    (video: AssetInfo) => setFilm(sequenceBlank !== null ? { video, before: null, fill: { blockId: sequenceBlank } } : { video, before: null }),
+    [sequenceBlank],
+  );
+  const fillVideo = useCallback((video: AssetInfo, blockId: string) => setFilm({ video, before: null, fill: { blockId } }), []);
   const openVideoAt = useCallback(
     (video: AssetInfo, at: number) => setFilm({ video, before: story?.blocks[at]?.id ?? null }),
     [story],
@@ -580,10 +616,15 @@ export function Editor(props: {
     logoUrl: null, // 동호회 로고는 뺐다(사용자 요청): 이미지 끝에 아무것도 붙지 않는다
   }), [assetIndex, activity]);
 
-  // 자료 칸의 "묶음으로 넣기", "이야기 끝에 넣기": 종이가 받아 이야기 끝에 넣는다(사진이 날아가 앉는다).
+  // 자료 칸의 "묶음으로 넣기", "이야기 끝에 넣기": 종이가 받아 이야기 끝에 넣는다(사진이 날아가 앉는다). 무엇을 골랐든 이야기 끝이다.
   const insertAtEnd = useCallback((refs: AssetRef[]) => {
     setInsertRequest((prev) => ({ key: (prev?.key ?? 0) + 1, refs }));
   }, []);
+  // 빈 사진 자리를 고른 동안(설계 6.5): 자료 칸의 고른 사진 단추만 "이 자리에 넣기"가 되어 그 자리를 채운다(시간 묶음 단추는 그대로 이야기 끝).
+  const fillPicked = useMemo(() => (photoBlank === null ? null : {
+    label: FILL_HERE,
+    onFill: (refs: AssetRef[]) => setInsertRequest((prev) => ({ key: (prev?.key ?? 0) + 1, refs, blank: photoBlank })),
+  }), [photoBlank]);
 
   // 미니맵은 작은 사본으로 그린다(자료 칸이 쓰는 것과 같은 사본).
   const miniCtx = useMemo<RenderCtx>(() => ({ ...ctx, urlFor: (ref) => api.imageUrl(activity, ref, 320) }), [ctx, activity]);
@@ -631,6 +672,7 @@ export function Editor(props: {
             disabled={story === null || frozen}
             onExport={() => setWorkDialog('export')}
             onImport={() => setWorkDialog('import')}
+            onSaveTemplate={() => setWorkDialog('template')}
           />
           <span className="bar-sep" aria-hidden="true" />
           <button type="button" className="icon-btn" aria-label="되돌리기" title={stepTitle('되돌리기', history.view?.undo, 'Ctrl+Z')} disabled={story === null || frozen || history.view?.undo.length === 0} onClick={undo}>
@@ -652,7 +694,7 @@ export function Editor(props: {
         </div>
       </header>
       {film !== null && story !== null && (() => {
-        const { video, replace } = film;
+        const { video, replace, fill } = film;
         // 넣는 순간의 자리: 띠를 연 뒤 이야기가 바뀌었어도 그 블록 앞. 그 블록이 없어졌으면 맨 끝.
         const at = () => {
           const i = film.before === null ? -1 : story.blocks.findIndex((b) => b.id === film.before);
@@ -662,19 +704,21 @@ export function Editor(props: {
         const gifBlock = replace?.type === 'gif' ? replace : undefined;
         return (
           <FilmStrip
-            key={`${assetKey(video.ref)}/${replace?.id ?? ''}`}
+            key={`${assetKey(video.ref)}/${replace?.id ?? fill?.blockId ?? ''}`}
             activity={activity}
             video={video}
             mode={gifBlock ? 'gif' : undefined}
             initialFrames={seq?.cuts.map((c) => frameOfCut(c.t))}
             initialRange={gifBlock ? { from: gifBlock.from, to: gifBlock.to, speed: gifBlock.speed } : undefined}
-            lockMode={replace !== undefined}
-            submitLabel={seq ? '컷 바꾸기' : gifBlock ? '구간 바꾸기' : undefined}
+            lockMode={replace !== undefined || fill !== undefined}
+            submitLabel={seq ? '컷 바꾸기' : gifBlock ? '구간 바꾸기' : fill ? FILL_HERE : undefined}
             onSheet={(sheet) => setVideoSeconds((m) => new Map(m).set(assetKey(video.ref), sheet.duration))}
             onSequence={(cuts) => (seq !== undefined
               ? replaceCuts(seq.id, cuts)
-              : insertFromFilm({ type: 'insertSequence', at: at(), video: video.ref, cuts: cuts.map((c) => ({ src: c.src, t: c.t })) }))}
-            onSinglePhoto={replace !== undefined ? undefined : (cut) => insertFromFilm({
+              : fill !== undefined
+                ? fillFromFilm(fill.blockId, video.ref, cuts)
+                : insertFromFilm({ type: 'insertSequence', at: at(), video: video.ref, cuts: cuts.map((c) => ({ src: c.src, t: c.t })) }))}
+            onSinglePhoto={replace !== undefined || fill !== undefined ? undefined : (cut) => insertFromFilm({
               type: 'insertPhotos', at: at(), photos: [{ src: cut.src, takenAt: null, aspect: cut.width / cut.height }],
             })}
             onGif={(gif) => (gifBlock !== undefined
@@ -684,7 +728,23 @@ export function Editor(props: {
           />
         );
       })()}
+      {pickingTemplate && (
+        <TemplatePicker
+          members={members}
+          onStart={startFromTemplate}
+          onClose={() => setPickingTemplate(false)}
+          onError={setDropNote}
+        />
+      )}
       {workDialog === 'export' && <WorkExportDialog activity={activity} name={folderName} onClose={closeWork} />}
+      {workDialog === 'template' && story !== null && (
+        <TemplateSaveDialog
+          activity={activity}
+          gifs={story.blocks.filter((b) => b.type === 'gif').length}
+          onSaved={(text) => setNotice({ text, rev: story.rev })}
+          onClose={closeWork}
+        />
+      )}
       {workDialog === 'import' && <WorkImportDialog activity={activity} onLoaded={loadedWork} onClose={closeWork} />}
       {exporting && story && (
         <ExportDialog
@@ -722,12 +782,13 @@ export function Editor(props: {
             </button>
           </nav>
           {assetsOpen && (
-            <aside className={`assets col${replacing !== null ? ' is-picking' : ''}`} inert={frozen}>
+            <aside className={`assets col${replacing !== null ? ' is-picking' : sequenceBlank !== null ? ' is-picking-video' : ''}`} inert={frozen}>
               {paneAssets === null ? (
                 <p className="pane-empty">사진을 읽는 중입니다.</p>
               ) : (
                 <AssetPane
                   activity={activity} assets={paneAssets} used={used} onSelectionChange={setPending} clearKey={clearPick} onInsert={insertAtEnd}
+                  fillPicked={fillPicked}
                   onOpenVideo={replacing !== null ? undefined : openVideoAtEnd} videoSeconds={videoSeconds} onDropFiles={frozen ? undefined : dropOnList} fresh={fresh}
                   onPickOne={replacing !== null ? pickReplacement : null}
                 />
@@ -756,6 +817,7 @@ export function Editor(props: {
                   insertRequest={insertRequest}
                   onGeometry={onGeometry}
                   onOpenVideo={openVideoAt}
+                  onFillVideo={fillVideo}
                   onDropFiles={dropOnPaper}
                   onChangeCuts={changeCuts}
                   onChangeGif={changeGif}
@@ -767,6 +829,7 @@ export function Editor(props: {
                   replacing={replacing !== null}
                   onCancelReplace={() => setReplacing(null)}
                   onReplace={startReplace}
+                  onStartTemplate={frozen ? undefined : () => setPickingTemplate(true)}
                 />
               )}
             </main>

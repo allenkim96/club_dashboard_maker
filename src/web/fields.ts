@@ -1,14 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Label, LayoutKind } from '../core/types';
-
-export const LAYOUTS: { id: LayoutKind; name: string }[] = [
-  { id: 'auto', name: '자동' },
-  { id: 'row', name: '한 줄' },
-  { id: 'column', name: '쌓기' },
-  { id: 'bigTop', name: '큰 사진+아래' },
-  { id: 'grid', name: '격자' },
-  { id: 'half', name: '절반' },
-];
+import type { Label } from '../core/types';
 
 export const TITLE_COLORS = [
   { value: 'auto', name: '자동' },

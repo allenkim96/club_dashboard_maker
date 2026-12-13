@@ -48,11 +48,11 @@ describe('WorkFileMenu', () => {
   test('opens a menu with the two actions; Escape closes it', async () => {
     const onExport = vi.fn();
     const onImport = vi.fn();
-    render(<WorkFileMenu disabled={false} onExport={onExport} onImport={onImport} />);
+    render(<WorkFileMenu disabled={false} onExport={onExport} onImport={onImport} onSaveTemplate={vi.fn()} />);
     const button = screen.getByRole('button', { name: '작업 파일' });
     await userEvent.click(button);
     const menu = screen.getByRole('menu', { name: '작업 파일' });
-    expect(within(menu).getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['작업 파일로 내보내기…', '작업 파일 불러오기…']);
+    expect(within(menu).getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['작업 파일로 내보내기…', '작업 파일 불러오기…', '틀로 저장…']);
     expect(document.activeElement).toBe(within(menu).getAllByRole('menuitem')[0]);
     await userEvent.keyboard('{ArrowDown}{Enter}');
     expect(onImport).toHaveBeenCalled();
@@ -242,6 +242,24 @@ describe('Editor and the 작업 파일', () => {
     await waitFor(() => expect(screen.getByText('불러온 글')).toBeTruthy());
     expect(document.querySelector('dialog')).toBeNull();
     expect(screen.getByText('작업 파일을 불러왔습니다. Ctrl+Z로 취소할 수 있습니다.')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '작업 파일' }));
+  });
+
+  test('틀로 저장…이 창을 열고, 저장하면 알림을 띄우고 초점을 돌린다', async () => {
+    vi.spyOn(api, 'assets').mockResolvedValue([]);
+    vi.spyOn(api, 'story').mockResolvedValue(story(1, '지금 글'));
+    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'history').mockResolvedValue({ undo: [], redo: [] });
+    const save = vi.spyOn(api, 'saveTemplate').mockResolvedValue({ id: 'abcdefghij12', name: '봄', builtIn: false, outline: '' });
+    render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
+    await waitFor(() => expect(screen.getByText('지금 글')).toBeTruthy());
+    await userEvent.click(screen.getByRole('button', { name: '작업 파일' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: '틀로 저장…' }));
+    expect(screen.getByRole('dialog', { name: '틀로 저장' })).toBeTruthy();
+    await userEvent.type(screen.getByLabelText('틀 이름'), '봄');
+    await userEvent.click(screen.getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(screen.getByText('틀로 저장했습니다: 봄')).toBeTruthy());
+    expect(save).toHaveBeenCalledWith(ACTIVITY, { name: '봄', keepText: false });
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '작업 파일' }));
   });
 });

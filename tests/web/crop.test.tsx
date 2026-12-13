@@ -467,3 +467,42 @@ describe('crop mode', () => {
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ type: 'setZoom', blockId: 'p1', itemId: 'i1', zoom: 1.1 }));
   });
 });
+
+describe('crop layer on decorated photos', () => {
+  const circles = (): Story => {
+    const s: Story = {
+      version: 1, rev: 3, title: '활동', width: 1200, exports: [],
+      blocks: [{ id: 'p1', type: 'photos', layout: 'circles', items: [item('i1', '가로.jpg'), item('i2', '세로.jpg')] }],
+    };
+    return { ...s, version: docVersion(s) };
+  };
+
+  test('a face card crops inside its circle square', () => {
+    renderPane(circles(), I1, ctx);
+    const f = fig('i1');
+    const w = parseFloat(f.style.width);
+    fireEvent.dblClick(img('i1'));
+    const l = layer()!;
+    expect(l).not.toBeNull();
+    // 칸 폭 = 지름 d (이 줄은 2장: 340), 정사각이고 칸의 위쪽에 놓인다
+    expect(parseFloat(l.style.width)).toBe(w);
+    expect(l.style.height).toBe(l.style.width);
+    expect(l.style.top).toBe(f.style.top);
+    expect(parseFloat(l.style.height)).toBeLessThan(parseFloat(f.style.height));
+  });
+
+  test('a framed photo crops inside its 14px frame', () => {
+    const s: Story = {
+      version: 1, rev: 3, title: '활동', width: 1200, exports: [],
+      blocks: [{ id: 'p1', type: 'photos', layout: 'inset', items: [item('i1', '가로.jpg'), item('i2', '세로.jpg')] }],
+    };
+    renderPane({ ...s, version: docVersion(s) }, { blockId: 'p1', itemId: 'i2' }, ctx);
+    const f = fig('i2');
+    fireEvent.dblClick(img('i2'));
+    const l = layer()!;
+    expect(parseFloat(l.style.left)).toBe(parseFloat(f.style.left) + 14);
+    expect(parseFloat(l.style.top)).toBe(parseFloat(f.style.top) + 14);
+    expect(parseFloat(l.style.width)).toBe(parseFloat(f.style.width) - 28);
+    expect(parseFloat(l.style.height)).toBe(parseFloat(f.style.height) - 28);
+  });
+});

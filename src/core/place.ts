@@ -1,5 +1,7 @@
-import { computeLayout, pickLayout } from './layout';
+import { computeLayout, effectiveKind, pickLayout } from './layout';
 import type { Layout } from './layout';
+import { floatingOf } from './looks';
+import { scaled } from './shapes';
 import type { Box, LayoutKind, PhotoItem, PhotosBlock, Turn } from './types';
 
 /** 비율을 모르는 사진(읽지 못한 파일)의 비율. */
@@ -43,26 +45,37 @@ export function pushDown(placed: Box[], box: Box): Box {
   }
 }
 
-/** 순서대로: 반올림 → 폭·높이 → 자리 → 겹치면 아래로. 바른 칸은 그대로 돌려준다. */
-export function repairBoxes(boxes: Box[], width: number): Box[] {
+/**
+ * 순서대로: 반올림 → 폭·높이 → 자리 → 겹치면 아래로. 바른 칸은 그대로 돌려준다.
+ * floating(items 순서의 떠 있는 칸 표, looks.ts의 floatingOf)에서 true인 칸은 반올림과 폭 안으로 넣기만 한다:
+ * 밀려 내려가지도 않고 다른 칸을 밀지도 않는다(설계 5.4). 표가 없거나 짧으면 그 칸은 떠 있지 않다.
+ */
+export function repairBoxes(boxes: Box[], width: number, floating: readonly boolean[] = []): Box[] {
   const out: Box[] = [];
-  for (const b of boxes) {
+  const placed: Box[] = [];
+  boxes.forEach((b, i) => {
     const w = Math.min(width, Math.max(1, Math.round(b.w)));
     const h = Math.max(1, Math.round(b.h));
     const x = Math.min(width - w, Math.max(0, Math.round(b.x)));
     const y = Math.max(0, Math.round(b.y));
-    out.push(pushDown(out, { x, y, w, h }));
-  }
+    if (floating[i] === true) {
+      out.push({ x, y, w, h });
+      return;
+    }
+    const box = pushDown(placed, { x, y, w, h });
+    out.push(box);
+    placed.push(box);
+  });
   return out;
 }
 
 /**
- * 템플릿의 칸을 box로 적을 수 있게 다듬는다: w = max(1, min(w, width − x)), h = max(1, h), 끝에 repairBoxes.
+ * 템플릿의 칸을 box로 적을 수 있게 다듬는다: w = max(1, min(w, width − x)), h = max(1, h), 끝에 repairBoxes(floating은 그대로 넘긴다).
  * 보통은 아무것도 바꾸지 않는다. 폭을 넘는 부분은 .photos가 이미 잘라 그리므로 보이는 모습이 같다.
  */
-export function freezeRects(layout: Layout, width: number): Box[] {
+export function freezeRects(layout: Layout, width: number, floating: readonly boolean[] = []): Box[] {
   const cut = layout.rects.map((r) => ({ x: r.x, y: r.y, w: Math.max(1, Math.min(r.w, width - r.x)), h: Math.max(1, r.h) }));
-  return repairBoxes(cut, width);
+  return repairBoxes(cut, width, floating);
 }
 
 /** 받은 칸을 고친다(설계 6.2의 3, now는 그 사진의 지금 칸): 반올림, w는 [min(80, now.w), width], h ≥ min(80, now.h), x는 [0, width − w], y ≥ 0. */
@@ -87,12 +100,12 @@ export function heightLimit(bundleHeight: number): number {
   return Math.max(MAX_BUNDLE_HEIGHT, bundleHeight);
 }
 
-/** aspects: items 순서의, 돌리기 전 비율. */
+/** aspects: items 순서의, 돌리기 전 비율. 직접 놓은 묶음의 떠 있는 칸(floatingOf)은 겹쳐도 그 자리다. */
 export function bundleGeometry(block: PhotosBlock, aspects: number[], width: number): Layout {
   if (!isFree(block)) {
     return computeLayout(block.items.map((it, i) => turnedAspect(aspects[i]!, it.turn)), block.layout, width);
   }
-  const rects = repairBoxes(block.items.map((it) => it.box!), width);
+  const rects = repairBoxes(block.items.map((it) => it.box!), width, floatingOf(block));
   return { height: bundleBottom(rects), rects };
 }
 
@@ -228,14 +241,39 @@ export function cropNudge(focus: Point, dx: number, dy: number, w: number, h: nu
 }
 
 /**
+ * 얼굴 카드 n장의 칸(설계 5.3 circles의 줄 규칙, 지름은 card로 고정): 카드는 card × (card + 84), 한 줄에 4장까지(폭에 들어가는 만큼),
+ * 줄 수 = ⌈n / 한 줄 최대⌉, 한 줄 장수 = ⌈n / 줄 수⌉(마지막 줄이 나머지), 줄마다 가운데로 모으고 칸 사이 56, 줄 사이 24. top은 첫 줄의 위.
+ */
+function cardRows(n: number, card: number, width: number, top: number): Box[] {
+  const gap = scaled(56, width);
+  const rowGap = scaled(24, width);
+  const h = card + scaled(84, width);
+  const most = Math.min(4, Math.max(1, Math.floor((width + gap) / (card + gap))));
+  const rows = Math.ceil(n / most);
+  const per = Math.ceil(n / rows);
+  const out: Box[] = [];
+  for (let r = 0; r < rows; r++) {
+    const cnt = Math.min(per, n - r * per);
+    const x0 = Math.max(0, Math.floor((width - (cnt * card + (cnt - 1) * gap)) / 2));
+    for (let k = 0; k < cnt; k++) out.push({ x: x0 + k * (card + gap), y: top + r * (h + rowGap), w: card, h });
+  }
+  return out;
+}
+
+/**
  * 새 사진들을 있는 칸들 아래에 놓는다: 새 사진끼리 computeLayout(aspects, 'auto', width)로 놓고(freezeRects),
  * existing의 가장 아래 끝만큼 내린 뒤 repairBoxes([...existing, ...새 칸])을 지난 새 칸들만 돌려준다.
  * aspects는 safeAspect와 turnedAspect를 지난 값(돌린 비율)이다.
+ * opts.floating: existing의 떠 있는 칸 표(새 칸은 떠 있지 않다). opts.card: 동그라미 얼굴 묶음이면 첫 카드의 지름(설계 5.4):
+ * 새 사진은 사진 모양 칸이 아니라 같은 크기의 얼굴 카드를 받고, existing의 아래 끝에서 24 아래부터 줄 규칙대로 놓인다(cardRows).
  */
-export function placeBelow(existing: Box[], aspects: number[], width: number): Box[] {
+export function placeBelow(existing: Box[], aspects: number[], width: number, opts: { floating?: readonly boolean[]; card?: number } = {}): Box[] {
   const bottom = bundleBottom(existing);
-  const fresh = freezeRects(computeLayout(aspects, 'auto', width), width).map((b) => ({ ...b, y: b.y + bottom }));
-  return repairBoxes([...existing, ...fresh], width).slice(existing.length);
+  const fresh = opts.card !== undefined
+    ? cardRows(aspects.length, opts.card, width, bottom + scaled(24, width))
+    : freezeRects(computeLayout(aspects, 'auto', width), width).map((b) => ({ ...b, y: b.y + bottom }));
+  const floating = [...existing.map((_, i) => opts.floating?.[i] === true), ...fresh.map(() => false)];
+  return repairBoxes([...existing, ...fresh], width, floating).slice(existing.length);
 }
 
 /**
@@ -257,7 +295,7 @@ export function readingOrder(boxes: Box[]): number[] {
 
 /** 템플릿 묶음이 실제로 그려지는 템플릿. 'auto'면 돌린 비율들로 고른 것, 아니면 block.layout. aspects는 돌리기 전 비율이다. */
 export function resolvedLayout(block: PhotosBlock, aspects: number[]): Exclude<LayoutKind, 'auto'> {
-  if (block.layout !== 'auto') return block.layout;
+  if (block.layout !== 'auto') return effectiveKind(block.layout, block.items.length);
   return pickLayout(block.items.map((it, i) => turnedAspect(aspects[i]!, it.turn)));
 }
 
@@ -266,14 +304,16 @@ const overlapsOn = (a0: number, a1: number, b0: number, b1: number) => a0 < b1 &
 /**
  * 빈틈 정리(설계 7.7): 크기와 배열 순서는 그대로, 위로 그다음 왼쪽으로 당겨 붙이기를 아무것도 움직이지 않을 때까지 되풀이한다.
  * 칸은 위와 왼쪽으로만 가므로 끝난다. 바른 칸(겹치지 않는 칸)을 받는다.
+ * floating에서 true인 칸(떠 있는 칸, 설계 5.4)은 당기지 않고 그 자리에 두며, 다른 칸이 걸리는 것으로도 보지 않는다.
  */
-export function tidyBoxes(boxes: Box[], width: number): Box[] {
+export function tidyBoxes(boxes: Box[], width: number, floating: readonly boolean[] = []): Box[] {
   void width;
   let cur = boxes.map((b) => ({ ...b }));
+  const pulled = cur.map((_, k) => k).filter((k) => floating[k] !== true);
   for (;;) {
     let moved = false;
     const placed: Box[] = [];
-    for (const i of cur.map((_, k) => k).sort((a, b) => cur[a]!.y - cur[b]!.y || cur[a]!.x - cur[b]!.x || a - b)) {
+    for (const i of pulled.slice().sort((a, b) => cur[a]!.y - cur[b]!.y || cur[a]!.x - cur[b]!.x || a - b)) {
       const b = cur[i]!;
       const top = Math.max(0, ...placed.filter((p) => overlapsOn(p.x, p.x + p.w, b.x, b.x + b.w)).map((p) => p.y + p.h));
       const y = Math.min(b.y, top);
@@ -282,7 +322,7 @@ export function tidyBoxes(boxes: Box[], width: number): Box[] {
       placed.push(b);
     }
     const done: Box[] = [];
-    for (const i of cur.map((_, k) => k).sort((a, b) => cur[a]!.x - cur[b]!.x || cur[a]!.y - cur[b]!.y || a - b)) {
+    for (const i of pulled.slice().sort((a, b) => cur[a]!.x - cur[b]!.x || cur[a]!.y - cur[b]!.y || a - b)) {
       const b = cur[i]!;
       const left = Math.max(0, ...done.filter((p) => overlapsOn(p.y, p.y + p.h, b.y, b.y + b.h)).map((p) => p.x + p.w));
       const x = Math.min(b.x, left);
@@ -340,12 +380,13 @@ export function swapChangesOrder(block: PhotosBlock, aspects: number[], width: n
 /**
  * 명령(setItemBox 등)이 보는 묶음의 칸(items 순서): 직접 놓은 묶음은 repairBoxes(칸들), 그 밖은 얼린 템플릿
  * freezeRects(computeLayout(turnedAspect(safeAspect(비율), turn)들)). 화면의 끌기가 여기서 시작하면 미리 보기·명령과 같은 칸이다.
- * aspects는 items 순서의 돌리기 전 비율(명령의 aspects로 함께 보낼 값).
+ * 둘 다 floatingOf(block)을 넘긴다: 떠 있는 칸은 겹친 그 자리다. aspects는 items 순서의 돌리기 전 비율(명령의 aspects로 함께 보낼 값).
  */
 export function bundleBoxes(block: PhotosBlock, aspects: number[], width: number): Box[] {
-  if (isFree(block)) return repairBoxes(block.items.map((it) => it.box!), width);
+  const floating = floatingOf(block);
+  if (isFree(block)) return repairBoxes(block.items.map((it) => it.box!), width, floating);
   const ratios = block.items.map((it, i) => turnedAspect(safeAspect(aspects[i]), it.turn));
-  return freezeRects(computeLayout(ratios, block.layout, width), width);
+  return freezeRects(computeLayout(ratios, block.layout, width), width, floating);
 }
 
 /** 한 축으로 current에서 to까지 가 본다: 비어 있으면 to, 막히면 그 사이에서 다른 칸의 가장자리에 딱 붙는 빈 자리 가운데 to에 가장 가까운 것, 없으면 그대로. */

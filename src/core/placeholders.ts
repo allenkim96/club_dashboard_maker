@@ -1,4 +1,5 @@
-import type { Story } from './types';
+import { LAYOUT_NAMES } from './layout';
+import type { BlankBlock, Story } from './types';
 
 /** Claude가 초안에 남기는 안내 표시. 글 어디에 있든 아직 채우지 않은 안내로 본다. */
 export const PLACEHOLDER_MARK = '✍';
@@ -32,8 +33,8 @@ export function findPlaceholders(story: Story): Placeholder[] {
         check(`${i}번째 블록 ${j}번째 사진 제목`, item.title?.text);
         for (const label of item.labels) check(`${i}번째 블록 ${j}번째 사진 위 글자`, label.text);
       });
-    } else if (block.type === 'sequence') {
-      check(`${i}번째 블록 제목`, block.title?.text);
+    } else if (block.type === 'sequence' || block.type === 'blank') {
+      check(`${i}번째 블록 제목`, block.title?.text); // 빈 자리는 제목만 본다(안내 hint는 ✍ 안내가 아니다)
     }
   });
   return found;
@@ -42,4 +43,34 @@ export function findPlaceholders(story: Story): Placeholder[] {
 /** 저장 창과 MCP가 같은 문장을 쓴다. */
 export function placeholderSentence(n: number): string {
   return `아직 채우지 않은 안내 ${n}곳이 있습니다`;
+}
+
+/** 안내가 빈 연속 컷 자리의 이름. */
+const SEQUENCE_NAME = '연속 컷';
+
+/**
+ * 빈 자리를 부르는 이름(설계 6.6): 안내, 안내가 비었으면 배치 이름(사진 자리) 또는 "연속 컷".
+ * 편집 화면의 점선 칸, 저장 창, MCP의 save_image가 이 이름을 같이 쓴다.
+ */
+export function blankName(block: BlankBlock): string {
+  if (block.hint !== '') return block.hint;
+  return block.want === 'photos' ? LAYOUT_NAMES[block.layout] : SEQUENCE_NAME;
+}
+
+/** where: 사람이 찾아갈 자리("3번째 블록"), hint: 그 빈 자리의 안내(빈 글일 수 있다), name: 그 자리를 부르는 이름(blankName). */
+export type Blank = { where: string; hint: string; name: string };
+
+/** 이야기에서 아직 채우지 않은 빈 자리(설계 6.7)를 문서 순서로 찾는다. 번호는 1부터 센다. */
+export function findBlanks(story: Story): Blank[] {
+  return story.blocks.flatMap((b, bi) => (b.type === 'blank' ? [{ where: `${bi + 1}번째 블록`, hint: b.hint, name: blankName(b) }] : []));
+}
+
+/** 저장할 때 빠지는 빈 자리 하나의 줄: `자리: 이름`. 저장 창과 MCP가 같은 줄을 쓴다(설계 6.7). */
+export function blankLine(blank: Blank): string {
+  return `${blank.where}: ${blank.name}`;
+}
+
+/** 저장할 때 빠지는 빈 자리의 알림. 저장 창과 MCP가 같은 문장을 쓴다. */
+export function blankSentence(n: number): string {
+  return `채우지 않은 자리 ${n}곳은 저장할 때 빠집니다`;
 }

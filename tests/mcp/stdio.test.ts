@@ -22,7 +22,7 @@ it('stdio lists the tools and prints nothing else', async () => {
     await client.connect(transport);
     const tools = await client.listTools();
     expect(tools.tools.map((t) => t.name).sort()).toEqual([
-      'browse_dirs', 'edit_story', 'list_assets', 'list_folders', 'look_at_photo', 'look_at_photos',
+      'browse_dirs', 'edit_story', 'list_assets', 'list_folders', 'list_templates', 'look_at_photo', 'look_at_photos',
       'look_at_video', 'make_cuts', 'open_folder', 'preview_story', 'read_story', 'save_image', 'undo',
     ]);
     const prompts = await client.listPrompts();

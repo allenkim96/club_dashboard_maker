@@ -603,6 +603,37 @@ describe('toolbar on the paper', () => {
     expect(screen.queryByRole('toolbar')).toBeNull(); // 쓰는 동안에는 띠를 치운다
   });
 
+describe('빈 자리 고르기', () => {
+  const withBlanks: Story = {
+    version: 3, rev: 3, title: ACTIVITY, width: 1200, exports: [],
+    blocks: [
+      { id: 't1', type: 'text', paragraphs: ['첫 문단'] },
+      { id: 'x', type: 'blank', want: 'photos', layout: 'circles', hint: '조 편성' },
+      { id: 's', type: 'blank', want: 'sequence', hint: '회원별 스윙', title: { text: 'Theo : ✍ 한 줄 평', color: 'auto', size: 34 } },
+    ],
+  };
+
+  // 빈 사진 자리 x에는 배치·복제·제목 띠(tests/web/blankbar.test.tsx), 빈 연속 컷 자리 s에는 영상 고르기를 알리는 작은 띠. 둘 다 손잡이와 키로 옮기고 뺀다
+  test.each([['x', 1, '빈 사진 자리 도구'], ['s', 2, '연속 컷 자리 도구']] as const)('빈 자리 %s를 누르면 골라지고, 제 띠 하나가 뜨며 손잡이와 키로 옮기고 뺀다', async (blockId, index, bar) => {
+    const user = userEvent.setup();
+    const run = vi.fn(async (_cmd: Command) => {});
+    const onSelect = vi.fn();
+    const { rerender } = render(<StoryPane story={withBlanks} ctx={ctx} selected={null} onSelect={onSelect} run={run} />);
+    await user.click(document.querySelector(`section[data-block-id="${blockId}"] .blank-hint`) as HTMLElement);
+    expect(onSelect).toHaveBeenLastCalledWith({ blockId });
+
+    rerender(<StoryPane story={withBlanks} ctx={ctx} selected={{ blockId }} onSelect={onSelect} run={run} />);
+    expect(screen.queryAllByRole('toolbar').map((t) => t.getAttribute('aria-label'))).toEqual([bar]);
+    const handle = screen.getByRole('button', { name: `${index + 1}번째 블록, 끌어서 순서 바꾸기` });
+    expect(handle.getAttribute('aria-pressed')).toBe('true');
+    expect(handle.className).toContain('is-shown');
+    await user.keyboard('{Alt>}{ArrowUp}{/Alt}');
+    expect(run).toHaveBeenLastCalledWith({ type: 'moveBlock', blockId, to: index - 1 });
+    await user.keyboard('{Delete}');
+    expect(run).toHaveBeenLastCalledWith({ type: 'removeBlock', blockId });
+  });
+});
+
 describe('going to a block inserted off screen', () => {
   test('the stage itself is scrolled to the measured block; the clipped paper is never scrolled', async () => {
     const into = vi.fn();

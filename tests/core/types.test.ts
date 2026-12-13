@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { StorySchema, docVersion, emptyStory, type Story } from '../../src/core/types';
+import { LAYOUT_KINDS, NEW_LAYOUTS, StorySchema, docVersion, emptyStory, type LayoutKind, type Story } from '../../src/core/types';
 
 test('emptyStory validates', () => expect(StorySchema.parse(emptyStory('x')).width).toBe(1200));
 
@@ -31,7 +31,7 @@ test('accepts all block kinds', () => {
 });
 
 const boxItem = (patch: object = {}) => ({ id: 'i', src: { root: 'activity', path: 'a.jpg' }, focus: { x: 0.5, y: 0.5 }, labels: [], ...patch });
-const withItems = (version: 1 | 2, ...items: object[]): Story =>
+const withItems = (version: 1 | 2 | 3, ...items: object[]): Story =>
   ({ version, rev: 0, title: 't', width: 1200, exports: [], blocks: [{ id: 'p', type: 'photos', layout: 'row', items }] }) as unknown as Story;
 
 test('a photo may carry box, zoom and turn, and they survive parsing', () => {
@@ -41,7 +41,8 @@ test('a photo may carry box, zoom and turn, and they survive parsing', () => {
   const bad = (patch: object) => StorySchema.safeParse(withItems(2, boxItem(patch))).success;
   expect(bad({ turn: 45 })).toBe(false);
   expect(bad({ box: { x: 'a', y: 0, w: 1, h: 1 } })).toBe(false);
-  expect(StorySchema.safeParse({ ...story, version: 3 }).success).toBe(false);
+  expect(StorySchema.safeParse({ ...story, version: 3 }).success).toBe(true);
+  expect(StorySchema.safeParse({ ...story, version: 4 }).success).toBe(false);
 });
 
 test('docVersion is 2 when any photo has box, zoom or turn, else 1', () => {
@@ -51,4 +52,46 @@ test('docVersion is 2 when any photo has box, zoom or turn, else 1', () => {
   expect(docVersion(withItems(1, boxItem({ zoom: 2 })))).toBe(2);
   expect(docVersion(withItems(1, boxItem({ turn: 180 })))).toBe(2);
   expect(docVersion(withItems(2, boxItem()))).toBe(1);
+});
+
+/** 사진 n장(칸 없음)인 묶음 하나의 문서. */
+const bundleOf = (layout: LayoutKind, n: number, patch: object = {}): Story =>
+  ({ version: 1, rev: 0, title: 't', width: 1200, exports: [], blocks: [{ id: 'p', type: 'photos', layout, items: Array.from({ length: n }, (_, i) => boxItem({ id: `i${i}`, ...patch })) }] }) as unknown as Story;
+
+test.each([
+  ['5장 묶음', bundleOf('auto', 5)],
+  ['circles 묶음', bundleOf('circles', 3)],
+  ['5장 묶음에 칸이 있어도', bundleOf('row', 5, { box: { x: 0, y: 0, w: 80, h: 80 } })],
+])('docVersion 3: %s', (_name, story) => {
+  expect(docVersion(story)).toBe(3);
+  expect(StorySchema.safeParse(story).success).toBe(true);
+});
+
+test('빈 자리가 있으면 docVersion 3', () => {
+  const blank = (b: object): Story => ({ version: 1, rev: 0, title: 't', width: 1200, exports: [], blocks: [{ id: 'x', ...b }] }) as unknown as Story;
+  const photosSpot = blank({ type: 'blank', want: 'photos', layout: 'row', hint: '조 편성', title: { text: '✍ 제목', color: 'auto', size: 34 } });
+  const seqSpot = blank({ type: 'blank', want: 'sequence', hint: '' });
+  expect(docVersion(photosSpot)).toBe(3); // 옛 배치여도
+  expect(docVersion(seqSpot)).toBe(3);
+  expect(StorySchema.parse(photosSpot)).toEqual(photosSpot);
+  expect(StorySchema.parse(seqSpot)).toEqual(seqSpot);
+  // 회원마다는 틀에만 있다: 문서로 읽으면 버린다. 사진 자리는 배치가 있어야 하고 14종 가운데 하나다
+  expect(StorySchema.parse(blank({ type: 'blank', want: 'sequence', hint: '', perMember: true })).blocks[0]).toEqual({ id: 'x', type: 'blank', want: 'sequence', hint: '' });
+  expect(StorySchema.safeParse(blank({ type: 'blank', want: 'photos', hint: '' })).success).toBe(false);
+  expect(StorySchema.safeParse(blank({ type: 'blank', want: 'photos', layout: 'stack', hint: '' })).success).toBe(false);
+  expect(StorySchema.safeParse(blank({ type: 'blank', want: 'video', hint: '' })).success).toBe(false);
+});
+
+test('docVersion 3: every new layout, even with one photo', () => {
+  for (const kind of NEW_LAYOUTS) expect(docVersion(bundleOf(kind, 1)), kind).toBe(3);
+  expect(NEW_LAYOUTS.size).toBe(8);
+});
+
+test('옛 문서는 1·2 그대로', () => {
+  for (const kind of LAYOUT_KINDS.filter((k) => !NEW_LAYOUTS.has(k))) {
+    for (const n of [1, 4]) {
+      expect(docVersion(bundleOf(kind, n)), `${kind} ${n}`).toBe(1);
+      expect(docVersion(bundleOf(kind, n, { zoom: 2 })), `${kind} ${n} zoom`).toBe(2);
+    }
+  }
 });

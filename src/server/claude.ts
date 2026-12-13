@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { BATCH_LIMIT, BatchCommandSchema, runBatch } from '../core/batch';
 import { indexAssets } from '../core/assetIndex';
 import { RefusedError } from '../core/errors';
+import { readTemplate } from '../core/templateStore';
+import type { Template } from '../core/templates';
 import { shootStory } from '../core/export';
 import { thumbnail } from '../core/images';
 import { listAssets } from '../core/library';
@@ -61,7 +63,17 @@ export function claudeRoutes(app: FastifyInstance, deps: ClaudeRouteDeps): void 
       throw new RefusedError(400, `${i + 1}번째 명령의 형식이 올바르지 않습니다${where ? ` (${where})` : ''}`);
     });
     const assets = indexAssets(await listAssets(roots.activityDir));
-    const { story, created } = await deps.storeFor(roots).applyBatch(head, (cur) => runBatch(cur, cmds, assets, randomUUID));
+    // applyTemplate가 부른 틀만 읽는다. 없는 틀은 표에 넣지 않아 runBatch가 그 명령 번호로 거절한다.
+    const templates = new Map<string, Template>();
+    for (const c of cmds) {
+      if (c.type !== 'applyTemplate' || templates.has(c.template)) continue;
+      try {
+        templates.set(c.template, await readTemplate(c.template));
+      } catch (e) {
+        if (!(e instanceof RefusedError && e.status === 404)) throw e;
+      }
+    }
+    const { story, created } = await deps.storeFor(roots).applyBatch(head, (cur) => runBatch(cur, cmds, assets, randomUUID, templates));
     return { rev: story.rev, created };
   });
 

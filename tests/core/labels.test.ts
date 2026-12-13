@@ -11,6 +11,7 @@ const story: Story = {
     { id: 't', type: 'text', paragraphs: ['글'] },
     { id: 's', type: 'sequence', video: ref('v.mp4'), cuts: [], title: { text: '스윙', color: 'auto', size: 34 } },
     { id: 'g', type: 'gif', video: ref('v.mp4'), from: 0, to: 29, speed: 1, src: ref('등록/_도구/움짤/a.gif'), width: 1, height: 1, bytes: 1 },
+    { id: 'b', type: 'blank', want: 'photos', layout: 'circles', hint: '조 편성', title: { text: '✍ 제목', color: 'auto', size: 34 } },
     { id: 'l', type: 'logo' },
   ],
 };
@@ -21,7 +22,8 @@ test.each<[Command, string]>([
   [{ type: 'insertPhotos', at: 0, photos: [photo, photo, photo] }, '사진 3장 넣음'],
   [{ type: 'addPhotosToBlock', blockId: 'p', photos: [photo] }, '묶음에 사진 1장 더함'],
   [{ type: 'addPhotosToBlock', blockId: 'p', photos: [photo, photo] }, '묶음에 사진 2장 더함'],
-  [{ type: 'addPhotosToBlock', blockId: 'p', photos: [photo, photo, photo] }, '사진 3장 더함'], // 넘친 한 장은 새 묶음이 된다
+  [{ type: 'addPhotosToBlock', blockId: 'p', photos: Array(10).fill(photo) }, '묶음에 사진 10장 더함'], // 2 + 10 = 12장: 다 들어간다
+  [{ type: 'addPhotosToBlock', blockId: 'p', photos: Array(11).fill(photo) }, '사진 11장 더함'], // 넘친 한 장은 새 묶음이 된다
   [{ type: 'insertSequence', at: 0, video: ref('v.mp4'), cuts: [] }, '연속 컷 넣음'],
   [{ type: 'setSequenceCuts', blockId: 's', cuts: [] }, '연속 컷 바꿈'],
   [{ type: 'insertGif', at: 0, gif: { video: ref('v.mp4'), from: 0, to: 1, speed: 1, src: ref('x'), width: 1, height: 1, bytes: 1 } }, '움짤 넣음'],
@@ -66,6 +68,13 @@ test.each<[Command, string]>([
   [{ type: 'duplicateBlock', blockId: 's' }, '연속 컷 복제함'],
   [{ type: 'duplicateBlock', blockId: 'g' }, '움짤 복제함'],
   [{ type: 'duplicateBlock', blockId: 'nope' }, '고침'],
+  [{ type: 'removeBlock', blockId: 'b' }, '빈 자리 지움'],
+  [{ type: 'duplicateBlock', blockId: 'b' }, '빈 자리 복제함'],
+  [{ type: 'setTitle', blockId: 'b', title: overlay('조 편성') }, '제목 고침'],
+  [{ type: 'applyTemplate', at: 0, blocks: [{ type: 'text', paragraphs: ['글'] }], members: [] }, '틀로 시작함'],
+  [{ type: 'fillBlank', blockId: 'b', photos: [photo, photo, photo] }, '빈 자리에 사진 3장 넣음'],
+  [{ type: 'fillBlank', blockId: 'b', photos: Array(14).fill(photo) }, '빈 자리에 사진 14장 넣음'],
+  [{ type: 'fillBlank', blockId: 'b', sequence: { video: ref('v.mp4'), cuts: [] } }, '빈 자리에 연속 컷 넣음'],
   [{ type: 'tidyBlock', blockId: 'p' }, '빈틈 정리함'],
   [{ type: 'reorderPhoto', blockId: 'p', itemId: 'i', to: 1 }, '사진 순서 바꿈'],
   [{ type: 'swapPhotos', blockId: 'p', a: 'i', b: 'j' }, '사진 자리 맞바꿈'],

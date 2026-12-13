@@ -7,7 +7,8 @@ import type { AssetInfo } from '../../src/core/library';
 import type { AssetRef, Label, LayoutKind, PhotoItem, PhotosBlock, Story } from '../../src/core/types';
 import { assetKey, type RenderCtx } from '../../src/render/StoryView';
 import { barPosition, withMember } from '../../src/web/fields';
-import { Toolbar } from '../../src/web/Toolbar';
+import { NOTE_FREE, NOTE_TEMPLATE, portraitNote } from '../../src/web/LayoutPanel';
+import { AGAIN, Toolbar } from '../../src/web/Toolbar';
 import { StoryPane, type Selection } from '../../src/web/StoryPane';
 import { ctxOf, fakeLayout, photoAsset, renderPane } from '../helpers/weblayout';
 
@@ -47,9 +48,17 @@ function makeStory(opts: { layout?: LayoutKind; bundleTitle?: string; items?: Ph
 
 function renderBar(story: Story, selected: Selection, extra: { onSelect?: (s: Selection) => void; members?: string[] } = {}) {
   const run = vi.fn(async (_cmd: Command) => {});
-  const view = render(<Toolbar story={story} selected={selected} members={extra.members ?? MEMBERS} run={run} onSelect={extra.onSelect} assets={ctx.assets} />);
+  const view = render(
+    <Toolbar story={story} selected={selected} members={extra.members ?? MEMBERS} run={run} onSelect={extra.onSelect} assets={ctx.assets} urlFor={ctx.urlFor} />,
+  );
   return { run, ...view };
 }
+
+/** 사진 묶음 띠의 배치 단추와, 열린 배치 고르기 판 */
+const layoutButton = () => screen.getByRole('button', { name: '배치' });
+const layoutPanel = () => screen.getByRole('group', { name: '배치 고르기' });
+/** 판에서 배치 하나(작은 그림이든 이름 줄이든). 이름은 배치 이름으로 시작한다. */
+const pickIn = (name: string) => within(layoutPanel()).getByRole('button', { name: new RegExp(`^${name.replace(/[+]/g, '\\+')}`) });
 
 afterEach(cleanup);
 
@@ -87,8 +96,6 @@ describe('Toolbar', () => {
     expect(screen.getByText('설정에서 회원 이름을 넣으면 여기에서 골라 붙입니다.')).toBeTruthy();
   });
 
-  const NAMES = ['자동으로 자리 다시 잡기', '한 줄로 자리 다시 잡기', '쌓기로 자리 다시 잡기', '큰 사진+아래로 자리 다시 잡기', '격자로 자리 다시 잡기', '절반으로 자리 다시 잡기'];
-  const AGAIN = '자리를 다시 잡았습니다. 되돌리려면 Ctrl+Z';
   /** 직접 놓은 묶음: 사진마다 box가 있다(문서 버전 2) */
   const freeStory = (layout: LayoutKind, boxes: Array<{ x: number; y: number; w: number; h: number }>): Story => {
     const story = { ...makeStory({ layout }), version: 2 as const };
@@ -98,31 +105,39 @@ describe('Toolbar', () => {
   const SIDE_BY_SIDE = [{ x: 0, y: 0, w: 600, h: 400 }, { x: 600, y: 0, w: 600, h: 400 }];
   const GAPPED = [{ x: 0, y: 0, w: 400, h: 300 }, { x: 600, y: 100, w: 400, h: 300 }];
 
-  test('six template buttons in order send setLayout; none looks pressed', async () => {
+  test('배치 opens the layout panel; picking another layout sends setLayout and closes it', async () => {
     const user = userEvent.setup();
     const { run } = renderBar(makeStory({ layout: 'row' }), { blockId: 'p1' });
     expect(screen.getByRole('toolbar', { name: '사진 묶음 도구' })).toBeTruthy();
-    expect(screen.queryByRole('group', { name: '배치' })).toBeNull();
-    const group = screen.getByRole('group', { name: '자리 다시 잡기' });
-    const buttons = within(group).getAllByRole('button');
-    expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(NAMES);
-    for (const b of buttons) {
-      expect(b.hasAttribute('aria-pressed')).toBe(false);
-      expect(b.hasAttribute('data-resolved')).toBe(false);
-    }
-    // 템플릿 묶음에서 다른 템플릿은 보내고, 지금과 같은 템플릿은 보내지 않는다.
-    await user.click(within(group).getByRole('button', { name: '격자로 자리 다시 잡기' }));
-    expect(run).toHaveBeenCalledWith({ type: 'setLayout', blockId: 'p1', layout: 'grid' });
-    await user.click(within(group).getByRole('button', { name: '한 줄로 자리 다시 잡기' }));
-    expect(run).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('group', { name: '배치 고르기' })).toBeNull();
+    expect(layoutButton().getAttribute('aria-expanded')).toBe('false');
+    await user.click(layoutButton());
+    expect(layoutButton().getAttribute('aria-expanded')).toBe('true');
+    expect(layoutButton().getAttribute('aria-controls')).toBe(layoutPanel().id);
+    // 템플릿 묶음: 지금 배치가 눌려 있고 초점이 거기 있다
+    expect(pickIn('한 줄').getAttribute('aria-pressed')).toBe('true');
+    expect(document.activeElement).toBe(pickIn('한 줄'));
+    expect(within(layoutPanel()).getByText(NOTE_TEMPLATE)).toBeTruthy();
+    // 지금과 같은 템플릿은 보내지 않고 판만 닫는다
+    await user.click(pickIn('한 줄'));
+    expect(run).not.toHaveBeenCalled();
+    expect(screen.queryByRole('group', { name: '배치 고르기' })).toBeNull();
+    await user.click(layoutButton());
+    await user.click(pickIn('큰 사진+아래'));
+    expect(run).toHaveBeenCalledWith({ type: 'setLayout', blockId: 'p1', layout: 'bigTop' });
+    expect(screen.queryByRole('group', { name: '배치 고르기' })).toBeNull();
+    expect(document.activeElement).toBe(layoutButton());
     expect(screen.queryByText(AGAIN)).toBeNull(); // 템플릿 묶음에는 알림이 없다
     cleanup();
 
-    // 직접 놓은 묶음에서는 같은 템플릿도 보내고, 띠에 4초 동안 알린다.
+    // 직접 놓은 묶음: 아무것도 눌려 있지 않고, 같은 템플릿도 보내고, 띠에 4초 동안 알린다.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const free = renderBar(freeStory('row', SIDE_BY_SIDE), { blockId: 'p1' });
-      fireEvent.click(screen.getByRole('button', { name: '한 줄로 자리 다시 잡기' }));
+      fireEvent.click(layoutButton());
+      expect(within(layoutPanel()).getAllByRole('button').filter((b) => b.getAttribute('aria-pressed') === 'true')).toHaveLength(0);
+      expect(within(layoutPanel()).getByText(NOTE_FREE)).toBeTruthy();
+      fireEvent.click(pickIn('한 줄'));
       expect(free.run).toHaveBeenCalledWith({ type: 'setLayout', blockId: 'p1', layout: 'row' });
       const note = screen.getByText(AGAIN);
       expect(note.getAttribute('role')).toBe('status');
@@ -133,6 +148,56 @@ describe('Toolbar', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test('the panel draws the layouts that fit the bundle from its own photos and lists the rest by name', async () => {
+    const user = userEvent.setup();
+    renderBar(makeStory(), { blockId: 'p1' }); // 가로 1 + 세로 1
+    await user.click(layoutButton());
+    const panel = within(layoutPanel());
+    expect(panel.getByText('사진 2장에 잘 맞는 배치')).toBeTruthy();
+    const drawn = [...layoutPanel().querySelectorAll('.pick')].map((b) => b.querySelector('.pick-name')!.textContent);
+    expect(drawn).toEqual(['자동', '한 줄', '쌓기', '큰 사진+아래', '큰 사진+옆', '속 사진', '파노라마 띠']);
+    const named = [...layoutPanel().querySelectorAll('.pick-chip')].map((b) => b.querySelector('.pick-name')!.textContent);
+    expect(named).toEqual(['격자', '절반', '가운데 큰 사진', '가지런한 줄', '벽돌 쌓기', '3열 격자', '동그라미 얼굴']);
+    // 작은 그림은 그 묶음의 사진으로: 그림마다 사진 두 장
+    const first = layoutPanel().querySelector('.pick')!;
+    expect([...first.querySelectorAll('img')].map((i) => i.getAttribute('src'))).toEqual(['/img/%EA%B0%80%EB%A1%9C.jpg', '/img/%EC%84%B8%EB%A1%9C.jpg']);
+    // 자동은 지금 무엇으로 풀리는지, 나머지는 맞는 장수
+    expect(pickIn('자동').querySelector('.pick-sub')!.textContent).toBe('지금은 한 줄');
+    expect(pickIn('격자').querySelector('.pick-sub')!.textContent).toBe('4~8장');
+    expect(pickIn('절반').querySelector('.pick-sub')!.textContent).toBe('1장');
+  });
+
+  test('Esc closes the layout panel without a command and gives focus back to 배치', async () => {
+    const user = userEvent.setup();
+    const { run } = renderBar(makeStory({ layout: 'grid' }), { blockId: 'p1' });
+    await user.click(layoutButton());
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('group', { name: '배치 고르기' })).toBeNull();
+    expect(document.activeElement).toBe(layoutButton());
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  test('파노라마 띠 says how many portrait photos keep only their middle band', async () => {
+    const user = userEvent.setup();
+    const { run } = renderBar(makeStory({ items: [item('i1', '가로.jpg'), item('i2', '세로.jpg'), item('i3', '세로.jpg')] }), { blockId: 'p1' });
+    await user.click(layoutButton());
+    await user.click(pickIn('파노라마 띠'));
+    expect(run).toHaveBeenCalledWith({ type: 'setLayout', blockId: 'p1', layout: 'panorama' });
+    expect(screen.getByText(portraitNote(2))).toBeTruthy();
+    cleanup();
+    // 가로 사진만이면 알리지 않는다
+    renderBar(makeStory({ items: [item('i1', '가로.jpg'), item('i2', '가로.jpg')] }), { blockId: 'p1' });
+    await user.click(layoutButton());
+    await user.click(pickIn('파노라마 띠'));
+    expect(screen.queryByText(/가운데 띠만/)).toBeNull();
+  });
+
+  test('a 동그라미 얼굴 bundle has no 빈틈 정리', () => {
+    renderBar(makeStory({ layout: 'circles' }), { blockId: 'p1' });
+    expect(screen.queryByRole('button', { name: '빈틈 정리' })).toBeNull();
+    expect(screen.getByRole('button', { name: '복제' })).toBeTruthy();
   });
 
   test('the state text', () => {
@@ -164,7 +229,7 @@ describe('Toolbar', () => {
     const onSelect = vi.fn();
     renderBar(makeStory({ layout: 'grid' }), { blockId: 'p1', itemId: 'i2' }, { onSelect });
     expect(screen.getByRole('toolbar', { name: '사진 도구' })).toBeTruthy();
-    expect(screen.queryByRole('group', { name: '자리 다시 잡기' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '배치' })).toBeNull();
     expect(screen.queryByRole('button', { name: '묶음' })).toBeNull();
     await user.click(screen.getByRole('button', { name: '템플릿: 격자' }));
     expect(onSelect).toHaveBeenCalledWith({ blockId: 'p1' });
@@ -199,7 +264,8 @@ describe('Toolbar', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const view = renderBar(freeStory('row', SIDE_BY_SIDE), { blockId: 'p1' });
-      fireEvent.click(screen.getByRole('button', { name: '쌓기로 자리 다시 잡기' }));
+      fireEvent.click(layoutButton());
+      fireEvent.click(pickIn('쌓기'));
       expect(screen.getByText(AGAIN)).toBeTruthy();
       view.unmount();
       expect(vi.getTimerCount()).toBe(0);
@@ -212,14 +278,19 @@ describe('Toolbar', () => {
   test('on a free bundle the template button it last used still sends setLayout', async () => {
     const user = userEvent.setup();
     const { run } = renderBar(freeStory('row', SIDE_BY_SIDE), { blockId: 'p1' });
-    await user.click(within(screen.getByRole('group', { name: '자리 다시 잡기' })).getByRole('button', { name: '한 줄로 자리 다시 잡기' }));
+    await user.click(layoutButton());
+    await user.click(pickIn('한 줄'));
     expect(run).toHaveBeenCalledWith({ type: 'setLayout', blockId: 'p1', layout: 'row' });
   });
 
   // 설계 9.6이 풀린 배치의 점(data-resolved)과 눌린 표시를 없앴다. 이 시험의 옛 약속(점 하나)은 상태 글자가 맡는다.
-  test('auto layout shows what it resolved to in the state text, not as a marked button', () => {
+  test('auto layout shows what it resolved to in the state text, not as a marked button', async () => {
+    const user = userEvent.setup();
     renderBar(makeStory(), { blockId: 'p1' });
-    expect(within(screen.getByRole('group', { name: '자리 다시 잡기' })).getAllByRole('button').filter((b) => b.dataset.resolved === 'true')).toHaveLength(0);
+    expect(screen.getByRole('status').textContent).toMatch(/^템플릿: 자동 \(.+\)$/);
+    await user.click(layoutButton());
+    // 판에서는 자동만 눌려 있다(풀린 배치는 자동의 아래 글로만 알린다)
+    expect(within(layoutPanel()).getAllByRole('button').filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.querySelector('.pick-name')!.textContent)).toEqual(['자동']);
     expect(document.querySelector('[data-resolved]')).toBeNull();
     expect(screen.getByRole('status').textContent).toMatch(/^템플릿: 자동 \(.+\)$/);
   });
@@ -444,7 +515,7 @@ describe('Toolbar for a sequence block', () => {
     const { run } = renderBar(seqStory(), { blockId: 's1' });
     const bar = within(screen.getByRole('toolbar', { name: '연속 컷 도구' }));
     expect(bar.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['제목', '회원', '연속 컷 지우기']);
-    expect(screen.queryByRole('group', { name: '자리 다시 잡기' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '배치' })).toBeNull();
     expect(screen.queryByRole('button', { name: '글자 추가' })).toBeNull();
     expect(screen.queryByRole('button', { name: /^(템플릿: |직접 놓음)/ })).toBeNull();
     await user.click(bar.getByRole('button', { name: '연속 컷 지우기' }));

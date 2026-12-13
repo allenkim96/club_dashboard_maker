@@ -218,6 +218,23 @@ describe('history, versions and work files (contract: docs/superpowers/specs/202
     ]);
   });
 
+  test('template calls hit the template routes with the right method and body', async () => {
+    const summary = { id: 'abcdefghij12', name: '봄 모임', builtIn: false, savedAt: '2026-12-13T00:00:00.000Z', outline: '글' };
+    const fetchFn = stubFetch(json(200, [summary]), json(200, { ...summary, blocks: [] }), json(200, summary), json(200, summary), json(200, { ok: true }));
+    await expect(api.templates()).resolves.toEqual([summary]);
+    await expect(api.template('abcdefghij12')).resolves.toEqual({ ...summary, blocks: [] });
+    await expect(api.saveTemplate(ACTIVITY, { name: '봄 모임', keepText: false })).resolves.toEqual(summary);
+    await expect(api.renameTemplate('abcdefghij12', '여름 모임')).resolves.toEqual(summary);
+    await expect(api.deleteTemplate('abcdefghij12')).resolves.toBeUndefined();
+    expect(fetchFn.mock.calls.map(([u, i]) => [u, i?.method ?? 'GET', i?.body === undefined ? undefined : JSON.parse(String(i.body))])).toEqual([
+      ['/api/templates', 'GET', undefined],
+      ['/api/templates/abcdefghij12', 'GET', undefined],
+      [`/api/activities/${ENCODED}/templates`, 'POST', { name: '봄 모임', keepText: false }],
+      ['/api/templates/abcdefghij12', 'PATCH', { name: '여름 모임' }],
+      ['/api/templates/abcdefghij12', 'DELETE', undefined],
+    ]);
+  });
+
   test('a server sentence that already says what to do is shown as it is, without a second todo', () => {
     expect(explain(new ApiError(503, '작업 기록을 읽지 못했습니다. 잠시 뒤 다시 시도하세요.'), '다시 해 보세요')).toBe('작업 기록을 읽지 못했습니다. 잠시 뒤 다시 시도하세요.');
     expect(explain(new ApiError(409, '같은 이름의 다른 파일이 있어 덮어쓰지 않았습니다. 다른 이름을 적어 주세요'), '다시 해 보세요'))

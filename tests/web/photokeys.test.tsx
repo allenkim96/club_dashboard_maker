@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { applyCommand } from '../../src/core/commands';
+import { applyCommand, MAX_PER_BLOCK } from '../../src/core/commands';
 import type { AssetInfo } from '../../src/core/library';
 import type { Label, PhotoItem, Story } from '../../src/core/types';
 import { SAY_DELAY_MS } from '../../src/web/StoryPane';
@@ -444,8 +444,10 @@ describe('Alt+ArrowLeft and Alt+ArrowRight reorder the selected photo', () => {
 
 describe('Alt+Shift+ArrowUp and Alt+Shift+ArrowDown move the selected photo to the next place', () => {
   // 설계 9.8: Alt+Shift+↑/↓는 다음 놓을 곳. 순서 키(Alt+←/→, Shift 없음)와 블록 옮기기(Alt+↑/↓)와 겹치지 않는다
-  const three = (): Story => storyOf(bundle('A', ['a', 'b', 'c'].map((id) => photoItem(id))), bundle('B', ['w', 'x', 'y', 'v'].map((id) => photoItem(id))), text);
-  const FULL = '사진 4장이 다 찬 묶음을 지나 새 묶음으로 옮겼습니다.';
+  /** 꽉 찬 묶음 B: MAX_PER_BLOCK장 */
+  const fullB = () => bundle('B', ['w', 'x', 'y', 'v', ...Array.from({ length: MAX_PER_BLOCK - 4 }, (_, i) => `f${i}`)].map((id) => photoItem(id)));
+  const three = (): Story => storyOf(bundle('A', ['a', 'b', 'c'].map((id) => photoItem(id))), fullB(), text);
+  const FULL = '사진 12장이 다 찬 묶음을 지나 새 묶음으로 옮겼습니다.';
 
   test('Alt+Shift+ArrowDown sends movePhoto to the next place and Alt+ArrowDown still moves the block', async () => {
     const { run } = renderPane(three(), { blockId: 'A', itemId: 'a' }, ctx);
@@ -490,7 +492,7 @@ describe('Alt+Shift+ArrowUp and Alt+Shift+ArrowDown move the selected photo to t
   });
 
   test('a refused move announces nothing', async () => {
-    const story = storyOf(bundle('A', [photoItem('a')]), bundle('B', ['w', 'x', 'y', 'v'].map((id) => photoItem(id))), text);
+    const story = storyOf(bundle('A', [photoItem('a')]), fullB(), text);
     const { run } = renderPane(story, { blockId: 'A', itemId: 'a' }, ctx);
     run.mockResolvedValue(false);
     key('ArrowDown', { altKey: true, shiftKey: true });

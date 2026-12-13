@@ -1,4 +1,5 @@
 import { MAX_PER_BLOCK } from './commands';
+import { LAYOUT_NAMES } from './layout';
 import type { LayoutKind, Overlay, Story } from './types';
 
 /**
@@ -13,11 +14,8 @@ export const IMPORT_LABEL = '작업 파일 불러옴';
 type AnyCommand = { type: string } & Record<string, unknown>;
 type Namer = string | ((cmd: AnyCommand, before: Story) => string);
 
-const LAYOUT_NAMES: Record<LayoutKind, string> = {
-  row: '한 줄', column: '쌓기', bigTop: '큰 사진+아래', grid: '격자', half: '절반', auto: '자동',
-};
 const BLOCK_NAMES: Record<string, string> = {
-  photos: '사진 묶음', text: '글', sequence: '연속 컷', gif: '움짤', logo: '로고',
+  photos: '사진 묶음', text: '글', sequence: '연속 컷', gif: '움짤', logo: '로고', blank: '빈 자리',
 };
 
 const count = (v: unknown) => (Array.isArray(v) ? v.length : 0);
@@ -40,7 +38,7 @@ function titleLabel(cmd: AnyCommand, before: Story): string {
   if (!title || typeof title.text !== 'string' || title.text.trim() === '') return '제목 지움';
   const block = blockOf(before, cmd.blockId);
   let had = false;
-  if (block && (block.type === 'photos' || block.type === 'sequence')) {
+  if (block && (block.type === 'photos' || block.type === 'sequence' || block.type === 'blank')) {
     if (cmd.itemId === undefined) had = block.title !== undefined;
     else if (block.type === 'photos') had = block.items.find((it) => it.id === cmd.itemId)?.title !== undefined;
   }
@@ -96,6 +94,9 @@ const LABELS: Record<string, Namer> = {
     const to = cmd.to as { blockId?: unknown } | undefined;
     return to && to.blockId !== undefined ? '사진을 다른 묶음으로 옮김' : '사진을 새 묶음으로 옮김';
   },
+  applyTemplate: '틀로 시작함',
+  // 사진 자리는 넣은 장수까지(넘친 사진도 같은 일에서 바로 아래 새 묶음이 된다), 연속 컷 자리는 그대로
+  fillBlank: (cmd) => (cmd.photos !== undefined ? `빈 자리에 사진 ${count(cmd.photos)}장 넣음` : '빈 자리에 연속 컷 넣음'),
 };
 
 export function commandLabel(before: Story, cmd: { type: string; [key: string]: unknown }): string {

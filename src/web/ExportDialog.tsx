@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { Story } from '../core/types';
 import { assetKey, StoryView, type RenderCtx } from '../render/StoryView';
-import { placeholderSentence } from '../core/placeholders';
+import { blankLine, blankSentence, placeholderSentence } from '../core/placeholders';
 import { api, ApiError, type ExportPlan, type ExportResult } from './api';
 import { Icon } from './Icon';
 import { formatBytes, piecesOf, saveLabel, unsavedIn } from './pieces';
@@ -29,7 +29,7 @@ const isTokenGone = (e: unknown) => e instanceof ApiError && e.status === 400 &&
 const kindOfFile = (f: string) => (/\.gif$/i.test(f) ? '움짤' : '이미지');
 /** 이름을 늘어놓는 가장 많은 수. 더 있으면 "외 N개". */
 const STALE_SHOWN = 5;
-/** 채우지 않은 안내를 늘어놓는 가장 많은 수. 더 있으면 "외 N곳". */
+/** 채우지 않은 안내(와 빈 자리)를 늘어놓는 가장 많은 수. 더 있으면 "외 N곳". */
 const PLACEHOLDERS_SHOWN = 5;
 
 /** 예전에 도구가 저장했고 아직 폴더에 남은 파일을 알리는 한 문장. 없으면 null. */
@@ -69,7 +69,10 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
   const [maxHeight, setMaxHeight] = useState(DEFAULT_MAX_HEIGHT);
   const [files, setFiles] = useState<string[]>([]);
   const [stale, setStale] = useState<string[]>([]);
-  const shown = props.story;
+  // 저장될 모습: 빈 자리는 저장할 때 빠지므로(설계 6.3) 미리 보기에도 그리지 않는다.
+  const shown = useMemo(() => (props.story.blocks.some((b) => b.type === 'blank')
+    ? { ...props.story, blocks: props.story.blocks.filter((b) => b.type !== 'blank') }
+    : props.story), [props.story]);
   const hasGif = shown.blocks.some((b) => b.type === 'gif');
   const onScreen = useMemo(() => piecesOf(shown.blocks, unsavedIn(props.ctx)), [shown, props.ctx]);
   // 준비가 끝나면 이름과 미리 보기는 서버가 실제로 쓸 파일을 따른다(읽지 못한 움짤은 빠진다).
@@ -124,6 +127,8 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
   }, [phase]);
 
   const placeholders = plan?.placeholders ?? [];
+  // 저장할 때 빠지는 빈 자리의 줄(설계 6.7): 준비한 문서에서 core가 만든 이름 그대로(MCP의 save_image와 같은 줄)
+  const blanks = useMemo(() => (plan?.blanks ?? []).map(blankLine), [plan]);
   const validHeight = /^\d+$/.test(maxHeight) && Number(maxHeight) > 0;
   const saving = phase === 'saving';
 
@@ -282,6 +287,15 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
               <ul className="export-files" aria-label="읽지 못한 움짤">
                 {plan.missingGifs.map((name, i) => <li key={`${i}-${name}`}>{name}</li>)}
               </ul>
+            </div>
+          )}
+          {blanks.length > 0 && (
+            <div className="export-missing export-placeholders export-blanks">
+              <p className="export-missing-title">{blankSentence(blanks.length)}</p>
+              <ul className="export-files" aria-label="채우지 않은 자리">
+                {blanks.slice(0, PLACEHOLDERS_SHOWN).map((line, i) => <li key={`${i}-${line}`}>{line}</li>)}
+              </ul>
+              {blanks.length > PLACEHOLDERS_SHOWN && <p className="export-note">{`외 ${blanks.length - PLACEHOLDERS_SHOWN}곳`}</p>}
             </div>
           )}
           {placeholders.length > 0 && (

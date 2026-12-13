@@ -209,6 +209,13 @@ describe('place: placeBelow, readingOrder, resolvedLayout', () => {
     expect(resolvedLayout(turned, [1.5])).toBe('half');
     expect(resolvedLayout(bundle('p', [photoItem('a')], 'grid'), [1.5])).toBe('grid');
   });
+
+  test('resolvedLayout은 모자라거나 넘치면 실제로 그려지는 배치를 돌려준다', () => {
+    const four = bundle('p', ['a', 'b', 'c', 'd'].map((k) => photoItem(k)), 'inset');
+    expect(resolvedLayout(four, [1.5, 1.5, 1.5, 1.5])).toBe('bigTop');
+    const three = bundle('p', ['a', 'b', 'c'].map((k) => photoItem(k)), 'inset');
+    expect(resolvedLayout(three, [1.5, 1.5, 1.5])).toBe('inset');
+  });
 });
 
 describe('place: tidy and reorder', () => {
@@ -607,5 +614,82 @@ describe('sameBox and heightLimit', () => {
     expect(heightLimit(0)).toBe(MAX_BUNDLE_HEIGHT);
     expect(heightLimit(MAX_BUNDLE_HEIGHT)).toBe(MAX_BUNDLE_HEIGHT);
     expect(heightLimit(MAX_BUNDLE_HEIGHT + 500)).toBe(MAX_BUNDLE_HEIGHT + 500);
+  });
+});
+
+describe('place: floating (framed) photos (설계 5.4)', () => {
+  const base = { x: 0, y: 0, w: 1200, h: 800 };
+  const small = { x: 788, y: 268, w: 360, h: 480 };
+
+  test('떠 있는 칸은 밀리지 않고 남을 밀지 않는다', () => {
+    expect(repairBoxes([base, small], 1200, [false, true])).toEqual([base, small]);
+    expect(repairBoxes([base, small], 1200)[1]!.y).toBe(800); // 표가 없으면 지금처럼
+    expect(repairBoxes([small, base], 1200, [true, false])).toEqual([small, base]); // 앞에 있어도 남을 밀지 않는다
+  });
+
+  test('a floating box is still rounded and kept inside the width', () =>
+    expect(repairBoxes([B(1000.4, -3, 400, 300.6), B(0, 0, 400, 300)], 1200, [true, false])).toEqual([B(800, 0, 400, 301), B(0, 0, 400, 300)]));
+
+  test('two plain boxes still push each other when a floating one is between them', () =>
+    expect(repairBoxes([B(0, 0, 600, 400), B(100, 100, 200, 200), B(300, 200, 600, 400)], 1200, [false, true, false]))
+      .toEqual([B(0, 0, 600, 400), B(100, 100, 200, 200), B(300, 400, 600, 400)]));
+
+  test('freezeRects keeps a template inset where it is drawn', () => {
+    const drawn = computeLayout([1.5, 0.75, 0.75], 'inset', 1200);
+    expect(drawn.rects).toEqual([base, small, B(52, 268, 360, 480)]);
+    expect(freezeRects(drawn, 1200, [false, true, true])).toEqual(drawn.rects);
+    expect(freezeRects(drawn, 1200)[1]!.y).toBe(800);
+  });
+
+  test('빈틈 정리는 떠 있는 칸을 그대로 둔다', () => {
+    // 바탕을 y 100에 두고 tidy → 바탕 y 0, 떠 있는 칸은 제자리
+    const boxes = [B(0, 100, 1200, 800), B(788, 368, 360, 480), B(52, 368, 360, 480)];
+    expect(tidyBoxes(boxes, 1200, [false, true, true])).toEqual([B(0, 0, 1200, 800), B(788, 368, 360, 480), B(52, 368, 360, 480)]);
+  });
+
+  test('tidyBoxes does not stop a plain box at a floating one', () => {
+    const boxes = [B(0, 0, 400, 300), B(0, 300, 400, 200), B(0, 600, 400, 300)];
+    expect(tidyBoxes(boxes, 1200)).toEqual([B(0, 0, 400, 300), B(0, 300, 400, 200), B(0, 500, 400, 300)]);
+    expect(tidyBoxes(boxes, 1200, [false, true, false])).toEqual([B(0, 0, 400, 300), B(0, 300, 400, 200), B(0, 300, 400, 300)]);
+  });
+
+  test('placeBelow takes the floating table: the framed photo stays and the new photos land below the bundle', () => {
+    expect(placeBelow([base, small], [1.5], 1200, { floating: [false, true] })).toEqual([B(0, 800, 1200, 800)]);
+    expect(placeBelow([base, small], [1.5], 1200)).toEqual([B(0, 1280, 1200, 800)]); // 표가 없으면 지금처럼
+  });
+
+  test('직접 놓은 circles에 더하면 첫 카드와 같은 크기, 24 아래부터', () => {
+    const boxes = placeBelow([{ x: 0, y: 24, w: 238, h: 322 }], [1.5, 0.75], 1200, { card: 238 });
+    expect(boxes.every((b) => b.w === 238 && b.h === 322)).toBe(true);
+    expect(boxes[0]!.y).toBe(24 + 322 + 24);
+  });
+
+  test('cards: four to a row at most, every row centred, 56 apart, rows 24 apart', () => {
+    // 5장 = 3·2. 3장 줄의 폭 3·238 + 2·56 = 826 → x 187, 2장 줄 532 → x 334
+    expect(placeBelow([B(40, 24, 238, 322)], [1, 1, 1, 1, 1], 1200, { card: 238 })).toEqual([
+      B(187, 370, 238, 322), B(481, 370, 238, 322), B(775, 370, 238, 322), B(334, 716, 238, 322), B(628, 716, 238, 322),
+    ]);
+  });
+
+  test('cards: a card too wide for four in a row takes as many as fit, and the sizes scale with the width', () => {
+    // 340은 한 줄에 셋까지(3·340 + 2·56 = 1132): 4장 = 2·2
+    expect(placeBelow([B(430, 24, 340, 424)], [1, 1, 1, 1], 1200, { card: 340 })).toEqual([
+      B(232, 472, 340, 424), B(628, 472, 340, 424), B(232, 920, 340, 424), B(628, 920, 340, 424),
+    ]);
+    // 폭 600: 카드 높이 card + 42, 아래 12부터, 칸 사이 28
+    expect(placeBelow([B(20, 12, 119, 161)], [1, 1], 600, { card: 119 })).toEqual([B(167, 185, 119, 161), B(314, 185, 119, 161)]);
+  });
+
+  test('bundleGeometry and bundleBoxes leave the framed photos of a free inset where they are', () => {
+    const free = freeBundle('p', { a: base, b: small, c: B(52, 268, 360, 480) }, 'inset');
+    expect(bundleGeometry(free, [1.5, 0.75, 0.75], 1200)).toEqual({ height: 800, rects: [base, small, B(52, 268, 360, 480)] });
+    expect(bundleBoxes(free, [], 1200)).toEqual([base, small, B(52, 268, 360, 480)]);
+    const row = freeBundle('p', { a: base, b: small, c: B(52, 268, 360, 480) }, 'row'); // 같은 칸이라도 떠 있지 않으면 밀린다
+    expect(bundleBoxes(row, [], 1200)[1]!.y).toBe(800);
+  });
+
+  test('bundleBoxes of a template inset freezes it where it is drawn', () => {
+    const tpl = bundle('p', [photoItem('a'), photoItem('b'), photoItem('c')], 'inset');
+    expect(bundleBoxes(tpl, [1.5, 0.75, 0.75], 1200)).toEqual(computeLayout([1.5, 0.75, 0.75], 'inset', 1200).rects);
   });
 });
