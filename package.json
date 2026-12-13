@@ -8,7 +8,8 @@
     "typecheck": "tsc --noEmit",
     "start": "npm run build:web && tsx src/server/main.ts",
     "dev": "tsx watch src/server/main.ts",
-    "build:web": "vite build"
+    "build:web": "vite build",
+    "mcp": "node bin/mcp.mjs"
   },
   "dependencies": {
     "@fastify/static": "^11.0.0",
