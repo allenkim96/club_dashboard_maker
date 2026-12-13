@@ -37,6 +37,8 @@ export function AssetPane(props: {
   clearKey?: number;
   /** "묶음으로 넣기", "이야기 끝에 넣기": 이 사진들을 이야기 끝에 넣는다. */
   onInsert?(refs: AssetRef[]): void;
+  /** 고른 사진을 넣는 단추의 글. 없으면 "이야기 끝에 넣기"(빈 사진 자리를 고른 동안은 편집 화면이 "이 자리에 넣기"를 준다). */
+  insertLabel?: string;
   /** 영상 칸을 누르면(Enter·Space 포함) 그 영상의 필름 띠를 연다. */
   onOpenVideo?(video: AssetInfo): void;
   /** 있으면 사진 한 장을 누르는 것이 고르기 대신 이것을 부른다(사진 바꾸기: 고르는 중). 영상 칸은 듣지 않는다. */
@@ -341,7 +343,7 @@ export function AssetPane(props: {
         <div className="asset-tray" role="group" aria-label="고른 사진">
           <p className="asset-tray-count num" aria-live="polite">{selectedCount}장 골랐습니다</p>
           <button type="button" className="btn btn-go asset-tray-add" disabled={!props.onInsert} onClick={() => props.onInsert?.(picked().map((a) => a.ref))}>
-            이야기 끝에 넣기
+            {props.insertLabel ?? '이야기 끝에 넣기'}
           </button>
           <button type="button" className="icon-btn" aria-label="고른 것 풀기" title="고른 것 풀기" onClick={() => setSelected(new Set())}>
             <Icon name="close" size={16} />

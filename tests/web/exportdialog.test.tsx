@@ -3,6 +3,7 @@ import { StrictMode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { blankSentence } from '../../src/core/placeholders';
 import type { Story } from '../../src/core/types';
 import { Editor } from '../../src/web/App';
 import { api, ApiError, type ExportPlan } from '../../src/web/api';
@@ -87,6 +88,45 @@ describe('ExportDialog', () => {
     expect(save.disabled).toBe(false);
     await user.click(save);
     expect(commit).toHaveBeenCalled();
+  });
+
+  test('저장 창: blankSentence와 자리 목록, 저장 단추는 켜져 있다', async () => {
+    const user = userEvent.setup();
+    const blanks: Story['blocks'] = [
+      { id: 'b1', type: 'blank', want: 'photos', layout: 'circles', hint: '조 편성' },
+      { id: 'b2', type: 'blank', want: 'photos', layout: 'grid3', hint: '' },
+      { id: 'b3', type: 'blank', want: 'sequence', hint: '' },
+      { id: 'b4', type: 'blank', want: 'sequence', hint: '마지막 홀' },
+      ...['b5', 'b6', 'b7'].map((id) => ({ id, type: 'blank' as const, want: 'photos' as const, layout: 'row' as const, hint: '' })),
+    ];
+    const story: Story = { ...STORY, blocks: [STORY.blocks[0]!, ...blanks] };
+    const found = blanks.map((b, i) => ({ where: `${i + 2}번째 블록`, hint: b.type === 'blank' ? b.hint : '' }));
+    vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan({ blanks: found, placeholders: [{ where: '1번째 블록 글', text: '✍ 글' }] }));
+    const commit = vi.spyOn(api, 'exportCommit').mockResolvedValue({ files: [`${OUT}\\a.png`], stale: [] });
+    render(<ExportDialog activity={ACTIVITY} story={story} ctx={CTX} onClose={vi.fn()} />);
+    await screen.findByText(blankSentence(7));
+    const list = screen.getByRole('list', { name: '채우지 않은 자리' });
+    // 안내가 비었으면 배치 이름(사진 자리) 또는 "연속 컷"을 쓴다(설계 6.6)
+    expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      '2번째 블록: 조 편성', '3번째 블록: 3열 격자', '4번째 블록: 연속 컷', '5번째 블록: 마지막 홀', '6번째 블록: 한 줄',
+    ]);
+    expect(screen.getByText('외 2곳')).toBeTruthy();
+    // ✍ 안내 알림과 같은 자리에 함께 뜬다
+    expect(screen.getByText('아직 채우지 않은 안내 1곳이 있습니다')).toBeTruthy();
+    // 저장될 모습에는 빈 자리가 없다(저장할 때 빠진다)
+    expect(document.querySelector('.export-preview .blank')).toBeNull();
+    expect(document.querySelector('.export-preview .text-block')).not.toBeNull();
+    const save = screen.getByRole('button', { name: '저장' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    await user.click(save);
+    expect(commit).toHaveBeenCalled();
+  });
+
+  test('shows no blank notice when there are none', async () => {
+    vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan({ blanks: [] }));
+    open();
+    await screen.findByRole('button', { name: '저장' });
+    expect(screen.queryByText(/채우지 않은 자리/)).toBeNull();
   });
 
   test('shows no placeholder notice when there are none', async () => {

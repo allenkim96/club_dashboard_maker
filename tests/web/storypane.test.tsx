@@ -613,7 +613,8 @@ describe('빈 자리 고르기', () => {
     ],
   };
 
-  test.each([['x', 1], ['s', 2]] as const)('빈 자리 %s를 누르면 골라지고, 도구 띠 없이 손잡이와 키로 옮기고 뺀다', async (blockId, index) => {
+  // 사진 묶음의 도구 띠는 빈 자리를 모른다. 빈 연속 컷 자리에는 영상 고르기를 알리는 작은 띠만 뜬다(빈 사진 자리의 띠는 UI 세션의 몫)
+  test.each([['x', 1, null], ['s', 2, '연속 컷 자리 도구']] as const)('빈 자리 %s를 누르면 골라지고, 도구 띠 없이 손잡이와 키로 옮기고 뺀다', async (blockId, index, bar) => {
     const user = userEvent.setup();
     const run = vi.fn(async (_cmd: Command) => {});
     const onSelect = vi.fn();
@@ -622,7 +623,7 @@ describe('빈 자리 고르기', () => {
     expect(onSelect).toHaveBeenLastCalledWith({ blockId });
 
     rerender(<StoryPane story={withBlanks} ctx={ctx} selected={{ blockId }} onSelect={onSelect} run={run} />);
-    expect(screen.queryByRole('toolbar')).toBeNull();
+    expect(screen.queryAllByRole('toolbar').map((t) => t.getAttribute('aria-label'))).toEqual(bar === null ? [] : [bar]);
     const handle = screen.getByRole('button', { name: `${index + 1}번째 블록, 끌어서 순서 바꾸기` });
     expect(handle.getAttribute('aria-pressed')).toBe('true');
     expect(handle.className).toContain('is-shown');

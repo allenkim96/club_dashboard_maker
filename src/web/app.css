@@ -937,6 +937,16 @@ ol {
   opacity: 0.4;
   cursor: not-allowed;
 }
+/* 빈 연속 컷 자리를 고른 동안(.is-picking-video, 설계 6.5): 같은 파란 머리 밑줄, 누르면 그 자리를 채울 영상에 파란 테. 사진은 흐리지 않는다(그대로 고르고 끈다) */
+.assets.is-picking-video .pane-head {
+  box-shadow: inset 0 -2px 0 var(--pick);
+}
+.assets.is-picking-video .asset-video {
+  box-shadow: 0 0 0 2px var(--pick);
+}
+.assets.is-picking-video .asset-video:hover {
+  box-shadow: 0 0 0 2px var(--pick), var(--shadow-float);
+}
 /* 고른 사진: 파란 테두리(안쪽), 체크가 톡 튀어나온다 */
 .asset-photo[aria-pressed='true'] {
   box-shadow: inset 0 0 0 2px var(--pick), 0 0 0 2px var(--pick);
@@ -1897,6 +1907,33 @@ ol {
   color: var(--text);
   box-shadow: var(--shadow-float);
 }
+
+/*
+ * 빈 자리(설계 6.5): 저장될 이미지에는 없는 점선 칸(src/render/story.css). 편집 화면에서만 놓을 곳의 파랑을 입힌다.
+ * 자료를 끄는 동안 그것을 받는 자리(.is-fillable: 사진 자리는 사진, 연속 컷 자리는 영상)와 영상을 기다리는 고른 연속 컷 자리(.is-waiting)는
+ * 점선과 "끌어 놓으세요" 글이 파래진다. 포인터 아래의 자리(.is-filling)는 사진 묶음의 놓을 곳 틀과 같은 옅은 파랑이 깔리고,
+ * "이 자리에 넣기"(.mark-fill)가 칸 위 가운데에 걸친다: 칸 안의 안내와 배치 이름을 가리지 않는다.
+ */
+.paper .blank .blank-box {
+  transition: border-color var(--t-fast) ease, background-color var(--t-fast) ease, color var(--t-fast) ease;
+}
+.paper .blank.is-fillable .blank-box,
+.paper .blank.is-waiting .blank-box {
+  border-color: var(--pick);
+  color: var(--pick);
+}
+.paper .blank.is-filling .blank-box {
+  background: var(--pick-wash);
+}
+.mark-fill {
+  animation: fade-in var(--t-fast) ease both;
+}
+.mark-fill .mark-note {
+  top: 0;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 2px var(--paper);
+}
 @media (prefers-reduced-motion: reduce) {
   /* 작은 사진은 기울지 않는다(자리를 움직이는 모습은 StoryPane이 그리지 않는다) */
   .drag-ghost {
@@ -2473,6 +2510,10 @@ ol {
 }
 .export-placeholders .export-missing-title {
   color: var(--text);
+}
+/* 저장할 때 빠지는 빈 자리: 편집 화면의 점선 칸처럼 점선 테 */
+.export-blanks {
+  border-style: dashed;
 }
 .export-done {
   display: grid;

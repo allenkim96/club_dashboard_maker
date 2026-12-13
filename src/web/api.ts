@@ -1,7 +1,7 @@
 import type { Command } from '../core/commands';
 import type { GifFile, GifSpeed } from '../core/gifRules';
 import type { AssetInfo } from '../core/library';
-import type { Placeholder } from '../core/placeholders';
+import type { Blank, Placeholder } from '../core/placeholders';
 import type { Template } from '../core/templates';
 import type { TemplateSummary } from '../core/templateStore';
 import type { AssetRef, Story } from '../core/types';
@@ -34,6 +34,8 @@ export type ExportPlan = {
   missing: string[]; missingGifs: string[]; parts: PlanPart[];
   /** 아직 채우지 않은 ✍ 안내. 저장을 막지 않고 알리기만 한다. */
   placeholders?: Placeholder[];
+  /** 아직 채우지 않은 빈 자리(설계 6.7). 저장할 때 빠진다. 저장을 막지 않고 알리기만 한다. */
+  blanks?: Blank[];
 };
 export type ExportOptions = { format: 'png' | 'jpg'; maxHeight: number | null };
 

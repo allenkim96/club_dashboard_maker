@@ -9,7 +9,7 @@ import type { Block, Label, PhotoItem, Story } from '../../src/core/types';
 import { api } from '../../src/web/api';
 import { Editor } from '../../src/web/App';
 import { flyPhoto } from '../../src/web/motion';
-import { DRAG_PX, LEAVE_PX, SNAP_PX, dragMaxY, dragZone, dropFor, nextPlace, swapMate, type DropTarget } from '../../src/web/photoDrag';
+import { DRAG_PX, LEAVE_PX, SNAP_PX, dragMaxY, dragZone, dropFor, nextPlace, swapMate, type MoveTarget } from '../../src/web/photoDrag';
 import { B, bundle, ids, photoItem, ref, storyOf } from '../helpers/bundles';
 import { ctxOf, fakeLayout, fig, photoAsset, pull, renderPane } from '../helpers/weblayout';
 
@@ -835,7 +835,7 @@ describe('drag-out rules', () => {
       for (const b of s.blocks) {
         if (b.type !== 'photos') continue;
         for (const it of b.items) {
-          const targets: DropTarget[] = [
+          const targets: MoveTarget[] = [
             ...editable.map((d) => ({ kind: 'block' as const, blockId: d.id })),
             ...Array.from({ length: editable.length + 1 }, (_, index) => ({ kind: 'slot' as const, index })),
           ];
@@ -1032,6 +1032,24 @@ describe('dragging a photo out of its bundle (설계 9.2)', () => {
     expect(run).toHaveBeenCalledWith({
       type: 'setItemBox', blockId: 'p1', itemId: 'b', box: { x: 0, y: 800, w: 400, h: 800 }, aspects: { a: 0.5, b: 0.5, c: 0.5 },
     });
+    await settle();
+  });
+
+  test('a blank place is not where a photo of the story goes (설계 6.5): over a photo blank it is the nearer boundary, a new bundle', async () => {
+    unstack = stackLayout(1);
+    // p1 y 0~800, 빈 사진 자리 k1 800~900(글 블록처럼 TEXT_H), t1 900~1000
+    const story = storyOf(bundle('p1', [half('a'), half('b'), half('c')], 'row'), { id: 'k1', type: 'blank', want: 'photos', layout: 'grid', hint: '' }, text('t1'));
+    const { run } = renderPane(story, null, ctx);
+    pull(fig('b'), [500, 100], [[500, 50], [500, -100], [500, 870]], { up: false });
+    // 채우기 표시도 "이 묶음으로 옮기기"도 없고, 빈 자리 아래 경계에 새 묶음의 선이 뜬다
+    expect(document.querySelector('.mark-fill')).toBeNull();
+    expect(moveMark()).toBeNull();
+    expect(sectionOf('k1').classList.contains('is-filling')).toBe(false);
+    expect(lineNote()).toBe('여기에 새 묶음으로');
+    up(fig('b'), 500, 870);
+    fireEvent.click(fig('b'));
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith({ type: 'movePhoto', blockId: 'p1', itemId: 'b', to: { at: 2 }, aspect: 0.5 });
     await settle();
   });
 
