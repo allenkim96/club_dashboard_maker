@@ -378,6 +378,25 @@ it('save_image reports blanks that are left out', async () => {
   for (const b of blanks) if (b.type === 'blank') expect(r.text).toContain(`: ${b.hint}`);
 });
 
+it('save_image names a blank with an empty hint the way the screen does (설계 6.6, 6.7)', async () => {
+  const c = await up();
+  // 사용자 틀의 사진 자리처럼 안내가 빈 자리. 저장할 글이 하나는 있어야 저장된다.
+  const res = await human(c, {
+    type: 'applyTemplate', at: 0, members: [],
+    blocks: [
+      { type: 'text', paragraphs: ['저장될 글'] },
+      { type: 'blank', want: 'photos', layout: 'grid3', hint: '' },
+      { type: 'blank', want: 'sequence', hint: '' },
+    ],
+  });
+  expect(res.status).toBe(200);
+  const r = await call(c, 'save_image', { folder: c.folder });
+  expect(r.isError, r.text).toBe(false);
+  const lines = r.text.split('\n');
+  expect(lines.slice(lines.indexOf(blankSentence(2)))).toEqual([blankSentence(2), '2번째 블록: 3열 격자', '3번째 블록: 연속 컷']);
+  expect(lines.filter((l) => l.endsWith(': '))).toEqual([]);
+}, 60_000);
+
 it('the guide has the template flow and all layouts with fits', () => {
   for (const k of LAYOUT_KINDS) if (k !== 'auto') {
     expect(INSTRUCTIONS).toContain(`${k} ${LAYOUT_NAMES[k]}(${LAYOUT_FIT[k].min === LAYOUT_FIT[k].max ? LAYOUT_FIT[k].min : `${LAYOUT_FIT[k].min}~${LAYOUT_FIT[k].max}`}장)`);

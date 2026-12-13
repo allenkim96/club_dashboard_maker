@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { LAYOUT_NAMES } from '../core/layout';
-import type { BlankBlock, Story } from '../core/types';
+import type { Story } from '../core/types';
 import { assetKey, StoryView, type RenderCtx } from '../render/StoryView';
-import { blankSentence, findBlanks, placeholderSentence, type Blank } from '../core/placeholders';
+import { blankLine, blankSentence, placeholderSentence } from '../core/placeholders';
 import { api, ApiError, type ExportPlan, type ExportResult } from './api';
 import { Icon } from './Icon';
 import { formatBytes, piecesOf, saveLabel, unsavedIn } from './pieces';
@@ -32,22 +31,6 @@ const kindOfFile = (f: string) => (/\.gif$/i.test(f) ? '움짤' : '이미지');
 const STALE_SHOWN = 5;
 /** 채우지 않은 안내(와 빈 자리)를 늘어놓는 가장 많은 수. 더 있으면 "외 N곳". */
 const PLACEHOLDERS_SHOWN = 5;
-/** 안내가 빈 연속 컷 자리의 이름(편집 화면의 점선 칸과 같다). */
-const SEQUENCE_NAME = '연속 컷';
-
-/**
- * 저장할 때 빠지는 빈 자리의 줄(설계 6.7): `자리: 안내`. 안내가 비었으면 배치 이름(사진 자리) 또는 "연속 컷"을 쓴다(설계 6.6).
- * 자리(where)는 준비한 문서의 순서(findBlanks)라 지금 문서에서 같은 이름의 자리를 찾아 그 블록을 본다. 찾지 못하면 자리만 적는다.
- */
-export function blankLines(blanks: Blank[], story: Story): string[] {
-  const spots = story.blocks.filter((b): b is BlankBlock => b.type === 'blank');
-  const byWhere = new Map(findBlanks(story).map((f, k) => [f.where, spots[k]]));
-  return blanks.map((b) => {
-    const spot = byWhere.get(b.where);
-    const name = b.hint !== '' ? b.hint : spot === undefined ? '' : spot.want === 'photos' ? LAYOUT_NAMES[spot.layout] : SEQUENCE_NAME;
-    return name === '' ? b.where : `${b.where}: ${name}`;
-  });
-}
 
 /** 예전에 도구가 저장했고 아직 폴더에 남은 파일을 알리는 한 문장. 없으면 null. */
 export function staleSentence(names: string[]): string | null {
@@ -144,7 +127,8 @@ export function ExportDialog(props: { activity: string; story: Story; ctx: Rende
   }, [phase]);
 
   const placeholders = plan?.placeholders ?? [];
-  const blanks = useMemo(() => blankLines(plan?.blanks ?? [], props.story), [plan, props.story]);
+  // 저장할 때 빠지는 빈 자리의 줄(설계 6.7): 준비한 문서에서 core가 만든 이름 그대로(MCP의 save_image와 같은 줄)
+  const blanks = useMemo(() => (plan?.blanks ?? []).map(blankLine), [plan]);
   const validHeight = /^\d+$/.test(maxHeight) && Number(maxHeight) > 0;
   const saving = phase === 'saving';
 

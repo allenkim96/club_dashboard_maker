@@ -570,8 +570,9 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
       // 화면과 다르게 저장될 것의 파일 이름: 회색 칸으로 남는 사진·컷, 저장하지 않는 움짤
       missing: missing.filter((r) => !isGif(r)).map(fileName),
       missingGifs: missing.filter(isGif).map(fileName),
-      // 아직 채우지 않은 ✍ 안내: 저장 창이 알리기만 하고 저장은 막지 않는다
-      placeholders: findPlaceholders(story),
+      // 아직 채우지 않은 ✍ 안내: 저장 창이 알리기만 하고 저장은 막지 않는다.
+      // 빈 자리는 통째로 빠지므로(아래 blanks) 그 제목의 ✍는 세지 않는다. 블록 번호가 그대로이게 제목만 지운 문서에서 찾는다.
+      placeholders: findPlaceholders({ ...story, blocks: story.blocks.map((b) => (b.type === 'blank' ? { ...b, title: undefined } : b)) }),
       // 채우지 않은 빈 자리: 저장할 때 빠진다고 알리기만 한다
       blanks: findBlanks(story),
       // 높이 제한 없이 저장할 때의 파일 조각(올릴 순서). 화면은 이것으로 조각 모양과 크기를 말한다.

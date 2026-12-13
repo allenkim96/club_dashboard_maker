@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { blankSentence, findBlanks, findPlaceholders, placeholderSentence } from '../../src/core/placeholders';
-import type { Story } from '../../src/core/types';
+import { blankLine, blankName, blankSentence, findBlanks, findPlaceholders, placeholderSentence } from '../../src/core/placeholders';
+import type { BlankBlock, Story } from '../../src/core/types';
 
 const ref = { root: 'activity' as const, path: 'a.jpg' };
 const item = (id: string, extra: object = {}) => ({ id, src: ref, focus: { x: 0.5, y: 0.5 }, labels: [], ...extra });
@@ -47,9 +47,21 @@ describe('빈 자리', () => {
   ];
 
   it('findBlanks와 blankSentence', () => {
-    expect(findBlanks(story('제목', blanks))).toEqual([{ where: '2번째 블록', hint: '조 편성' }, { where: '4번째 블록', hint: '' }]);
+    expect(findBlanks(story('제목', blanks))).toEqual([
+      { where: '2번째 블록', hint: '조 편성', name: '조 편성' },
+      { where: '4번째 블록', hint: '', name: '연속 컷' },
+    ]);
     expect(findBlanks(story('제목', blanks.slice(0, 1)))).toEqual([]);
     expect(blankSentence(2)).toBe('채우지 않은 자리 2곳은 저장할 때 빠집니다');
+  });
+
+  it('안내가 빈 자리의 이름은 배치 이름(사진 자리) 또는 "연속 컷"이고, 줄은 화면과 Claude가 같이 쓴다(설계 6.6, 6.7)', () => {
+    const photo = { id: 'g', type: 'blank', want: 'photos', layout: 'grid3', hint: '' } as const;
+    const auto = { id: 'a', type: 'blank', want: 'photos', layout: 'auto', hint: '' } as const;
+    const seq = { id: 's', type: 'blank', want: 'sequence', hint: '' } as const;
+    expect([photo, auto, seq, blanks[1] as BlankBlock].map(blankName)).toEqual(['3열 격자', '자동', '연속 컷', '조 편성']);
+    const found = findBlanks(story('제목', [photo, seq]));
+    expect(found.map(blankLine)).toEqual(['1번째 블록: 3열 격자', '2번째 블록: 연속 컷']);
   });
 
   it('빈 자리 제목의 ✍도 안내로 찾는다', () => {

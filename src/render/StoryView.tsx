@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react';
 import { computeLayout, LAYOUT_NAMES, type Rect } from '../core/layout';
 import { faceCard, floatingOf, looksOf, pictureArea, type Look } from '../core/looks';
 import { bundleGeometry, isFree, turnFrame, turnedFocus, zoomOf } from '../core/place';
+import { blankName } from '../core/placeholders';
 import { scaled } from '../core/shapes';
 import { assetAspect, assetKey } from '../core/assetIndex';
 import type { AssetInfo } from '../core/library';
@@ -285,20 +286,19 @@ function GifView({ block, width, ctx }: { block: GifBlock; width: number; ctx: R
 const BLANK_HEIGHT = { photos: 360, sequence: 240 } as const;
 
 /**
- * 빈 자리(설계 6.3): 채울 것을 알리는 점선 칸. 안내(없으면 배치 이름 또는 "연속 컷"), 제목 글(있으면), 할 일,
+ * 빈 자리(설계 6.3): 채울 것을 알리는 점선 칸. 자리의 이름(blankName: 안내, 없으면 배치 이름 또는 "연속 컷"), 제목 글(있으면), 할 일,
  * 사진 자리는 배치 이름. 안내가 비어 배치 이름이 안내 자리에 오면 배치 이름을 두 번 쓰지 않는다.
  * 제목은 색·크기와 상관없이 칸의 글자색으로 쓴다(흰 제목도 보이게). 내보내기는 이 블록을 찍지 않는다(설계 6.3).
  */
 function BlankView({ block, width }: { block: BlankBlock; width: number }) {
   const photos = block.want === 'photos';
-  const fallback = photos ? LAYOUT_NAMES[block.layout] : '연속 컷';
   return (
     <section className="blank" data-block-id={block.id} data-block-type="blank">
       <div className="blank-box" style={{ height: px(scaled(BLANK_HEIGHT[block.want], width)) }}>
-        <div className="blank-hint">{block.hint === '' ? fallback : block.hint}</div>
+        <div className="blank-hint">{blankName(block)}</div>
         {block.title && <div className="blank-title">{block.title.text}</div>}
         <div className="blank-do">{photos ? '사진을 끌어 놓으세요' : '눌러서 영상을 고르세요'}</div>
-        {photos && block.hint !== '' && <div className="blank-layout">{fallback}</div>}
+        {photos && block.hint !== '' && <div className="blank-layout">{LAYOUT_NAMES[block.layout]}</div>}
       </div>
     </section>
   );

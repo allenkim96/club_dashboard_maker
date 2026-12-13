@@ -3,7 +3,7 @@ import type { McpServer } from '@modelcontextprotocol/server';
 import { BATCH_LIMIT, BatchCommandSchema } from '../core/batch';
 import { LAYOUT_NAMES } from '../core/layout';
 import { isFree } from '../core/place';
-import { blankSentence, placeholderSentence, type Placeholder } from '../core/placeholders';
+import { blankLine, blankSentence, placeholderSentence, type Blank, type Placeholder } from '../core/placeholders';
 import { PREVIEW } from '../core/sheet';
 import type { Block, Overlay, Story } from '../core/types';
 import { FolderId, text, type AssetToolDeps, type ToolResult } from './assetTools';
@@ -68,7 +68,7 @@ function createdLine(index: number, id: string, story: Story): string {
   return `${index}번째 명령 → 블록 ${id} (${KIND[b.type]}${photos})`;
 }
 
-type Prepared = { token: string; missing: string[]; missingGifs: string[]; placeholders: Placeholder[]; blanks: Array<{ where: string; hint: string }> };
+type Prepared = { token: string; missing: string[]; missingGifs: string[]; placeholders: Placeholder[]; blanks: Blank[] };
 type Committed = { files: string[]; stale: string[] };
 type Preview = { pages: string[]; missing: string[]; truncated: boolean };
 
@@ -148,7 +148,7 @@ export function registerStoryTools(server: McpServer, deps: StoryToolDeps): void
     if (plan.placeholders.length > 0) {
       lines.push(placeholderSentence(plan.placeholders.length), ...plan.placeholders.map((p) => `${p.where}: ${p.text}`));
     }
-    if (plan.blanks.length > 0) lines.push(blankSentence(plan.blanks.length), ...plan.blanks.map((b) => `${b.where}: ${b.hint}`));
+    if (plan.blanks.length > 0) lines.push(blankSentence(plan.blanks.length), ...plan.blanks.map(blankLine)); // 저장 창과 같은 줄
     return text(lines.join('\n'));
   }));
 }

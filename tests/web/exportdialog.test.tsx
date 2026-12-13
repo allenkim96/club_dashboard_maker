@@ -3,7 +3,7 @@ import { StrictMode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { blankSentence } from '../../src/core/placeholders';
+import { blankSentence, findBlanks } from '../../src/core/placeholders';
 import type { Story } from '../../src/core/types';
 import { Editor } from '../../src/web/App';
 import { api, ApiError, type ExportPlan } from '../../src/web/api';
@@ -100,7 +100,7 @@ describe('ExportDialog', () => {
       ...['b5', 'b6', 'b7'].map((id) => ({ id, type: 'blank' as const, want: 'photos' as const, layout: 'row' as const, hint: '' })),
     ];
     const story: Story = { ...STORY, blocks: [STORY.blocks[0]!, ...blanks] };
-    const found = blanks.map((b, i) => ({ where: `${i + 2}번째 블록`, hint: b.type === 'blank' ? b.hint : '' }));
+    const found = findBlanks(story); // 서버의 준비 결과와 같은 것
     vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan({ blanks: found, placeholders: [{ where: '1번째 블록 글', text: '✍ 글' }] }));
     const commit = vi.spyOn(api, 'exportCommit').mockResolvedValue({ files: [`${OUT}\\a.png`], stale: [] });
     render(<ExportDialog activity={ACTIVITY} story={story} ctx={CTX} onClose={vi.fn()} />);
@@ -120,6 +120,19 @@ describe('ExportDialog', () => {
     expect(save.disabled).toBe(false);
     await user.click(save);
     expect(commit).toHaveBeenCalled();
+  });
+
+  test('저장 창은 core가 준 자리 이름을 그대로 쓴다: 안내가 빈 자리는 배치 이름, 지금 화면의 문서와 상관없이', async () => {
+    // 준비한 문서(서버)에는 빈 자리가 있지만 창이 받은 문서(화면)에는 없다: 창은 스스로 찾지 않고 준비 결과를 쓴다.
+    const prepared: Story = {
+      ...STORY,
+      blocks: [STORY.blocks[0]!, { id: 'g', type: 'blank', want: 'photos', layout: 'grid3', hint: '' }, { id: 's', type: 'blank', want: 'sequence', hint: '' }],
+    };
+    vi.spyOn(api, 'exportPrepare').mockResolvedValue(plan({ blanks: findBlanks(prepared) }));
+    open();
+    await screen.findByText(blankSentence(2));
+    const list = screen.getByRole('list', { name: '채우지 않은 자리' });
+    expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['2번째 블록: 3열 격자', '3번째 블록: 연속 컷']);
   });
 
   test('shows no blank notice when there are none', async () => {
