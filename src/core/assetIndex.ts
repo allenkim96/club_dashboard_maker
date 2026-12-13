@@ -1,5 +1,16 @@
-import { assetKey } from '../render/StoryView';
 import type { AssetInfo } from './library';
+import { MISSING_ASPECT } from './place';
+import type { AssetRef } from './types';
+
+export function assetKey(ref: AssetRef): string {
+  return `${ref.root}:${ref.path}`;
+}
+
+/** 자료 목록의 가로/세로. 자료가 없거나 크기가 쓸 수 없으면 MISSING_ASPECT. */
+export function assetAspect(src: AssetRef, assets: Map<string, AssetInfo>): number {
+  const a = assets.get(assetKey(src));
+  return a && a.width > 0 && a.height > 0 ? a.width / a.height : MISSING_ASPECT;
+}
 
 /**
  * 사진 목록을 `${root}:${path}` 키로 찾는 표로 만든다. 남긴 경로뿐 아니라 내용이 같아 뺀 경로(aliases)도
