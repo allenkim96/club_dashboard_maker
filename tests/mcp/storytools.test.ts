@@ -309,7 +309,8 @@ it('only the four looking tools return images', async () => {
   expect(called).toHaveLength(14);
   expect([...withImages].sort()).toEqual(['look_at_photo', 'look_at_photos', 'look_at_video', 'preview_story']);
   expect(Math.max(...longest)).toBeLessThanOrEqual(1568);
-});
+  // 열네 도구를 모두 부른다: Chrome(미리 보기·저장)과 ffmpeg(컷)이 함께 돌아 5초 기본 제한을 넘는다.
+}, 60_000);
 
 it('the instructions carry the fixed lines', async () => {
   const c = await up();
