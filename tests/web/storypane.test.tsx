@@ -614,7 +614,7 @@ describe('빈 자리 고르기', () => {
   };
 
   // 사진 묶음의 도구 띠는 빈 자리를 모른다. 빈 연속 컷 자리에는 영상 고르기를 알리는 작은 띠만 뜬다(빈 사진 자리의 띠는 UI 세션의 몫)
-  test.each([['x', 1, null], ['s', 2, '연속 컷 자리 도구']] as const)('빈 자리 %s를 누르면 골라지고, 도구 띠 없이 손잡이와 키로 옮기고 뺀다', async (blockId, index, bar) => {
+  test.each([['x', 1, null], ['s', 2, '연속 컷 자리 도구']] as const)('빈 자리 %s를 누르면 골라지고, 사진 묶음의 도구 띠 없이(연속 컷 자리는 작은 띠만) 손잡이와 키로 옮기고 뺀다', async (blockId, index, bar) => {
     const user = userEvent.setup();
     const run = vi.fn(async (_cmd: Command) => {});
     const onSelect = vi.fn();

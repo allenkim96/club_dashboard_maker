@@ -539,7 +539,10 @@ export function StoryPane(props: {
 
   const found = findSelection(story, props.selected);
   const selected = found ? props.selected : null;
-  /** 빈 자리를 고르면 도구 띠를 띄우지 않는다(띠는 빈 자리를 모른다). 옮기기·빼기는 블록 손잡이와 키(Alt+↑/↓, Delete)로 한다. */
+  /**
+   * 빈 자리를 고르면 도구 띠(Toolbar)를 띄우지 않는다(띠는 빈 자리를 모른다). 연속 컷 자리는 대신 BlankBar(복제, 지우기)를 띄우므로
+   * (아래 `!barless || seqBlank`) 띠가 아예 없는 것은 빈 사진 자리뿐이다: 그 자리의 옮기기·빼기는 블록 손잡이와 키(Alt+↑/↓, Delete)로 한다.
+   */
   const barless = found?.block.type === 'blank';
   const selectedIndex = selected ? editable.findIndex((b) => b.id === selected.blockId) : -1;
 

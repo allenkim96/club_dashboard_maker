@@ -25,7 +25,8 @@ type Mods = { toggle: boolean; range: boolean };
 const keyOf = (a: AssetInfo) => assetKey(a.ref);
 
 /**
- * 자료 칸: 찍은 시간대별 묶음, 거르기, 제 비율의 축소 사진. 여러 장을 골라 끌거나 "이야기 끝에 넣기"로 넣는다.
+ * 자료 칸: 찍은 시간대별 묶음, 거르기, 제 비율의 축소 사진. 여러 장을 골라 끌거나 "이야기 끝에 넣기"로 넣는다
+ * (빈 사진 자리를 고른 동안은 그 단추가 "이 자리에 넣기"가 되어 그 자리를 채운다).
  */
 export function AssetPane(props: {
   activity: string;
@@ -35,7 +36,10 @@ export function AssetPane(props: {
   onSelectionChange?(refs: AssetRef[]): void;
   /** 바뀔 때마다 고른 것을 비운다(고른 사진을 이야기에 넣은 뒤). */
   clearKey?: number;
-  /** "묶음으로 넣기", "이야기 끝에 넣기": 이 사진들을 이야기 끝에 넣는다. */
+  /**
+   * 이 사진들을 이야기 끝에 넣는다. 시간 묶음의 "묶음으로 넣기"는 늘 이것을 부르고, 고른 사진의 단추(아래 칸의 "이야기 끝에 넣기")는
+   * 채울 빈 사진 자리가 없을 때만 이것을 부른다(있으면 fillPicked.onFill).
+   */
   onInsert?(refs: AssetRef[]): void;
   /**
    * 채울 빈 사진 자리가 있을 때(설계 6.5, 편집 화면이 고른 자리): 고른 사진의 단추만 label("이 자리에 넣기")이 되어 onFill을 부른다.
