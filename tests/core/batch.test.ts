@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { indexAssets } from '../../src/core/assetIndex';
 import { BatchCommandSchema, BatchError, LABEL_DEFAULTS, TITLE_DEFAULTS, runBatch, type BatchCommand } from '../../src/core/batch';
-import { applyCommand, CommandError } from '../../src/core/commands';
+import { applyCommand, CommandError, type Command } from '../../src/core/commands';
 import type { AssetInfo } from '../../src/core/library';
 import type { Story } from '../../src/core/types';
 
@@ -52,10 +52,15 @@ describe('runBatch', () => {
   });
 
   it('#n also works inside movePhoto.to.blockId', () => {
-    const r = runBatch(empty, [
+    const prefix: BatchCommand[] = [
       { type: 'insertPhotos', at: 0, photos: [A] },
       { type: 'insertPhotos', at: 1, photos: [B] },
-      { type: 'movePhoto', blockId: '#2', itemId: 'id4', to: { blockId: '#1' } },
+    ];
+    const second = runBatch(empty, prefix, assets, ids()).story.blocks[1]!;
+    if (second.type !== 'photos') throw new Error('photos expected');
+    const r = runBatch(empty, [
+      ...prefix,
+      { type: 'movePhoto', blockId: '#2', itemId: second.items[0]!.id, to: { blockId: '#1' } },
     ], assets, ids());
     expect(r.story.blocks).toHaveLength(1);
     expect(r.story.blocks[0]).toMatchObject({ type: 'photos' });
@@ -122,12 +127,17 @@ describe('runBatch', () => {
 
   it('setSequenceCuts and replacePhoto and addPhotosToBlock take paths', () => {
     const cutPaths = ['a', 'b', 'c', 'd'].map((n) => `등록/_도구/컷/${n}.jpg`);
-    const r = runBatch(empty, [
+    const prefix: BatchCommand[] = [
       { type: 'insertSequence', at: 0, video: '스윙.mp4', cuts: cutPaths.map((path, i) => ({ path, t: i })) },
       { type: 'setSequenceCuts', blockId: '#1', cuts: cutPaths.map((path, i) => ({ path, t: 10 - i })) },
       { type: 'insertPhotos', at: 1, photos: [A] },
+    ];
+    const made = runBatch(empty, prefix, assets, ids()).story.blocks[1]!;
+    if (made.type !== 'photos') throw new Error('photos expected');
+    const r = runBatch(empty, [
+      ...prefix,
       { type: 'addPhotosToBlock', blockId: '#3', photos: [B] },
-      { type: 'replacePhoto', blockId: '#3', itemId: 'id7', src: '늦게.jpg' },
+      { type: 'replacePhoto', blockId: '#3', itemId: made.items[0]!.id, src: '늦게.jpg' },
     ], assets, ids());
     const photos = r.story.blocks[1]!;
     expect(photos).toMatchObject({ type: 'photos' });
@@ -164,15 +174,48 @@ describe('runBatch', () => {
   });
 
   it('reorderPhoto, swapPhotos and movePhoto get facts too', () => {
+    // 가로(A)와 세로(B)가 한 템플릿 묶음에 있다. 순서 바꾸기는 모든 사진의 비율이 있어야 한다(없으면 BUNDLE_CHANGED로 거절된다).
     const cmds: BatchCommand[] = [{ type: 'insertPhotos', at: 0, photos: [A, B] }];
     const base = runBatch(empty, cmds, assets, ids()).story;
     const block = base.blocks[0]!;
     if (block.type !== 'photos') throw new Error('photos expected');
     const [a, b] = block.items;
-    expect(() => runBatch(empty, [...cmds, { type: 'swapPhotos', blockId: '#1', a: a!.id, b: b!.id }], assets, ids())).not.toThrow(BatchError);
-    expect(() => runBatch(empty, [...cmds, { type: 'reorderPhoto', blockId: '#1', itemId: a!.id, to: 1 }], assets, ids())).not.toThrow(BatchError);
-    const moved = runBatch(empty, [...cmds, { type: 'movePhoto', blockId: '#1', itemId: a!.id, to: { at: 1 } }], assets, ids());
-    expect(moved.story.blocks).toHaveLength(2);
+    const aspects = { [a!.id]: 4 / 3, [b!.id]: 3 / 4 };
+    const by = (cmd: BatchCommand) => runBatch(empty, [...cmds, cmd], assets, ids()).story;
+    const hand = (cmd: Command) => applyCommand(base, cmd, ids());
+
+    const swap = by({ type: 'swapPhotos', blockId: '#1', a: a!.id, b: b!.id });
+    expect(swap).toEqual(hand({ type: 'swapPhotos', blockId: block.id, a: a!.id, b: b!.id, aspects }));
+    expect(swap).not.toEqual(base); // 정말 순서가 바뀌었다
+    expect(() => hand({ type: 'swapPhotos', blockId: block.id, a: a!.id, b: b!.id })).toThrow('묶음의 사진이 바뀌었습니다. 다시 해 보세요');
+
+    const reorder = by({ type: 'reorderPhoto', blockId: '#1', itemId: a!.id, to: 1 });
+    expect(reorder).toEqual(hand({ type: 'reorderPhoto', blockId: block.id, itemId: a!.id, to: 1, aspects }));
+    expect(reorder).not.toEqual(base);
+    expect(() => hand({ type: 'reorderPhoto', blockId: block.id, itemId: a!.id, to: 1 })).toThrow('묶음의 사진이 바뀌었습니다. 다시 해 보세요');
+  });
+
+  it('movePhoto into a free bundle gets the moved photo aspect', () => {
+    // 늦게.jpg 묶음(가로)을 직접 놓은 묶음으로 만든 뒤, 세로 사진 B를 그 끝으로 옮긴다: 칸의 높이가 B의 비율에 달렸다.
+    const box = { x: 0, y: 0, w: 400, h: 300 };
+    const prefix: BatchCommand[] = [
+      { type: 'insertPhotos', at: 0, photos: [A, B] },
+      { type: 'insertPhotos', at: 1, photos: ['늦게.jpg'] },
+    ];
+    const s1 = runBatch(empty, prefix, assets, ids()).story;
+    const [first, late] = s1.blocks;
+    if (first?.type !== 'photos' || late?.type !== 'photos') throw new Error('photos expected');
+    const b = first.items[1]!;
+    const lateItem = late.items[0]!;
+    const setBox: BatchCommand = { type: 'setItemBox', blockId: '#2', itemId: lateItem.id, box };
+    const s2 = runBatch(empty, [...prefix, setBox], assets, ids()).story;
+    const move = (aspect: number) => applyCommand(s2, {
+      type: 'movePhoto', blockId: first.id, itemId: b.id, to: { blockId: late.id }, aspect,
+    }, ids());
+
+    const r = runBatch(empty, [...prefix, setBox, { type: 'movePhoto', blockId: '#1', itemId: b.id, to: { blockId: '#2' } }], assets, ids());
+    expect(r.story).toEqual(move(3 / 4));
+    expect(r.story).not.toEqual(move(4 / 3)); // 비율이 다르면 칸이 다르다
   });
 
   it('title and label take defaults', () => {
