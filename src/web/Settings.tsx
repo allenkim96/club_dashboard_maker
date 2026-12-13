@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, explain } from './api';
 import { ClaudeConnect } from './ClaudeConnect';
 import { Icon } from './Icon';
+import { TemplateList } from './TemplateList';
 
 /** 적거나 붙여 넣은 이름(줄·쉼표로 나눔)을 목록 끝에 더한다. 이미 있는 이름은 더하지 않는다. */
 export function addMembers(current: string[], typed: string): string[] {
@@ -113,6 +114,7 @@ export function Settings(props: { members: string[]; onSaved(members: string[]):
             {saved && <span className="step-done" role="status">저장했습니다.</span>}
           </div>
         </section>
+        <TemplateList />
         <ClaudeConnect />
       </div>
     </div>

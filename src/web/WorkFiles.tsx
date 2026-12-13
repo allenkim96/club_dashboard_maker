@@ -19,11 +19,12 @@ export function defaultWorkName(folderName: string, now: Date): string {
 
 const sizeText = (f: { blocks: number; photos: number }) => `블록 ${f.blocks}개, 사진 ${f.photos}장`;
 
-/** 머리줄의 `작업 파일` 단추와 그 아래 메뉴(내보내기, 불러오기). */
+/** 머리줄의 `작업 파일` 단추와 그 아래 메뉴(내보내기, 불러오기, 틀로 저장). */
 export function WorkFileMenu(props: {
   disabled: boolean;
   onExport(): void;
   onImport(): void;
+  onSaveTemplate(): void;
   buttonRef?: React.Ref<HTMLButtonElement>;
 }): React.JSX.Element {
   const [open, setOpen] = useState(false);
@@ -85,6 +86,10 @@ export function WorkFileMenu(props: {
             <Icon name="download" size={16} />
             <span>작업 파일 불러오기…</span>
           </button>
+          <button type="button" role="menuitem" className="work-menu-item" onClick={() => choose(props.onSaveTemplate)}>
+            <Icon name="layers" size={16} />
+            <span>틀로 저장…</span>
+          </button>
         </div>
       )}
     </div>
@@ -92,7 +97,7 @@ export function WorkFileMenu(props: {
 }
 
 /** 대화 상자를 열고, 일하는 동안에는 Esc로 닫히지 않게 한다. */
-function useModal(busy: boolean) {
+export function useModal(busy: boolean) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const el = dialog.current;

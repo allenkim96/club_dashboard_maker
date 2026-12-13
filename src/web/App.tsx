@@ -26,6 +26,7 @@ import { useStory } from './useStory';
 import { useZoom } from './useZoom';
 import { VersionPanel, VersionPreview, type Viewing } from './VersionPanel';
 import { TemplatePicker } from './TemplatePicker';
+import { TemplateSaveDialog } from './TemplateSave';
 import { WorkExportDialog, WorkFileMenu, WorkImportDialog } from './WorkFiles';
 import { ZoomBar } from './ZoomBar';
 
@@ -285,7 +286,7 @@ export function Editor(props: {
   }, [activity, viewing, adopt]);
 
   // 작업 파일 대화 상자. 닫히면 초점을 메뉴 단추로 돌린다.
-  const [workDialog, setWorkDialog] = useState<'export' | 'import' | null>(null);
+  const [workDialog, setWorkDialog] = useState<'export' | 'import' | 'template' | null>(null);
   const workButton = useRef<HTMLButtonElement>(null);
   const loadedWork = useCallback((s: Story) => {
     adopt(s);
@@ -671,6 +672,7 @@ export function Editor(props: {
             disabled={story === null || frozen}
             onExport={() => setWorkDialog('export')}
             onImport={() => setWorkDialog('import')}
+            onSaveTemplate={() => setWorkDialog('template')}
           />
           <span className="bar-sep" aria-hidden="true" />
           <button type="button" className="icon-btn" aria-label="되돌리기" title={stepTitle('되돌리기', history.view?.undo, 'Ctrl+Z')} disabled={story === null || frozen || history.view?.undo.length === 0} onClick={undo}>
@@ -735,6 +737,14 @@ export function Editor(props: {
         />
       )}
       {workDialog === 'export' && <WorkExportDialog activity={activity} name={folderName} onClose={closeWork} />}
+      {workDialog === 'template' && story !== null && (
+        <TemplateSaveDialog
+          activity={activity}
+          gifs={story.blocks.filter((b) => b.type === 'gif').length}
+          onSaved={(text) => setNotice({ text, rev: story.rev })}
+          onClose={closeWork}
+        />
+      )}
       {workDialog === 'import' && <WorkImportDialog activity={activity} onLoaded={loadedWork} onClose={closeWork} />}
       {exporting && story && (
         <ExportDialog

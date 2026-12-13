@@ -4111,3 +4111,60 @@ button:active:not(:disabled) {
 .tpl-check input {
   accent-color: var(--pick);
 }
+
+/* 틀로 저장 창과 설정의 틀 목록 */
+.tpl-conflict-actions {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+.tpl-list {
+  display: grid;
+  margin: 0 -10px;
+  padding: 0;
+  list-style: none;
+}
+.tpl-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 12px;
+  min-height: 46px;
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+}
+.tpl-row:hover {
+  background: var(--raise);
+}
+.tpl-name {
+  min-width: 0;
+  font-size: var(--fs-14);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.tpl-meta {
+  color: var(--text-dim);
+  font-size: var(--fs-12);
+}
+.tpl-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.tpl-ask {
+  grid-column: 1 / -1;
+  margin: 4px 0;
+}
+.tpl-edit {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+}
+.tpl-edit-note {
+  grid-column: 1 / -1;
+}
+.tpl-text-seg {
+  justify-self: start;
+}
