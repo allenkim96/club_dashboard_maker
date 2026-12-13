@@ -218,7 +218,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
 
   // 폴더별로 열려 있는 변경 알림(/events) 연결 수. 편집 화면이 열려 있는지 Claude 쪽이 알아볼 때 쓴다.
   const watching = new Map<string, number>();
-  claudeRoutes(app, { activityRoots, storeFor, watchers: (roots) => watching.get(folderKey(roots)) ?? 0 });
+  claudeRoutes(app, { activityRoots, storeFor, watchers: (roots) => watching.get(folderKey(roots)) ?? 0, listedVideo, videoWork });
 
   // ---------- 설정 ----------
   app.get('/api/config', async () => ({ club: await readClub() }));
