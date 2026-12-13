@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { groupPhotos, type PhotoInput } from './arrange';
 import { effectiveKind } from './layout';
-import { faceCard, floatingOf } from './looks';
+import { faceCard, floatingOf, looksOf } from './looks';
 import { bundleBottom, bundleBoxes, cleanZoom, fitBox, heightLimit, hits, isFree, orderAfter, placeBelow, readingOrder, repairBoxes, round4, safeAspect, sameBox, swapChangesOrder, tidyBoxes, turnedAspect, turnedBox } from './place';
 import {
   docVersion, LAYOUT_KINDS, type AssetRef, type Block, type Box, type GifBlock, type Label, type LayoutKind, type Overlay, type PhotoItem, type PhotosBlock,
@@ -740,11 +740,12 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       if (turn === 0) delete item.turn;
       else item.turn = turn as 90 | 180 | 270;
       item.focus = { x: round4(1 - item.focus.y), y: round4(item.focus.x) };
-      if (isFree(block)) {
+      const index = block.items.indexOf(item);
+      // 얼굴 카드는 칸을 그대로 두고 동그라미 정사각 안에서 그림만 돈다(설계 5.4): 폭과 높이를 맞바꾸면 지름이 줄어든다
+      if (isFree(block) && looksOf(block)[index] !== 'circle') {
         // 칸도 가운데를 붙잡고 맞바꾼다. 들어가지 않으면 칸은 그대로 두고 그림만 돈다(설계 6.9). 겹침은 setItemBox와 같은 규칙(설계 5.4)
         const floating = floatingOf(block);
         const boxes = repairBoxes(block.items.map((it) => it.box!), s.width, floating);
-        const index = block.items.indexOf(item);
         const next = turnedBox(boxes[index]!);
         const height = bundleBottom(boxes);
         const fits = next.x >= 0 && next.x + next.w <= s.width && next.y >= 0

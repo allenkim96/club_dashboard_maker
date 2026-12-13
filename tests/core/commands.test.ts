@@ -602,6 +602,19 @@ describe('looks, floating photos and 12 photos per bundle (설계 5.2, 5.4)', ()
     expect(turned('row')).toEqual(B(400, 100, 400, 300)); // 같은 칸이라도 떠 있지 않으면 막힌다
   });
 
+  test('turnPhoto: a face card keeps its card and only the picture turns; a plain photo still swaps its sides', () => {
+    // 짧은 줄의 끝 카드 p2: 가운데를 붙잡고 맞바꾸면 B(292, 66, 322, 238)로 들어간다(p1과 겹치지 않는다)
+    const cards = { p1: B(40, 24, 238, 322), p2: B(334, 24, 238, 322) };
+    const turnP2 = (layout: LayoutKind) => applyCommand(storyOf(freeBundle('p', cards, layout)), { type: 'turnPhoto', blockId: 'p', itemId: 'p2' }, ids());
+    const circles = turnP2('circles');
+    expect(boxesOf(circles, 'p')).toEqual(cards); // 카드는 그대로: 지름이 min(322, 238 − 84)로 줄지 않는다
+    expect(pblock(circles).items[1]!.turn).toBe(90);
+    expect(storyFault(circles)).toBeNull();
+    const row = turnP2('row');
+    expect(boxesOf(row, 'p').p2).toEqual(B(292, 66, 322, 238)); // 꾸밈 없는 사진은 지금처럼 칸도 돈다
+    expect(pblock(row).items[1]!.turn).toBe(90);
+  });
+
   test('직접 놓은 inset에서 바탕과 작은 사진을 맞바꾸면 items 자리도 바뀐다', () => {
     const out = applyCommand(frozenInset(), { type: 'swapPhotos', blockId: 'p', a: 'p1', b: 'p2' }, ids());
     const p = pblock(out);
