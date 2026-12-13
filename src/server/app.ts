@@ -16,6 +16,7 @@ import { thumbnail } from '../core/images';
 import { describeListed, listAssets, listedVideoPath } from '../core/library';
 import { outputDir, PathError, resolveAsset, type Roots } from '../core/paths';
 import { HISTORY_LIMIT, StoryStore, StoryVersionError } from '../core/store';
+import { claudeRoutes } from './claude';
 import { findPlaceholders } from '../core/placeholders';
 import type { AssetRef, Story } from '../core/types';
 import { extractCuts, openVideo, previewFrame, videoPoster, videoSheet } from '../core/video';
@@ -201,9 +202,12 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   }
 
   // 폴더 하나에 저장소 하나: Windows는 경로의 대소문자를 가리지 않으므로 키도 가리지 않는다.
-  const storeFor = (roots: Roots): StoryStore => {
+  const folderKey = (roots: Roots): string => {
     const resolved = path.resolve(roots.activityDir);
-    const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  const storeFor = (roots: Roots): StoryStore => {
+    const key = folderKey(roots);
     let s = stores.get(key);
     if (!s) {
       s = new StoryStore(roots, { now, log: (e) => app.log.error(e) });
@@ -211,6 +215,10 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     }
     return s;
   };
+
+  // 폴더별로 열려 있는 변경 알림(/events) 연결 수. 편집 화면이 열려 있는지 Claude 쪽이 알아볼 때 쓴다.
+  const watching = new Map<string, number>();
+  claudeRoutes(app, { activityRoots, storeFor, watchers: (roots) => watching.get(folderKey(roots)) ?? 0 });
 
   // ---------- 설정 ----------
   app.get('/api/config', async () => ({ club: await readClub() }));
@@ -475,7 +483,8 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     let closed = false;
     let cleanup = () => { closed = true; };
     req.raw.on('close', () => cleanup());
-    const store = storeFor(await activityRoots(req));
+    const roots = await activityRoots(req);
+    const store = storeFor(roots);
     const first = await store.rev();
     reply.hijack();
     const res = reply.raw;
@@ -484,8 +493,13 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     let last = first;
     let poll: NodeJS.Timeout | undefined;
     let beat: NodeJS.Timeout | undefined;
+    const watchKey = folderKey(roots);
+    watching.set(watchKey, (watching.get(watchKey) ?? 0) + 1);
     const close = () => {
       closed = true;
+      const left = (watching.get(watchKey) ?? 1) - 1;
+      if (left > 0) watching.set(watchKey, left);
+      else watching.delete(watchKey);
       clearInterval(poll);
       clearInterval(beat);
       closers.delete(close);
