@@ -549,6 +549,7 @@ export function Editor(props: {
   useEffect(() => {
     if (story === null || assets === null) return;
     const missing = storyRefs(story).map(assetKey).filter((k) => !assetIndex.has(k)).sort().join('\n');
+    // 빠진 자료가 없어져도 기록을 지우지 않는다. 같은 자료가 다시 빠지면 창 초점 다시 읽기가 맡는다.
     if (missing === '' || missing === reloadedMissing.current) return;
     reloadedMissing.current = missing;
     // 문서가 또 바뀌어도 이 읽기를 버리지 않는다(빠진 자료는 이미 적어 두었으니 다시 읽지 않는다).
