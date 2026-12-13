@@ -31,6 +31,13 @@ describe('contactSheet', () => {
     const sd = Math.sqrt(data.reduce((s, v) => s + (v - mean) ** 2, 0) / data.length);
     expect(sd).toBeGreaterThan(20);
   });
+  it('draws a different digit in each cell', async () => {
+    const same = await solid(384, 384, '#808080');
+    const jpg = await contactSheet([same, same]);
+    const region = (left: number) => sharp(jpg).extract({ left, top: 0, width: 48, height: 48 }).raw().toBuffer();
+    // 두 칸의 그림은 같으므로 번호 "1"과 "2"의 글자만 다르다. 글자가 없으면 두 영역이 같아진다.
+    expect((await region(0)).equals(await region(384))).toBe(false);
+  });
 });
 
 describe('previewPages', () => {

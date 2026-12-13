@@ -4,8 +4,10 @@ import type { FastifyInstance } from 'fastify';
 import sharp from 'sharp';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { writeUserConfig } from '../../src/core/config';
+import { OUT_OF_RANGE } from '../../src/core/video';
 import { buildApp } from '../../src/server/app';
 import { makeClub, openFolderId } from '../helpers/fixtures';
+import { makeVideo } from '../helpers/video';
 
 type Club = Awaited<ReturnType<typeof makeClub>>;
 const PHOTO = '티샷 사진/IMG 0001.JPG';
@@ -76,4 +78,20 @@ it('refuses an out-of-range preview block range', async () => {
   const bad = await app.inject({ method: 'POST', url: `${base}/preview`, payload: { from: 0, to: 5 } });
   expect(bad.statusCode).toBe(400);
   expect(bad.json()).toEqual({ error: '블록 범위가 올바르지 않습니다' });
+}, 60_000);
+
+it('returns a contact sheet of frames from a listed video', async () => {
+  await makeVideo(c.roots.activityDir, { name: '스윙.mp4', width: 180, height: 320, frames: 30, draw: () => ({}) });
+  const res = await sheet({ video: '스윙.mp4', frames: [0, 1] });
+  expect(res.statusCode).toBe(200);
+  expect(res.headers['content-type']).toBe('image/jpeg');
+  const meta = await sharp(res.rawPayload).metadata();
+  expect([meta.width, meta.height]).toEqual([768, 384]);
+}, 60_000);
+
+it('a frame past the end of a video is the video sentence', async () => {
+  await makeVideo(c.roots.activityDir, { name: '스윙.mp4', width: 180, height: 320, frames: 30, draw: () => ({}) });
+  const res = await sheet({ video: '스윙.mp4', frames: [0, 100000] });
+  expect(res.statusCode).toBe(400);
+  expect(res.json()).toEqual({ error: OUT_OF_RANGE });
 }, 60_000);
