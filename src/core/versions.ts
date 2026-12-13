@@ -8,7 +8,7 @@ import { StorySchema, type Story } from './types';
  * id는 남긴 시각(UTC, 밀리초까지)이라 이름순이 곧 시간순이고, 주소 한 칸과 파일 이름으로 그대로 쓸 수 있다.
  * 이 폴더에서 이 모양의 이름만 도구의 버전으로 본다(목록에 싣고, 100개를 넘으면 지운다).
  */
-export type VersionReason = 'auto' | 'restore' | 'import' | 'export';
+export type VersionReason = 'auto' | 'restore' | 'import' | 'export' | 'claude';
 export type Version = { id: string; at: string; reason: VersionReason; blocks: number; photos: number };
 export type VersionFile = { at: string; reason: VersionReason; story: Story };
 
@@ -19,7 +19,7 @@ const FILE = /^(\d{8}T\d{9}Z)\.json$/;
 const VersionFileSchema = z.object({
   kind: z.literal(VERSION_KIND),
   at: z.string(),
-  reason: z.enum(['auto', 'restore', 'import', 'export']),
+  reason: z.enum(['auto', 'restore', 'import', 'export', 'claude']),
   story: StorySchema,
 });
 
