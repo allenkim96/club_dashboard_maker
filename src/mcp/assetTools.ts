@@ -8,7 +8,7 @@ import { pickCandidates } from '../core/motion';
 import type { Story } from '../core/types';
 import type { VideoSheet } from '../core/video';
 import type { ToolClient } from './client';
-import { assetLine, resolveItem } from './format';
+import { assetLine, OPEN_ONE, resolveItem, unknownFolderId } from './format';
 
 /** 도구 처리기가 돌려주는 글·이미지 묶음. */
 export type ToolResult = { content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>; isError?: boolean };
@@ -58,12 +58,12 @@ export function registerAssetTools(server: McpServer, deps: AssetToolDeps): void
     description: '활동 폴더를 엽니다. path나 id 중 정확히 하나를 주세요. 편집 화면이 열려 있지 않으면 브라우저로 엽니다.',
     inputSchema: z.object({ path: z.string().optional(), id: z.string().optional() }),
   }, deps.guard(async ({ path, id }) => {
-    if ((path === undefined) === (id === undefined)) return { ...text('path와 id 중 정확히 하나만 주세요'), isError: true };
+    if ((path === undefined) === (id === undefined)) return { ...text(OPEN_ONE), isError: true };
     const tool = await deps.tool();
     let wanted = path;
     if (id !== undefined) {
       const found = (await tool.get<Folder[]>('/api/folders')).find((f) => f.id === id);
-      if (!found) return { ...text(`최근 목록에 없는 폴더 id입니다: ${id}`), isError: true };
+      if (!found) return { ...text(unknownFolderId(id)), isError: true };
       wanted = found.path;
     }
     const folder = await tool.post<Folder>('/api/folders', { path: wanted });

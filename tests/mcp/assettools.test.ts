@@ -1,7 +1,12 @@
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import sharp from 'sharp';
-import { afterEach, expect, it } from 'vitest';
+import path from 'node:path';
+import { afterEach, expect, it, vi } from 'vitest';
+import { TOOL_GONE, ToolClient } from '../../src/mcp/client';
+import { OPEN_ONE, unknownFolderId } from '../../src/mcp/format';
+import { UNEXPECTED } from '../../src/mcp/server';
+import { makeClub } from '../helpers/fixtures';
 import { connectMcp } from '../helpers/mcp';
 
 type Ctx = Awaited<ReturnType<typeof connectMcp>>;
@@ -9,8 +14,8 @@ const open: Ctx[] = [];
 afterEach(async () => {
   while (open.length) await open.pop()!.close();
 });
-async function up(): Promise<Ctx> {
-  const c = await connectMcp();
+async function up(opts?: Parameters<typeof connectMcp>[0]): Promise<Ctx> {
+  const c = await connectMcp(opts);
   open.push(c);
   return c;
 }
@@ -99,9 +104,75 @@ it("a moved folder comes back as the server's sentence", async () => {
   try {
     const r = await call(c, 'list_assets', { folder: c.folder });
     expect(r.isError).toBe(true);
-    expect(r.text).toMatch(/[가-힣]/);
+    // 같은 요청에 대한 서버의 답과 글자 그대로 같아야 한다.
+    const direct = await fetch(`${c.base}/api/activities/${c.folder}/assets`);
+    expect(direct.status).toBe(404);
+    expect(r.text).toBe(((await direct.json()) as { error: string }).error);
     expect((await call(c, 'list_folders')).isError).toBe(false);
   } finally {
     await fs.rename(c.folderDir + ' 옮김', c.folderDir);
   }
+});
+
+it('rejects a plain error with the fixed sentence', async () => {
+  const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const c = await up({
+    client: (base) => new ToolClient(base, (url, init) => (String(url).includes('/image?') ? Promise.resolve(new Response('not an image')) : fetch(url, init))),
+  });
+  const r = await call(c, 'look_at_photo', { folder: c.folder, item: '티샷 사진/IMG 0001.JPG' });
+  expect(r.isError).toBe(true);
+  expect(r.text).toBe(UNEXPECTED);
+  expect(spy).toHaveBeenCalled();
+  spy.mockRestore();
+});
+
+it('keeps portrait photos portrait and does not enlarge small ones', async () => {
+  const c = await up();
+  const portrait = await call(c, 'look_at_photo', { folder: c.folder, item: '티샷 사진/IMG 0002.JPG' });
+  const m = await sharp(portrait.images[0]).metadata();
+  expect(Math.max(m.width!, m.height!)).toBeLessThanOrEqual(1024);
+  expect(m.height!).toBeGreaterThan(m.width!);
+  await sharp({ create: { width: 200, height: 150, channels: 3, background: '#888' } }).jpeg().toFile(path.join(c.folderDir, 'small.jpg'));
+  await call(c, 'list_assets', { folder: c.folder });
+  const small = await call(c, 'look_at_photo', { folder: c.folder, item: 'small.jpg' });
+  const s = await sharp(small.images[0]).metadata();
+  expect(s.width).toBeLessThanOrEqual(200);
+  expect(s.height).toBeLessThanOrEqual(150);
+});
+
+it('keeps numbering separate per folder', async () => {
+  const c = await up();
+  const other = await makeClub({ photos: [{ name: 'only.jpg', width: 400, height: 300, color: '#123456' }] });
+  try {
+    const opened = await call(c, 'open_folder', { path: other.roots.activityDir });
+    const idB = /id (\w+)\)/.exec(opened.text)![1]!;
+    await call(c, 'list_assets', { folder: c.folder });
+    await call(c, 'list_assets', { folder: idB });
+    expect((await call(c, 'look_at_photo', { folder: c.folder, item: 1 })).text).toContain('티샷 사진/IMG 0001.JPG');
+    expect((await call(c, 'look_at_photo', { folder: idB, item: 1 })).text).toContain('only.jpg');
+  } finally {
+    await other.cleanup();
+  }
+});
+
+it('open_folder needs exactly one of path and id', async () => {
+  const c = await up();
+  for (const args of [{}, { path: c.folderDir, id: c.folder }]) {
+    const r = await call(c, 'open_folder', args);
+    expect(r.isError).toBe(true);
+    expect(r.text).toBe(OPEN_ONE);
+  }
+  const unknown = await call(c, 'open_folder', { id: 'nope' });
+  expect(unknown.isError).toBe(true);
+  expect(unknown.text).toBe(unknownFolderId('nope'));
+});
+
+it('forgets the tool when it is gone', async () => {
+  const forget = vi.fn();
+  const c = await up({ forget });
+  await c.app.close();
+  const r = await call(c, 'list_assets', { folder: c.folder });
+  expect(r.isError).toBe(true);
+  expect(r.text).toBe(TOOL_GONE);
+  expect(forget).toHaveBeenCalledTimes(1);
 });

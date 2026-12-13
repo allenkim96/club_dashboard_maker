@@ -8,7 +8,7 @@ import { makeClub, openFolderId } from './fixtures';
 import { makeVideo } from './video';
 
 /** 임시 폴더, 4300번대가 아닌 임의 포트의 도구 서버, 그 둘에 이은 MCP 클라이언트. */
-export async function connectMcp() {
+export async function connectMcp(opts: { forget?: () => void; client?: (base: string) => ToolClient } = {}) {
   const club = await makeClub({
     photos: [
       { name: 'a.jpg', width: 4000, height: 3000, color: '#33aa77', takenAt: new Date(2026, 4, 24, 10, 0, 0) },
@@ -27,13 +27,13 @@ export async function connectMcp() {
   const base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
   const folder = await openFolderId(folderDir);
   const opened: string[] = [];
-  const server = createMcpServer({ tool: async () => new ToolClient(base), forget() {}, openBrowser: (u) => { opened.push(u); } });
+  const server = createMcpServer({ tool: async () => (opts.client ? opts.client(base) : new ToolClient(base)), forget: () => opts.forget?.(), openBrowser: (u) => { opened.push(u); } });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'test', version: '0.0.0' });
   await server.connect(serverTransport);
   await client.connect(clientTransport);
   return {
-    client, base, folder, folderDir, opened,
+    client, app, base, folder, folderDir, opened,
     async close() {
       await client.close();
       await server.close();
