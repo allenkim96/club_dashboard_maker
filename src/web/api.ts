@@ -1,6 +1,7 @@
 import type { Command } from '../core/commands';
 import type { GifFile, GifSpeed } from '../core/gifRules';
 import type { AssetInfo } from '../core/library';
+import type { Placeholder } from '../core/placeholders';
 import type { AssetRef, Story } from '../core/types';
 import type { CutFile, VideoSheet } from '../core/video';
 
@@ -27,6 +28,8 @@ export type ExportResult = { files: string[]; stale: string[] };
 export type ExportPlan = {
   token: string; width: number; height: number; bytes: { png: number; jpg: number };
   missing: string[]; missingGifs: string[]; parts: PlanPart[];
+  /** 아직 채우지 않은 ✍ 안내. 저장을 막지 않고 알리기만 한다. */
+  placeholders?: Placeholder[];
 };
 export type ExportOptions = { format: 'png' | 'jpg'; maxHeight: number | null };
 

@@ -16,6 +16,7 @@ import { thumbnail } from '../core/images';
 import { describeListed, listAssets, listedVideoPath } from '../core/library';
 import { outputDir, PathError, resolveAsset, type Roots } from '../core/paths';
 import { HISTORY_LIMIT, StoryStore, StoryVersionError } from '../core/store';
+import { findPlaceholders } from '../core/placeholders';
 import type { AssetRef, Story } from '../core/types';
 import { extractCuts, openVideo, previewFrame, videoPoster, videoSheet } from '../core/video';
 import {
@@ -545,6 +546,8 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
       // 화면과 다르게 저장될 것의 파일 이름: 회색 칸으로 남는 사진·컷, 저장하지 않는 움짤
       missing: missing.filter((r) => !isGif(r)).map(fileName),
       missingGifs: missing.filter(isGif).map(fileName),
+      // 아직 채우지 않은 ✍ 안내: 저장 창이 알리기만 하고 저장은 막지 않는다
+      placeholders: findPlaceholders(story),
       // 높이 제한 없이 저장할 때의 파일 조각(올릴 순서). 화면은 이것으로 조각 모양과 크기를 말한다.
       parts: parts.map((p) => (p.kind === 'image'
         ? { kind: 'image' as const, height: p.shots.reduce((n, s) => n + s.height, 0), blockIds: p.shots.map((s) => s.blockId) }

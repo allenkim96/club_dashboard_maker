@@ -555,6 +555,18 @@ describe('export', () => {
     expect(await fs.readdir(path.join(c.roots.activityDir, '등록'))).toContain('베르힐.png');
   }, 60_000);
 
+  test('prepare lists placeholders', async () => {
+    const { app, base } = await setup({ photos: [{ name: '빨강.jpg', width: 1600, height: 1200, color: '#ff0000' }] });
+    const post = (url: string, payload: unknown) => app.inject({ method: 'POST', url: `${base}${url}`, payload: payload as object });
+    await post('/commands', {
+      type: 'insertPhotos', at: 0,
+      photos: [{ src: { root: 'activity', path: '빨강.jpg' }, takenAt: 1, aspect: 4 / 3 }],
+    });
+    await post('/commands', { type: 'setTitleText', title: '✍ 제목' });
+    const info = (await post('/export/prepare', undefined)).json();
+    expect(info.placeholders).toEqual([{ where: '이야기 제목', text: '✍ 제목' }]);
+  }, 60_000);
+
   test('prepare names the story photos it could not use', async () => {
     const { app, base } = await setup({ photos: [{ name: '빨강.jpg', width: 400, height: 300, color: '#ff0000' }] });
     const post = (url: string, payload: unknown) => app.inject({ method: 'POST', url: `${base}${url}`, payload: payload as object });

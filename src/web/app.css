@@ -2386,6 +2386,13 @@ ol {
   color: var(--danger);
   font-weight: 700;
 }
+/* 채우지 않은 안내는 오류가 아니다: 읽지 못한 사진과 같은 자리·모양이되 붉지 않게 */
+.export-placeholders {
+  border-color: var(--edge);
+}
+.export-placeholders .export-missing-title {
+  color: var(--text);
+}
 .export-done {
   display: grid;
   gap: 10px;
