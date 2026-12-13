@@ -527,6 +527,8 @@ export function StoryPane(props: {
 
   const found = findSelection(story, props.selected);
   const selected = found ? props.selected : null;
+  /** 빈 자리를 고르면 도구 띠를 띄우지 않는다(띠는 빈 자리를 모른다). 옮기기·빼기는 블록 손잡이와 키(Alt+↑/↓, Delete)로 한다. */
+  const barless = found?.block.type === 'blank';
   const selectedIndex = selected ? editable.findIndex((b) => b.id === selected.blockId) : -1;
 
   // 고른 사진: 문서의 사진(끌기의 시작점)과 지금 보이는 사진(손잡이 자리, 얹어 둔 값까지)
@@ -2458,7 +2460,7 @@ export function StoryPane(props: {
             />
           )}
         </div>
-        {selected && entry === null && !moving && (
+        {selected && entry === null && !moving && !barless && (
           <div
             className={`toolbar-anchor${barAt?.below ? ' is-below' : ''}`}
             ref={bar}
