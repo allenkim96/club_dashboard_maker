@@ -12,7 +12,10 @@ export type PhotoItem = {
   id: string; src: AssetRef; focus: { x: number; y: number }; title?: Overlay; labels: Label[];
   box?: Box; zoom?: number; turn?: Turn;
 };
-export type LayoutKind = 'auto' | 'row' | 'column' | 'bigTop' | 'grid' | 'half';
+/** 사진 묶음 배치 14종. 앞의 6종은 4단계 전부터, 뒤의 8종(NEW_LAYOUTS)은 4단계에서 늘었다. */
+export const LAYOUT_KINDS = ['auto', 'row', 'column', 'bigTop', 'grid', 'half', 'bigSide', 'bigCenter', 'justified', 'masonry', 'grid3', 'inset', 'panorama', 'circles'] as const;
+export type LayoutKind = (typeof LAYOUT_KINDS)[number];
+export const NEW_LAYOUTS: ReadonlySet<LayoutKind> = new Set<LayoutKind>(LAYOUT_KINDS.slice(6));
 export type TextBlock = { id: string; type: 'text'; paragraphs: string[] };
 export type PhotosBlock = { id: string; type: 'photos'; items: PhotoItem[]; layout: LayoutKind; title?: Overlay };
 /** 영상에서 뽑은 컷 하나. src는 '등록/_도구/컷/<이름>', t는 영상 안의 시각(초, 소수 셋째 자리). */
@@ -56,7 +59,7 @@ const BlockSchema = z.discriminatedUnion('type', [
     id: z.string(),
     type: z.literal('photos'),
     items: z.array(PhotoItemSchema),
-    layout: z.enum(['auto', 'row', 'column', 'bigTop', 'grid', 'half']),
+    layout: z.enum(LAYOUT_KINDS),
     title: OverlaySchema.optional(),
   }),
   z.object({

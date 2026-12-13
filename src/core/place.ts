@@ -1,4 +1,4 @@
-import { computeLayout, pickLayout } from './layout';
+import { computeLayout, effectiveKind, pickLayout } from './layout';
 import type { Layout } from './layout';
 import type { Box, LayoutKind, PhotoItem, PhotosBlock, Turn } from './types';
 
@@ -257,7 +257,7 @@ export function readingOrder(boxes: Box[]): number[] {
 
 /** 템플릿 묶음이 실제로 그려지는 템플릿. 'auto'면 돌린 비율들로 고른 것, 아니면 block.layout. aspects는 돌리기 전 비율이다. */
 export function resolvedLayout(block: PhotosBlock, aspects: number[]): Exclude<LayoutKind, 'auto'> {
-  if (block.layout !== 'auto') return block.layout;
+  if (block.layout !== 'auto') return effectiveKind(block.layout, block.items.length);
   return pickLayout(block.items.map((it, i) => turnedAspect(aspects[i]!, it.turn)));
 }
 

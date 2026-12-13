@@ -209,6 +209,13 @@ describe('place: placeBelow, readingOrder, resolvedLayout', () => {
     expect(resolvedLayout(turned, [1.5])).toBe('half');
     expect(resolvedLayout(bundle('p', [photoItem('a')], 'grid'), [1.5])).toBe('grid');
   });
+
+  test('resolvedLayout은 모자라거나 넘치면 실제로 그려지는 배치를 돌려준다', () => {
+    const four = bundle('p', ['a', 'b', 'c', 'd'].map((k) => photoItem(k)), 'inset');
+    expect(resolvedLayout(four, [1.5, 1.5, 1.5, 1.5])).toBe('bigTop');
+    const three = bundle('p', ['a', 'b', 'c'].map((k) => photoItem(k)), 'inset');
+    expect(resolvedLayout(three, [1.5, 1.5, 1.5])).toBe('inset');
+  });
 });
 
 describe('place: tidy and reorder', () => {

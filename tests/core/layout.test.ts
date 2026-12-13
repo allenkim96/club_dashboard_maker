@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { computeLayout, pickLayout } from '../../src/core/layout';
+import { computeLayout, LAYOUT_FIT, LAYOUT_NAMES, pickLayout } from '../../src/core/layout';
+import { LAYOUT_KINDS } from '../../src/core/types';
 
 describe('pickLayout', () => {
   test.each([[[1.5], 'row'], [[0.56], 'half'], [[1.5, 1.5], 'column'], [[0.56, 0.56], 'row'], [[0.56, 1.5], 'row'],
@@ -54,4 +55,14 @@ describe('computeLayout', () => {
     }
   });
   test('empty input has no height', () => expect(computeLayout([], 'auto', 1200)).toEqual({ height: 0, rects: [] }));
+});
+
+describe('14종 표', () => {
+  test.each([[5], [9], [12]])('자동은 %i장이면 justified', (n) => expect(pickLayout(Array(n).fill(0.75))).toBe('justified'));
+  test('LAYOUT_FIT과 LAYOUT_NAMES가 14종 모두를 갖는다', () => {
+    expect(Object.keys(LAYOUT_FIT).sort()).toEqual([...LAYOUT_KINDS].sort());
+    expect(Object.keys(LAYOUT_NAMES).sort()).toEqual([...LAYOUT_KINDS].sort());
+    expect(LAYOUT_FIT.bigCenter).toEqual({ min: 3, max: 7 }); expect(LAYOUT_FIT.auto).toEqual({ min: 1, max: 12 });
+    expect(LAYOUT_NAMES.circles).toBe('동그라미 얼굴'); expect(LAYOUT_NAMES.bigTop).toBe('큰 사진+아래');
+  });
 });

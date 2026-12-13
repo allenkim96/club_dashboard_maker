@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { groupPhotos, type PhotoInput } from './arrange';
 import { bundleBottom, bundleBoxes, cleanZoom, fitBox, heightLimit, hits, isFree, orderAfter, placeBelow, readingOrder, repairBoxes, round4, safeAspect, sameBox, swapChangesOrder, tidyBoxes, turnedAspect, turnedBox } from './place';
 import {
-  docVersion, type AssetRef, type Block, type Box, type GifBlock, type Label, type LayoutKind, type Overlay, type PhotoItem, type PhotosBlock,
+  docVersion, LAYOUT_KINDS, type AssetRef, type Block, type Box, type GifBlock, type Label, type LayoutKind, type Overlay, type PhotoItem, type PhotosBlock,
   type SequenceBlock, type SequenceCut, type Story, type TextBlock,
 } from './types';
 
@@ -72,7 +72,7 @@ const LabelBodyShape = {
   text: z.string(), x: z.number(), y: z.number(),
   rotate: z.number(), color: z.string(), size: z.number(),
 };
-const LayoutSchema = z.enum(['auto', 'row', 'column', 'bigTop', 'grid', 'half']);
+const LayoutSchema = z.enum(LAYOUT_KINDS);
 const CutInputSchema = z.object({ src: AssetRefSchema, t: z.number() });
 const GifInputSchema = z.object({
   video: AssetRefSchema, from: z.number(), to: z.number(), speed: z.union([z.literal(1), z.literal(0.5)]),

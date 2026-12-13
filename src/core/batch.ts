@@ -4,7 +4,7 @@ import { assetAspect, assetKey } from './assetIndex';
 import { applyCommand, CommandError, type Aspects, type Command, type CutInput } from './commands';
 import type { AssetInfo } from './library';
 import { MISSING_ASPECT } from './place';
-import type { AssetRef, Block, Story } from './types';
+import { LAYOUT_KINDS, type AssetRef, type Block, type Story } from './types';
 
 /** 한 묶음에 담을 수 있는 명령 수의 한도(호출하는 쪽이 지킨다). */
 export const BATCH_LIMIT = 200;
@@ -18,7 +18,7 @@ const id = z.string();
 const blockRef = id;
 const path = z.string();
 const CutPathSchema = z.object({ path, t: z.number() });
-const LayoutSchema = z.enum(['auto', 'row', 'column', 'bigTop', 'grid', 'half']);
+const LayoutSchema = z.enum(LAYOUT_KINDS);
 const BoxSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
 const XY = z.object({ x: z.number(), y: z.number() });
 const TitleSchema = z.object({ text: z.string(), color: z.string().optional(), size: z.number().optional() });

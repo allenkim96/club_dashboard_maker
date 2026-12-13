@@ -1,4 +1,5 @@
 import { MAX_PER_BLOCK } from './commands';
+import { LAYOUT_NAMES } from './layout';
 import type { LayoutKind, Overlay, Story } from './types';
 
 /**
@@ -13,9 +14,6 @@ export const IMPORT_LABEL = '작업 파일 불러옴';
 type AnyCommand = { type: string } & Record<string, unknown>;
 type Namer = string | ((cmd: AnyCommand, before: Story) => string);
 
-const LAYOUT_NAMES: Record<LayoutKind, string> = {
-  row: '한 줄', column: '쌓기', bigTop: '큰 사진+아래', grid: '격자', half: '절반', auto: '자동',
-};
 const BLOCK_NAMES: Record<string, string> = {
   photos: '사진 묶음', text: '글', sequence: '연속 컷', gif: '움짤', logo: '로고',
 };

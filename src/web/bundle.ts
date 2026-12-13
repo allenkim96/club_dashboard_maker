@@ -1,9 +1,9 @@
 import type { Aspects } from '../core/commands';
 import type { AssetInfo } from '../core/library';
-import type { PhotosBlock } from '../core/types';
+import type { LayoutKind, PhotosBlock } from '../core/types';
 import { bundleBoxes, bundleGeometry, isFree, orderAfter, readingOrder, resolvedLayout, safeAspect, tidyBoxes } from '../core/place';
 import { assetAspect } from '../render/StoryView';
-import { LAYOUTS } from './fields';
+import { LAYOUT_NAMES } from '../core/layout';
 
 /** 묶음 사진들의 비율(items 순서, 돌리기 전): 그리기(StoryView)가 같은 자료 표로 쓰는 값 그대로다. */
 export function aspectList(block: PhotosBlock, assets: Map<string, AssetInfo>): number[] {
@@ -15,7 +15,7 @@ export function aspectsOf(block: PhotosBlock, assets: Map<string, AssetInfo>): A
   return Object.fromEntries(block.items.map((it) => [it.id, assetAspect(it.src, assets)]));
 }
 
-const layoutName = (id: string) => LAYOUTS.find((l) => l.id === id)!.name;
+const layoutName = (id: LayoutKind) => LAYOUT_NAMES[id];
 
 /** 묶음의 상태 글자(설계 9.6): '직접 놓음' | '템플릿: 격자' | '템플릿: 자동 (큰 사진+아래)' */
 export function bundleState(block: PhotosBlock, assets: Map<string, AssetInfo>): string {
