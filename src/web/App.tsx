@@ -615,10 +615,15 @@ export function Editor(props: {
     logoUrl: null, // 동호회 로고는 뺐다(사용자 요청): 이미지 끝에 아무것도 붙지 않는다
   }), [assetIndex, activity]);
 
-  // 자료 칸의 "묶음으로 넣기", "이야기 끝에 넣기": 종이가 받아 이야기 끝에 넣는다(사진이 날아가 앉는다). 빈 사진 자리를 고른 동안은 그 자리를 채운다.
+  // 자료 칸의 "묶음으로 넣기", "이야기 끝에 넣기": 종이가 받아 이야기 끝에 넣는다(사진이 날아가 앉는다). 무엇을 골랐든 이야기 끝이다.
   const insertAtEnd = useCallback((refs: AssetRef[]) => {
-    setInsertRequest((prev) => ({ key: (prev?.key ?? 0) + 1, refs, ...(photoBlank !== null ? { blank: photoBlank } : {}) }));
-  }, [photoBlank]);
+    setInsertRequest((prev) => ({ key: (prev?.key ?? 0) + 1, refs }));
+  }, []);
+  // 빈 사진 자리를 고른 동안(설계 6.5): 자료 칸의 고른 사진 단추만 "이 자리에 넣기"가 되어 그 자리를 채운다(시간 묶음 단추는 그대로 이야기 끝).
+  const fillPicked = useMemo(() => (photoBlank === null ? null : {
+    label: FILL_HERE,
+    onFill: (refs: AssetRef[]) => setInsertRequest((prev) => ({ key: (prev?.key ?? 0) + 1, refs, blank: photoBlank })),
+  }), [photoBlank]);
 
   // 미니맵은 작은 사본으로 그린다(자료 칸이 쓰는 것과 같은 사본).
   const miniCtx = useMemo<RenderCtx>(() => ({ ...ctx, urlFor: (ref) => api.imageUrl(activity, ref, 320) }), [ctx, activity]);
@@ -773,7 +778,7 @@ export function Editor(props: {
               ) : (
                 <AssetPane
                   activity={activity} assets={paneAssets} used={used} onSelectionChange={setPending} clearKey={clearPick} onInsert={insertAtEnd}
-                  insertLabel={photoBlank !== null ? FILL_HERE : undefined}
+                  fillPicked={fillPicked}
                   onOpenVideo={replacing !== null ? undefined : openVideoAtEnd} videoSeconds={videoSeconds} onDropFiles={frozen ? undefined : dropOnList} fresh={fresh}
                   onPickOne={replacing !== null ? pickReplacement : null}
                 />

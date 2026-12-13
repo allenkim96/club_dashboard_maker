@@ -198,6 +198,36 @@ describe('Editor: 빈 자리 채우기', () => {
     expect(command).toHaveBeenCalledTimes(1);
   });
 
+  test('빈 사진 자리를 고른 채 시간 묶음의 "묶음으로 넣기"는 지금처럼 이야기 끝에 넣고, 고른 사진의 "이 자리에 넣기"만 그 자리를 채운다', async () => {
+    const user = userEvent.setup();
+    setup(story());
+    const bundle: Block = {
+      id: 'p9', type: 'photos', layout: 'row',
+      items: [{ id: 'i1', src: ref('사진 1.jpg'), focus: { x: 0.5, y: 0.5 }, labels: [] }, { id: 'i2', src: ref('사진 2.jpg'), focus: { x: 0.5, y: 0.5 }, labels: [] }],
+    };
+    const command = vi.spyOn(api, 'command').mockResolvedValue(story([TEXT, PHOTO_BLANK, SEQ_BLANK, END, bundle], 2));
+    await screen.findByRole('button', { name: '사진 2.jpg' });
+    fireEvent.click(boxOf('b1'));
+    // (a) 묶음 단추: 글도 하는 일도 그대로(이야기 끝, 빈 자리는 그대로)
+    const add = screen.getAllByRole('button', { name: /묶음으로 넣기$/ })[0]!; // 사진 두 장의 묶음(시간 모르는 영상은 따로)
+    expect(add.textContent).toBe('묶음으로 넣기');
+    await user.click(add);
+    await waitFor(() => expect(command).toHaveBeenCalledTimes(1));
+    expect(command).toHaveBeenCalledWith(ACTIVITY, {
+      type: 'insertPhotos', at: 4,
+      photos: [{ src: ref('사진 1.jpg'), takenAt: 1000, aspect: 1600 / 1200 }, { src: ref('사진 2.jpg'), takenAt: 2000, aspect: 900 / 1600 }],
+    });
+
+    // (b) 고른 사진의 단추는 그 자리를 채운다
+    fireEvent.click(boxOf('b1'));
+    await user.click(screen.getByRole('button', { name: /^사진 2\.jpg/ })); // 이제 쓴 사진(사용됨)이어도 고를 수 있다
+    await user.click(await screen.findByRole('button', { name: FILL_HERE }));
+    await waitFor(() => expect(command).toHaveBeenCalledTimes(2));
+    expect(command).toHaveBeenLastCalledWith(ACTIVITY, {
+      type: 'fillBlank', blockId: 'b1', photos: [{ src: ref('사진 2.jpg'), takenAt: 2000, aspect: 900 / 1600 }],
+    });
+  });
+
   test('빈 연속 컷 자리를 고른 채 영상을 누르면 필름 띠가 "이 자리에 넣기"로 열리고 fillBlank(sequence)', async () => {
     const user = userEvent.setup();
     setup(story());
