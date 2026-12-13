@@ -26,5 +26,5 @@ it('the registration examples survive ordinary Windows paths', async () => {
   expect(section).toContain('`\\`를 모두 두 번씩 적어야 합니다');
 
   // Claude Code 줄은 공백이 있는 경로도 한 인자로 넘기도록 따옴표로 감싼다.
-  expect(section).toMatch(/\nclaude mcp add club-post-maker -- node "[A-Z]:\/[^"\\]+\/bin\/mcp\.mjs"\n/);
+  expect(section).toMatch(/\nclaude mcp add --scope user club-post-maker -- node "[A-Z]:\/[^"\\]+\/bin\/mcp\.mjs"\n/);
 });

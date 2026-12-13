@@ -47,10 +47,10 @@ Claude 데스크톱 앱: 설정 → 개발자 → 설정 편집으로 `claude_de
 
 `node`를 찾지 못한다고 나오면 `command`에 `node.exe`의 전체 경로를 적습니다(예: `C:/Program Files/nodejs/node.exe`).
 
-Claude Code: 경로에 공백이 있어도 되도록 경로를 따옴표로 감쌉니다.
+Claude Code: 경로에 공백이 있어도 되도록 경로를 따옴표로 감쌉니다. `--scope user`를 붙여야 어느 폴더에서 Claude Code를 켜도 이 도구가 연결됩니다(붙이지 않으면 명령을 실행한 폴더에서만 연결됩니다).
 
 ```
-claude mcp add club-post-maker -- node "C:/Users/이름/club-post-maker/bin/mcp.mjs"
+claude mcp add --scope user club-post-maker -- node "C:/Users/이름/club-post-maker/bin/mcp.mjs"
 ```
 
 쓰는 법: Claude 대화에서 "등록 초안 만들기" 바로가기를 고르거나, "○○ 폴더로 등록 초안 만들어 줘"라고 말합니다.
