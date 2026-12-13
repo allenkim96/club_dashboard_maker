@@ -1,13 +1,13 @@
 import { McpServer } from '@modelcontextprotocol/server';
+import { z } from 'zod';
 import { registerAssetTools, type ToolResult } from './assetTools';
 import { ToolError, type ToolClient } from './client';
+import { draftPostPrompt, INSTRUCTIONS } from './guide';
+import { registerStoryTools } from './storyTools';
 
 export type McpDeps = { tool(): Promise<ToolClient>; forget(): void; openBrowser(url: string): void };
 
 export const UNEXPECTED = '예상하지 못한 오류가 났습니다. 다시 시도해 주세요.';
-
-// Task 10이 채운다.
-const INSTRUCTIONS = '';
 
 export function createMcpServer(deps: McpDeps): McpServer {
   const server = new McpServer({ name: 'club-post-maker', version: '0.1.0' }, { instructions: INSTRUCTIONS });
@@ -26,5 +26,17 @@ export function createMcpServer(deps: McpDeps): McpServer {
     }
   };
   registerAssetTools(server, { tool: deps.tool, openBrowser: deps.openBrowser, guard });
+  registerStoryTools(server, { tool: deps.tool, guard });
+
+  server.registerPrompt('draft_post', {
+    title: '등록 초안 만들기',
+    description: '활동 폴더의 사진·영상을 살펴보고 동호회 게시판 등록 초안을 만듭니다.',
+    argsSchema: z.object({
+      folder: z.string().describe('활동 폴더의 이름이나 경로'),
+      note: z.string().optional().describe('덧붙일 말: 간 사람, 날씨, 분위기 등'),
+    }),
+  }, ({ folder, note }) => ({
+    messages: [{ role: 'user', content: { type: 'text', text: draftPostPrompt(folder, note) } }],
+  }));
   return server;
 }

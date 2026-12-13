@@ -21,14 +21,14 @@ export type AssetToolDeps = {
   guard<A>(fn: Handler<A>): Handler<A>;
 };
 
-const text = (t: string): ToolResult => ({ content: [{ type: 'text', text: t }] });
+export const text = (t: string): ToolResult => ({ content: [{ type: 'text', text: t }] });
 const withImage = (t: string, jpeg: Buffer): ToolResult => ({
   content: [{ type: 'image', data: jpeg.toString('base64'), mimeType: 'image/jpeg' }, { type: 'text', text: t }],
 });
 const enc = encodeURIComponent;
 
 const Item = z.union([z.number().int().min(1), z.string().min(1)]).describe('list_assets의 번호 또는 자료 경로');
-const FolderId = z.string().min(1).describe('폴더 id(list_folders나 open_folder가 알려 준다)');
+export const FolderId = z.string().min(1).describe('폴더 id(list_folders나 open_folder가 알려 준다)');
 
 export function registerAssetTools(server: McpServer, deps: AssetToolDeps): void {
   // 번호로 자료를 가리킬 때 쓰려고 폴더별 마지막 자료 목록을 기억한다.
