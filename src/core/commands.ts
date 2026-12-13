@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { groupPhotos, type PhotoInput } from './arrange';
+import { effectiveKind } from './layout';
+import { faceCard, floatingOf } from './looks';
 import { bundleBottom, bundleBoxes, cleanZoom, fitBox, heightLimit, hits, isFree, orderAfter, placeBelow, readingOrder, repairBoxes, round4, safeAspect, sameBox, swapChangesOrder, tidyBoxes, turnedAspect, turnedBox } from './place';
 import {
   docVersion, LAYOUT_KINDS, type AssetRef, type Block, type Box, type GifBlock, type Label, type LayoutKind, type Overlay, type PhotoItem, type PhotosBlock,
@@ -146,7 +148,10 @@ export class CommandError extends Error {
   }
 }
 
-export const MAX_PER_BLOCK = 4;
+/** 한 묶음의 사진 수 한도(설계 5.2). 처음 넣을 때 자동으로 묶는 장수(arrange.ts의 MAX_PER_GROUP)와는 따로다. */
+export const MAX_PER_BLOCK = 12;
+/** tidyBlock이 동그라미 얼굴 묶음을 거절하는 문장(설계 5.4): 당겨 붙이면 칸 사이와 가운데 정렬이 없어진다. */
+export const TIDY_CIRCLES = '동그라미 얼굴 묶음은 빈틈 정리를 하지 않습니다. 배치를 다시 고르세요';
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const clampInt = (v: number, lo: number, hi: number) => clamp(Math.trunc(v), lo, hi);
@@ -313,10 +318,10 @@ function frozenBoxes(block: PhotosBlock, aspects: Aspects | undefined, width: nu
   return bundleBoxes(block, block.items.map((it) => aspects[it.id]!), width);
 }
 
-/** 섞인 묶음이면 모든 box를 지우고, 직접 놓은 묶음이면 repairBoxes의 결과를 적는다(바른 칸이면 그대로다). */
+/** 섞인 묶음이면 모든 box를 지우고, 직접 놓은 묶음이면 repairBoxes의 결과를 적는다(바른 칸이면 그대로다. 떠 있는 칸은 겹쳐도 그대로). */
 function normalizeBundle(block: PhotosBlock, width: number): void {
   if (isFree(block)) {
-    const boxes = repairBoxes(block.items.map((it) => it.box!), width);
+    const boxes = repairBoxes(block.items.map((it) => it.box!), width, floatingOf(block));
     block.items.forEach((it, i) => { it.box = boxes[i]!; });
   } else {
     for (const it of block.items) delete it.box;
@@ -325,9 +330,10 @@ function normalizeBundle(block: PhotosBlock, width: number): void {
 
 /**
  * 명령으로는 만들어지지 않는 문서인가(밖에서 온 작업 파일을 검사한다). 고쳐 맞추지 않고 알리기만 한다:
- * 겹치는 id(블록, 사진·컷, 사진 위 글자), 4장보다 많거나 빈 사진 묶음, 0~1 밖의 보이는 부분·글자 자리,
+ * 겹치는 id(블록, 사진·컷, 사진 위 글자), MAX_PER_BLOCK장보다 많거나 빈 사진 묶음, 0~1 밖의 보이는 부분·글자 자리,
  * ±45도 밖의 기울기, 글자 크기 범위 밖의 제목·글자, 4~6개가 아닌 컷, 맞지 않는 움짤, 빈 글 블록, 끝이 아닌 로고나 두 개의 로고,
- * 일부 사진에만 box가 있는 묶음, repairBoxes가 바꾸는 칸들(겹침, 폭 밖, 소수, 0 크기). 묶음 높이는 보지 않는다(얼린 템플릿은 20000을 넘을 수 있다).
+ * 일부 사진에만 box가 있는 묶음, repairBoxes가 바꾸는 칸들(겹침, 폭 밖, 소수, 0 크기. 떠 있는 칸의 겹침은 바르다).
+ * 묶음 높이는 보지 않는다(얼린 템플릿은 20000을 넘을 수 있다).
  */
 export function storyFault(story: Story): string | null {
   const ids = { block: new Set<string>(), item: new Set<string>(), label: new Set<string>() };
@@ -357,7 +363,7 @@ export function storyFault(story: Story): string | null {
         if (b.items.some((it) => it.box !== undefined)) {
           if (!isFree(b)) return '사진 자리';
           const boxes = b.items.map((it) => it.box!);
-          if (!sameBoxes(repairBoxes(boxes, story.width), boxes)) return '사진 자리';
+          if (!sameBoxes(repairBoxes(boxes, story.width, floatingOf(b)), boxes)) return '사진 자리';
         }
         break;
       case 'sequence':
@@ -381,6 +387,21 @@ export function storyFault(story: Story): string | null {
     }
   }
   return null;
+}
+
+/**
+ * 직접 놓은 묶음 dest에 사진을 더할 때 placeBelow의 opts(설계 5.4): dest의 떠 있는 칸 표, 동그라미 얼굴 묶음이면 첫 사진 카드의 지름.
+ * 사진을 dest.items에 넣기 전에 부른다.
+ */
+function belowOpts(dest: PhotosBlock, width: number): { floating: boolean[]; card?: number } {
+  const floating = floatingOf(dest);
+  if (dest.layout !== 'circles') return { floating };
+  return { floating, card: faceCard(bundleBoxes(dest, [], width)[0]!, width).circle.w };
+}
+
+/** 사진 index를 boxes[index]에서 next로 옮겨도 되는가(겹침만): 떠 있는 사진은 늘 되고, 아니면 떠 있지 않은 다른 칸과 겹치지 않아야 한다. */
+function clearOf(boxes: Box[], floating: readonly boolean[], index: number, next: Box): boolean {
+  return floating[index] === true || !boxes.some((b, i) => i !== index && floating[i] !== true && hits(b, next));
 }
 
 function splitParagraphs(text: string): string[] {
@@ -457,7 +478,7 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       const rest = cmd.photos.slice(room);
       const added = fill.map(p => toItem(p, newId));
       if (isFree(block)) {
-        const boxes = placeBelow(block.items.map(it => it.box!), fill.map(p => safeAspect(p.aspect)), s.width);
+        const boxes = placeBelow(block.items.map(it => it.box!), fill.map(p => safeAspect(p.aspect)), s.width, belowOpts(block, s.width));
         added.forEach((it, k) => { it.box = boxes[k]!; });
       }
       block.items.push(...added);
@@ -500,8 +521,8 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
     case 'setLayout': {
       const block = photosBlock(s, cmd.blockId);
       if (isFree(block)) {
-        // 사용자가 끌어서 바꾼 순서를 템플릿이 그대로 따른다: 보이는 순서로 다시 늘어놓는다
-        const order = readingOrder(repairBoxes(block.items.map(it => it.box!), s.width));
+        // 사용자가 끌어서 바꾼 순서를 템플릿이 그대로 따른다: 보이는 순서(떠 있는 칸은 겹친 그 자리)로 다시 늘어놓는다
+        const order = readingOrder(repairBoxes(block.items.map(it => it.box!), s.width, floatingOf(block)));
         block.items = order.map(i => block.items[i]!);
       }
       for (const it of block.items) delete it.box;
@@ -575,12 +596,15 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       const item = photoItem(s, cmd.blockId, cmd.itemId);
       const index = block.items.indexOf(item);
       const boxes = frozenBoxes(block, cmd.aspects, s.width);
+      const floating = floatingOf(block);
       const now = boxes[index]!;
       const next = fitBox(cmd.box, now, s.width);
       if (sameBox(next, now)) throw new CommandError('사진의 자리가 그대로입니다');
-      if (boxes.some((b, i) => i !== index && hits(b, next))) throw new CommandError('다른 사진과 겹쳐서 그 자리에 놓을 수 없습니다');
+      if (!clearOf(boxes, floating, index, next)) throw new CommandError('다른 사진과 겹쳐서 그 자리에 놓을 수 없습니다');
       const height = bundleBottom(boxes);
       if (next.y + next.h > heightLimit(height)) throw new CommandError('묶음이 너무 길어집니다. 사진을 다른 묶음으로 나누세요');
+      // 처음 얼릴 때는 실제로 그려진 배치를 적는다(설계 5.4): 얼린 순간 꾸밈이 생기거나 사라지지 않는다. auto는 그대로 auto
+      if (!isFree(block) && block.layout !== 'auto') block.layout = effectiveKind(block.layout, block.items.length);
       block.items.forEach((it, i) => { it.box = i === index ? next : boxes[i]!; });
       for (const want of cmd.labels ?? []) {
         const label = item.labels.find((l) => l.id === want.id);
@@ -592,9 +616,11 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
     }
     case 'tidyBlock': {
       const block = photosBlock(s, cmd.blockId);
+      if (block.layout === 'circles') throw new CommandError(TIDY_CIRCLES);
       if (!isFree(block)) throw new CommandError('정리할 빈틈이 없습니다');
-      const boxes = repairBoxes(block.items.map((it) => it.box!), s.width);
-      const tidy = tidyBoxes(boxes, s.width);
+      const floating = floatingOf(block);
+      const boxes = repairBoxes(block.items.map((it) => it.box!), s.width, floating);
+      const tidy = tidyBoxes(boxes, s.width, floating);
       if (sameBoxes(tidy, boxes)) throw new CommandError('정리할 빈틈이 없습니다');
       block.items.forEach((it, i) => { it.box = tidy[i]!; });
       break;
@@ -625,9 +651,13 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       const i = block.items.indexOf(first);
       const j = block.items.indexOf(second);
       if (isFree(block)) {
-        // 칸은 그대로 두고 두 사진이 칸을 맞바꾼다. items 순서는 그대로다.
+        // 칸은 그대로 두고 두 사진이 칸을 맞바꾸며 items 안의 자리도 맞바꾼다(설계 5.4): 꾸밈은 items의 자리를 따르므로
+        // 속 사진의 바탕 칸으로 간 사진이 바탕(items[0])이 된다. 겹침이 없는 묶음에서는 items 순서가 보이지 않는다.
         first.box = boxes[j]!;
         second.box = boxes[i]!;
+        const items = block.items.slice();
+        [items[i], items[j]] = [items[j]!, items[i]!];
+        block.items = items;
       } else {
         const aspects = block.items.map((it) => safeAspect(cmd.aspects?.[it.id]));
         if (!swapChangesOrder(block, aspects, s.width, cmd.a, cmd.b)) throw new CommandError('사진의 순서가 그대로입니다');
@@ -648,7 +678,7 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
         if (refusal === 'full') throw new CommandError(`한 묶음에는 사진을 ${MAX_PER_BLOCK}장까지 넣을 수 있습니다`);
         delete item.box;
         if (isFree(dest)) {
-          item.box = placeBelow(dest.items.map(it => it.box!), [turnedAspect(safeAspect(cmd.aspect), item.turn)], s.width)[0]!;
+          item.box = placeBelow(dest.items.map(it => it.box!), [turnedAspect(safeAspect(cmd.aspect), item.turn)], s.width, belowOpts(dest, s.width))[0]!;
         }
         from.items = from.items.filter(it => it.id !== cmd.itemId);
         if (from.items.length === 0) blocks.splice(fromIndex, 1);
@@ -711,13 +741,14 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       else item.turn = turn as 90 | 180 | 270;
       item.focus = { x: round4(1 - item.focus.y), y: round4(item.focus.x) };
       if (isFree(block)) {
-        // 칸도 가운데를 붙잡고 맞바꾼다. 들어가지 않으면 칸은 그대로 두고 그림만 돈다(설계 6.9)
-        const boxes = repairBoxes(block.items.map((it) => it.box!), s.width);
+        // 칸도 가운데를 붙잡고 맞바꾼다. 들어가지 않으면 칸은 그대로 두고 그림만 돈다(설계 6.9). 겹침은 setItemBox와 같은 규칙(설계 5.4)
+        const floating = floatingOf(block);
+        const boxes = repairBoxes(block.items.map((it) => it.box!), s.width, floating);
         const index = block.items.indexOf(item);
         const next = turnedBox(boxes[index]!);
         const height = bundleBottom(boxes);
         const fits = next.x >= 0 && next.x + next.w <= s.width && next.y >= 0
-          && !boxes.some((b, i) => i !== index && hits(b, next))
+          && clearOf(boxes, floating, index, next)
           && next.y + next.h <= heightLimit(height);
         if (fits) item.box = next;
       }

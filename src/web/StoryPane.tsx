@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
 import type { PhotoInput } from '../core/arrange';
-import { applyCommand, type Aspects, type Command } from '../core/commands';
+import { applyCommand, MAX_PER_BLOCK, type Aspects, type Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
 import { bundleBottom, bundleBoxes, bundleGeometry, cleanZoom, cropNudge, cropZoom, guidesOn, isFree, moveStep, readingOrder, sameBox, snapMove, stuckReason, swapChangesOrder, zoomOf, type Guides } from '../core/place';
 import { pullEdges, resizeLead, resizeLimits, resizeStep, snapResize, type Handle } from '../core/place';
@@ -1291,7 +1291,7 @@ export function StoryPane(props: {
     const figure = root.current?.querySelector<HTMLElement>(`figure[data-item-id="${itemId}"]`);
     // 알림은 명령이 받아들여진 뒤에만(거절됐으면 옮기지 않은 일을 말하지 않는다)
     void sendMove(blockId, itemId, place.target, figure?.getBoundingClientRect() ?? null).then((ok) => {
-      if (ok && place.passedFull) say('사진 4장이 다 찬 묶음을 지나 새 묶음으로 옮겼습니다.');
+      if (ok && place.passedFull) say(`사진 ${MAX_PER_BLOCK}장이 다 찬 묶음을 지나 새 묶음으로 옮겼습니다.`);
     });
   }
 
@@ -2297,7 +2297,7 @@ export function StoryPane(props: {
           )}
           {fullBox && (
             <div className="mark mark-full" style={fullBox} aria-hidden="true">
-              <span className="mark-note">사진 4장이 다 찼습니다</span>
+              <span className="mark-note">{`사진 ${MAX_PER_BLOCK}장이 다 찼습니다`}</span>
             </div>
           )}
 

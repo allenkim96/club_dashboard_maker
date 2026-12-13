@@ -1,8 +1,12 @@
 import { describe, expect, test, vi } from 'vitest';
-import { applyCommand, CommandError, CommandSchema, type Command } from '../../src/core/commands';
+import { applyCommand, CommandError, CommandSchema, MAX_PER_BLOCK, moveRefusal, storyFault, TIDY_CIRCLES, type Command } from '../../src/core/commands';
+import { computeLayout, effectiveKind } from '../../src/core/layout';
+import { looksOf } from '../../src/core/looks';
+import { bundleGeometry } from '../../src/core/place';
 import {
-  emptyStory, StorySchema, type GifBlock, type PhotoItem, type PhotosBlock, type SequenceBlock, type Story, type TextBlock,
+  emptyStory, LAYOUT_KINDS, StorySchema, type Box, type GifBlock, type LayoutKind, type PhotoItem, type PhotosBlock, type SequenceBlock, type Story, type TextBlock,
 } from '../../src/core/types';
+import { B, boxesOf, freeBundle, freeLayoutBundle, layoutBundle, storyOf } from '../helpers/bundles';
 
 const ids = () => { let n = 0; return () => `id${++n}`; };
 const ph = (n: number) => ({ src: { root: 'activity', path: `p${n}.jpg` } as const, takenAt: n * 1000, aspect: 1.5 });
@@ -40,18 +44,18 @@ describe('applyCommand', () => {
       .toEqual(['첫 줄\n둘째 줄', '다음 문단']));
   test('insertText with only whitespace is a no-op', () =>
     expect(applyCommand(empty, { type: 'insertText', at: 0, text: ' \n ' }, ids())).toEqual(empty));
-  test('addPhotosToBlock overflows past 4 into a new bundle after it', () => {
-    const base = story(photos('b1', 3), text('t1', 'x'));
+  test('addPhotosToBlock overflows past 12 into a new bundle after it', () => {
+    const base = story(photos('b1', 11), text('t1', 'x'));
     const s = applyCommand(base, { type: 'addPhotosToBlock', blockId: 'b1', photos: [ph(1), ph(2), ph(3)] }, ids());
     expect(s.blocks.map(b => b.type)).toEqual(['photos', 'photos', 'text']);
-    expect(pb(s, 0).items).toHaveLength(4);
-    expect(pb(s, 0).items[3]!.src.path).toBe('p1.jpg');
+    expect(pb(s, 0).items).toHaveLength(12);
+    expect(pb(s, 0).items[11]!.src.path).toBe('p1.jpg');
     expect(pb(s, 1).items.map(i => i.src.path)).toEqual(['p2.jpg', 'p3.jpg']);
     expect(StorySchema.parse(s)).toEqual(s);
   });
   test('addPhotosToBlock on a full block puts everything in new bundles', () => {
-    const s = applyCommand(story(photos('b1', 4)), { type: 'addPhotosToBlock', blockId: 'b1', photos: [ph(1)] }, ids());
-    expect(pb(s, 0).items).toHaveLength(4);
+    const s = applyCommand(story(photos('b1', 12)), { type: 'addPhotosToBlock', blockId: 'b1', photos: [ph(1)] }, ids());
+    expect(pb(s, 0).items).toHaveLength(12);
     expect(pb(s, 1).items).toHaveLength(1);
   });
   test('removePhoto on last item removes block', () => {
@@ -515,4 +519,168 @@ test('applyCommand writes the version from the content', () => {
   expect(applyCommand(zoomed, { type: 'setTitleText', title: 'x' }, ids()).version).toBe(2);
   expect(applyCommand({ ...zoomed, version: 1 }, { type: 'setTitleText', title: 'x' }, ids()).version).toBe(2);
   expect(applyCommand({ ...plain, version: 2 }, { type: 'setTitleText', title: 'x' }, ids()).version).toBe(1);
+});
+
+describe('looks, floating photos and 12 photos per bundle (설계 5.2, 5.4)', () => {
+  const pblock = (s: Story, id = 'p') => s.blocks.find((b) => b.id === id) as PhotosBlock;
+  const setBox = (s: Story, itemId: string, box: Box, aspects?: Record<string, number>) =>
+    applyCommand(s, { type: 'setItemBox', blockId: 'p', itemId, box, aspects }, ids());
+  /** p1…pn 모두 같은 비율 */
+  const same = (n: number, a = 1.5) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`p${i + 1}`, a]));
+  const BASE = B(0, 0, 1200, 800);
+  const RIGHT = B(788, 268, 360, 480);
+  const LEFT = B(52, 268, 360, 480);
+  /** 템플릿 속 사진 3장(바탕 가로, 작은 사진 둘은 세로)을 얼린 묶음: 왼쪽 작은 사진 p3을 바탕 안에서 조금 옮겼다. */
+  const frozenInset = () => setBox(storyOf(layoutBundle('inset', 3)), 'p3', B(40, 268, 360, 480), { p1: 1.5, p2: 0.75, p3: 0.75 });
+  const OVERLAP = '다른 사진과 겹쳐서 그 자리에 놓을 수 없습니다';
+
+  test('처음 얼릴 때 그려진 배치를 적는다: inset 4장 → bigTop', () => {
+    const out = setBox(storyOf(layoutBundle('inset', 4)), 'p4', B(798, 1100, 402, 266), same(4));
+    expect(pblock(out).layout).toBe('bigTop');
+    expect(boxesOf(out, 'p')).toEqual({ p1: BASE, p2: B(0, 800, 399, 266), p3: B(399, 800, 399, 266), p4: B(798, 1100, 402, 266) });
+    expect(looksOf(pblock(out))).toEqual(Array(4).fill('plain'));
+  });
+
+  test('a template inset of three is frozen as drawn: it stays inset and its small photos stay framed over the base', () => {
+    const out = frozenInset();
+    expect(pblock(out).layout).toBe('inset');
+    expect(boxesOf(out, 'p')).toEqual({ p1: BASE, p2: RIGHT, p3: B(40, 268, 360, 480) });
+    expect(looksOf(pblock(out))).toEqual(['plain', 'framed', 'framed']);
+    expect(storyFault(out)).toBeNull();
+  });
+
+  test.each(LAYOUT_KINDS.filter((k) => k !== 'auto'))('the first touch of a %s template writes the kind it draws', (kind) => {
+    for (const n of [1, 2, 3, 4, 5]) {
+      const out = setBox(storyOf(layoutBundle(kind, n)), `p${n}`, B(0, 19000, 100, 100), same(n));
+      expect(pblock(out).layout, `${kind} ${n}`).toBe(effectiveKind(kind, n));
+    }
+  });
+
+  test('처음 얼려도 auto는 auto', () => {
+    expect(pblock(setBox(storyOf(layoutBundle('auto', 3)), 'p3', B(0, 19000, 100, 100), same(3))).layout).toBe('auto');
+    expect(pblock(setBox(storyOf(layoutBundle('auto', 5)), 'p5', B(0, 19000, 100, 100), same(5))).layout).toBe('auto');
+  });
+
+  test('a bundle that is already free keeps its layout', () =>
+    expect(pblock(setBox(storyOf(freeLayoutBundle('inset', 5)), 'p5', B(500, 1000, 100, 100))).layout).toBe('inset'));
+
+  test.each([4, 5])('circles를 처음 손대도 묶음 높이가 그대로 (%i장)', (n) => {
+    const aspects = Array<number>(n).fill(1.5);
+    const drawn = computeLayout(aspects, 'circles', 1200);
+    const first = drawn.rects[0]!;
+    const out = setBox(storyOf(layoutBundle('circles', n)), 'p1', { ...first, x: first.x + 10 }, same(n));
+    expect(pblock(out).layout).toBe('circles');
+    expect(bundleGeometry(pblock(out), aspects, 1200).height).toBe(drawn.height);
+  });
+
+  test('setItemBox: framed는 바탕과 겹쳐 놓을 수 있고, plain끼리는 거절', () => {
+    const s = frozenInset();
+    // 떠 있는 사진은 바탕과도, 다른 떠 있는 사진과도 겹쳐 놓는다
+    expect(boxesOf(setBox(s, 'p2', B(600, 100, 360, 480)), 'p').p2).toEqual(B(600, 100, 360, 480));
+    expect(boxesOf(setBox(s, 'p2', B(100, 300, 360, 480)), 'p').p2).toEqual(B(100, 300, 360, 480));
+    // 바탕(떠 있지 않다)도 떠 있는 사진 위로 옮긴다
+    expect(boxesOf(setBox(s, 'p1', B(0, 40, 1200, 800)), 'p').p1).toEqual(B(0, 40, 1200, 800));
+    // 넷째 사진은 떠 있지 않다: 묶음 아래에 놓이고, 바탕과는 지금처럼 겹치지 못한다(거절 문장은 그대로)
+    const four = applyCommand(s, { type: 'addPhotosToBlock', blockId: 'p', photos: [ph(1)] }, () => 'p4');
+    expect(boxesOf(four, 'p')).toEqual({ p1: BASE, p2: RIGHT, p3: B(40, 268, 360, 480), p4: B(0, 800, 1200, 800) });
+    expect(() => setBox(four, 'p4', B(0, 700, 1200, 800))).toThrow(OVERLAP);
+    expect(() => setBox(four, 'p1', B(0, 100, 1200, 800))).toThrow(OVERLAP);
+    expect(boxesOf(setBox(four, 'p2', B(0, 900, 360, 480)), 'p').p2).toEqual(B(0, 900, 360, 480)); // 떠 있는 사진은 넷째와도 겹친다
+  });
+
+  test('turnPhoto: a framed photo turns over the base', () => {
+    const moved = setBox(frozenInset(), 'p2', B(600, 100, 360, 480));
+    const out = applyCommand(moved, { type: 'turnPhoto', blockId: 'p', itemId: 'p2' }, ids());
+    expect(boxesOf(out, 'p').p2).toEqual(B(540, 160, 480, 360));
+  });
+
+  test('turnPhoto: a plain photo turns over a framed one, not over another plain one', () => {
+    const boxes = { p1: B(400, 100, 400, 300), p2: B(700, 0, 200, 100), p3: B(0, 600, 200, 100) };
+    const turned = (layout: LayoutKind) =>
+      boxesOf(applyCommand(storyOf(freeBundle('p', boxes, layout)), { type: 'turnPhoto', blockId: 'p', itemId: 'p1' }, ids()), 'p').p1;
+    expect(turned('inset')).toEqual(B(450, 50, 300, 400)); // p2는 떠 있다
+    expect(turned('row')).toEqual(B(400, 100, 400, 300)); // 같은 칸이라도 떠 있지 않으면 막힌다
+  });
+
+  test('직접 놓은 inset에서 바탕과 작은 사진을 맞바꾸면 items 자리도 바뀐다', () => {
+    const out = applyCommand(frozenInset(), { type: 'swapPhotos', blockId: 'p', a: 'p1', b: 'p2' }, ids());
+    const p = pblock(out);
+    expect(p.items.map((i) => i.id)).toEqual(['p2', 'p1', 'p3']);
+    expect(p.items[0]!.box).toEqual(BASE);
+    expect(looksOf(p)).toEqual(['plain', 'framed', 'framed']);
+    expect(boxesOf(out, 'p')).toEqual({ p2: BASE, p1: RIGHT, p3: B(40, 268, 360, 480) });
+    expect(storyFault(out)).toBeNull();
+  });
+
+  test('tidyBlock은 circles를 거절한다', () => {
+    expect(TIDY_CIRCLES).toBe('동그라미 얼굴 묶음은 빈틈 정리를 하지 않습니다. 배치를 다시 고르세요');
+    const tpl = storyOf(layoutBundle('circles', 4));
+    const first = computeLayout(Array<number>(4).fill(1.5), 'circles', 1200).rects[0]!;
+    const free = setBox(tpl, 'p1', { ...first, y: first.y + 100 }, same(4));
+    const tidy = (s: Story) => () => applyCommand(s, { type: 'tidyBlock', blockId: 'p' }, ids());
+    expect(tidy(free)).toThrow(new CommandError(TIDY_CIRCLES));
+    expect(tidy(tpl)).toThrow(new CommandError(TIDY_CIRCLES));
+  });
+
+  test('tidyBlock pulls the plain photos of a free inset and leaves the framed ones', () => {
+    const s = storyOf(freeBundle('p', { p1: B(0, 100, 1200, 800), p2: B(788, 368, 360, 480), p3: B(52, 368, 360, 480) }, 'inset'));
+    const out = applyCommand(s, { type: 'tidyBlock', blockId: 'p' }, ids());
+    expect(boxesOf(out, 'p')).toEqual({ p1: BASE, p2: B(788, 368, 360, 480), p3: B(52, 368, 360, 480) });
+  });
+
+  test('a command on a free inset leaves its framed photos where they are', () => {
+    const s = storyOf(freeBundle('p', { p1: BASE, p2: RIGHT, p3: LEFT }, 'inset'));
+    const out = applyCommand(s, { type: 'setFocus', blockId: 'p', itemId: 'p1', focus: { x: 0.2, y: 0.2 } }, ids());
+    expect(boxesOf(out, 'p')).toEqual({ p1: BASE, p2: RIGHT, p3: LEFT });
+  });
+
+  test('setLayout on a free inset reads the visible order from the boxes as drawn', () => {
+    const s = storyOf(freeBundle('p', { p1: B(300, 0, 900, 800), p2: B(0, 0, 400, 300), p3: B(0, 900, 100, 100) }, 'inset'));
+    const out = applyCommand(s, { type: 'setLayout', blockId: 'p', layout: 'row' }, ids());
+    expect(pblock(out).items.map((i) => i.id)).toEqual(['p2', 'p1', 'p3']);
+  });
+
+  test('직접 놓은 circles에 사진을 더하면 첫 카드와 같은 크기의 얼굴 카드가 24 아래에 놓인다', () => {
+    const first = computeLayout(Array<number>(4).fill(1.5), 'circles', 1200).rects[0]!;
+    const free = setBox(storyOf(layoutBundle('circles', 4), photos('q', 1)), 'p1', { ...first, x: first.x + 10 }, same(4));
+    const added = applyCommand(free, { type: 'addPhotosToBlock', blockId: 'p', photos: [ph(1), ph(2)] }, ids());
+    expect(pblock(added).items.slice(4).map((i) => i.box)).toEqual([B(334, 370, 238, 322), B(628, 370, 238, 322)]);
+    const moved = applyCommand(free, { type: 'movePhoto', blockId: 'q', itemId: 'q-i1', to: { blockId: 'p' }, aspect: 0.75 }, ids());
+    expect(boxesOf(moved, 'p')['q-i1']).toEqual(B(481, 370, 238, 322));
+    expect(storyFault(added)).toBeNull();
+    expect(storyFault(moved)).toBeNull();
+  });
+
+  test('한 묶음에 12장까지, 넘치면 아래 새 묶음', () => {
+    expect(MAX_PER_BLOCK).toBe(12);
+    const ten = Array.from({ length: 10 }, (_, i) => ph(i + 1));
+    const s = applyCommand(story(photos('b1', 4), text('t1', 'x')), { type: 'addPhotosToBlock', blockId: 'b1', photos: ten }, ids());
+    expect(s.blocks.map((b) => b.type)).toEqual(['photos', 'photos', 'text']);
+    expect(pb(s, 0).items).toHaveLength(12);
+    expect(pb(s, 1).items.map((i) => i.src.path)).toEqual(['p9.jpg', 'p10.jpg']);
+    expect(pb(s, 1).layout).toBe('auto');
+    expect(s.version).toBe(3); // 5장 이상인 묶음
+    expect(storyFault(s)).toBeNull();
+  });
+
+  test('movePhoto fills a bundle up to 12 and then refuses with the new number', () => {
+    const s = story(photos('b1', 2), photos('q', 11));
+    const twelve = applyCommand(s, { type: 'movePhoto', blockId: 'b1', itemId: 'b1-i1', to: { blockId: 'q' }, aspect: 1 }, ids());
+    expect(pb(twelve, 1).items).toHaveLength(12);
+    expect(moveRefusal(twelve.blocks, 'b1', { blockId: 'q' })).toBe('full');
+    expect(() => applyCommand(twelve, { type: 'movePhoto', blockId: 'b1', itemId: 'b1-i2', to: { blockId: 'q' }, aspect: 1 }, ids()))
+      .toThrow(new CommandError('한 묶음에는 사진을 12장까지 넣을 수 있습니다'));
+  });
+
+  test('storyFault는 13장 묶음을 사진 수로 알린다', () => {
+    expect(storyFault(storyOf(layoutBundle('row', 13)))).toBe('사진 묶음의 사진 수');
+    expect(storyFault(storyOf(layoutBundle('row', 12)))).toBeNull();
+    expect(storyFault(storyOf(layoutBundle('row', 0)))).toBe('사진 묶음의 사진 수');
+  });
+
+  test('storyFault takes framed photos over the base and refuses plain photos that overlap', () => {
+    const boxes = { p1: BASE, p2: RIGHT, p3: LEFT };
+    expect(storyFault(storyOf(freeBundle('p', boxes, 'inset')))).toBeNull();
+    expect(storyFault(storyOf(freeBundle('p', boxes, 'row')))).toBe('사진 자리');
+  });
 });

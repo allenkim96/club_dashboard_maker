@@ -17,6 +17,16 @@ export function freeBundle(id: string, boxes: Record<string, Box>, layout: Layou
   return bundle(id, Object.entries(boxes).map(([k, box]) => photoItem(k, { box })), layout);
 }
 
+/** 배치 layout의 템플릿 묶음 'p': 사진 n장(id p1…pn), 칸 없음. */
+export function layoutBundle(layout: LayoutKind, n: number): PhotosBlock {
+  return bundle('p', Array.from({ length: n }, (_, i) => photoItem(`p${i + 1}`)), layout);
+}
+
+/** 배치 layout의 직접 놓은 묶음 'p': 사진 n장(id p1…pn)을 100×100 칸으로 위에서 아래로 쌓는다(서로 겹치지 않는다). */
+export function freeLayoutBundle(layout: LayoutKind, n: number): PhotosBlock {
+  return bundle('p', Array.from({ length: n }, (_, i) => photoItem(`p${i + 1}`, { box: B(0, i * 100, 100, 100) })), layout);
+}
+
 export function storyOf(...blocks: Block[]): Story {
   const s: Story = { version: 1, rev: 0, title: 't', width: 1200, blocks, exports: [] };
   return { ...s, version: docVersion(s) };

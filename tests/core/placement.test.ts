@@ -216,11 +216,11 @@ describe('existing commands on a free bundle', () => {
 
   test('addPhotosToBlock on a free bundle: the overflow becomes a template bundle right after', () => {
     const s = storyOf(freeBundle('p', { a: B(0,0,400,300), b: B(400,0,400,300), c: B(800,0,400,300) }));
-    const out = applyCommand(s, { type: 'addPhotosToBlock', blockId: 'p', photos: ['w', 'x', 'y', 'z'].map((n) => shot(n)) }, ids());
+    const out = applyCommand(s, { type: 'addPhotosToBlock', blockId: 'p', photos: Array.from({ length: 12 }, (_, k) => shot(`n${k}`)) }, ids());
     const p = out.blocks[0] as PhotosBlock;
-    expect(p.items).toHaveLength(4);
+    expect(p.items).toHaveLength(12);
     expect(p.items.every((i) => i.box !== undefined)).toBe(true);
-    expect(p.items[3]!.box).toEqual(B(0,300,1200,800));
+    expect(p.items[3]!.box).toEqual(B(0,300,400,267)); // 새 사진 9장은 자동 배치(5장 이상: 가지런한 줄)로 놓인다
     const next = out.blocks[1] as PhotosBlock;
     expect(next.type).toBe('photos');
     expect(next.items).toHaveLength(3);
@@ -398,11 +398,11 @@ describe('swapPhotos', () => {
     refuse(() => swap(grid, 'a', 'd'), '묶음의 사진이 바뀌었습니다. 다시 해 보세요');
   });
 
-  test('swapPhotos in a free bundle swaps the two boxes and leaves items alone', () => {
+  test('swapPhotos in a free bundle swaps the two boxes and the two places in items (설계 5.4)', () => {
     const s = storyOf(freeBundle('p', { a: B(0,0,400,300), b: B(400,0,800,600) }));
     const out = swap(s, 'a', 'b');
     expect(boxesOf(out, 'p')).toEqual({ a: B(400,0,800,600), b: B(0,0,400,300) });
-    expect(order(out)).toEqual(['a', 'b']);
+    expect(order(out)).toEqual(['b', 'a']);
     expect(out.version).toBe(2);
     expect(storyFault(out)).toBeNull();
     expect(CommandSchema.safeParse({ type: 'swapPhotos', blockId: 'p', a: 'a', b: 'b', aspects: { a: 1 } }).success).toBe(true);
@@ -526,15 +526,15 @@ describe('movePhoto', () => {
 
   test('refusals', () => {
     refusal(() => mv(four(2), { blockId: 'p1' }), '같은 묶음입니다');
-    const full = storyOf(bundle('p1', [photoItem('x'), photoItem('y')]), bundle('q', ['1', '2', '3', '4'].map((i) => photoItem(i))));
-    refusal(() => mv(full, { blockId: 'q' }), '한 묶음에는 사진을 4장까지 넣을 수 있습니다');
+    const full = storyOf(bundle('p1', [photoItem('x'), photoItem('y')]), bundle('q', Array.from({ length: 12 }, (_, k) => photoItem(`q${k}`))));
+    refusal(() => mv(full, { blockId: 'q' }), '한 묶음에는 사진을 12장까지 넣을 수 있습니다');
     refusal(() => mv(four(2), { blockId: 't0' }), '사진 블록이 아닙니다');
     refusal(() => mv(four(2), { blockId: 'nope' }), '블록을 찾을 수 없습니다');
     refusal(() => mv(four(2), { blockId: 'p3' }, 'zzz'), '사진을 찾을 수 없습니다');
   });
 
   test('moveRefusal names each refusal in the order the command refuses, so the screen offers none of them', () => {
-    const s = storyOf(txt('t0'), bundle('p1', [photoItem('x'), photoItem('y')]), bundle('q', ['1', '2', '3', '4'].map((i) => photoItem(i))), bundle('p3', [photoItem('z')]));
+    const s = storyOf(txt('t0'), bundle('p1', [photoItem('x'), photoItem('y')]), bundle('q', Array.from({ length: 12 }, (_, k) => photoItem(`q${k}`))), bundle('p3', [photoItem('z')]));
     expect(moveRefusal(s.blocks, 'p1', { blockId: 'p1' })).toBe('same');
     expect(moveRefusal(s.blocks, 'p1', { blockId: 't0' })).toBe('notPhotos'); // 명령: 사진 블록이 아닙니다
     expect(moveRefusal(s.blocks, 'p1', { blockId: 'nope' })).toBe('notPhotos'); // 명령: 블록을 찾을 수 없습니다

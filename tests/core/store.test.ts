@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import sharp from 'sharp';
 import exifr from 'exifr';
-import { StoryStore, StoryVersionError, HISTORY_LIMIT } from '../../src/core/store';
+import { isNewerDocument, StoryStore, StoryVersionError, HISTORY_LIMIT } from '../../src/core/store';
 import { toolDir, type Roots } from '../../src/core/paths';
 import { makeClub } from '../helpers/fixtures';
 
@@ -113,7 +113,7 @@ test('corrupt copies are kept with a time stamp, and the same content is saved o
 const NEWER = '이 문서는 더 새로운 도구로 만든 것입니다. 도구를 업데이트한 뒤 다시 여세요.';
 
 test.each([
-  ['a later version', { version: 3, rev: 5, title: 't', width: 1200, blocks: [], exports: [] }],
+  ['a later version', { version: 4, rev: 5, title: 't', width: 1200, blocks: [], exports: [] }],
   ['an unknown block type', { version: 1, rev: 5, title: 't', width: 1200, blocks: [{ id: 'v1', type: 'video', clip: 'a.mp4' }], exports: [] }],
 ])('a story.json from a newer tool (%s) is refused, not recovered, and nothing is written', async (_name, doc) => {
   await add(store, 'a'); // 기록이 있다: 예전에는 여기서 "복구"해 새 문서를 덮어썼다
@@ -131,6 +131,28 @@ test.each([
   expect(await fs.readFile(storyFile(), 'utf8')).toBe(raw);
   expect(await fs.readFile(path.join(toolDir(roots.activityDir), 'story.history.json'), 'utf8')).toBe(history);
   expect(await fs.readdir(toolDir(roots.activityDir))).toEqual(before);
+});
+
+test('version 4 문서는 새 문서, version 3은 아니다', () => {
+  expect(isNewerDocument({ version: 3, blocks: [] })).toBe(false);
+  expect(isNewerDocument({ version: 4, blocks: [] })).toBe(true);
+});
+
+test('a version 3 story (a bundle of five, a face-card bundle) loads and is written back as version 3', async () => {
+  const item = (id: string) => ({ id, src: { root: 'activity', path: `${id}.jpg` }, focus: { x: 0.5, y: 0.5 }, labels: [] });
+  const doc = {
+    version: 3, rev: 2, title: 't', width: 1200, exports: [],
+    blocks: [
+      { id: 'p5', type: 'photos', layout: 'auto', items: ['a', 'b', 'c', 'd', 'e'].map(item) },
+      { id: 'pc', type: 'photos', layout: 'circles', items: ['f', 'g', 'h'].map(item) },
+    ],
+  };
+  await fs.mkdir(toolDir(roots.activityDir), { recursive: true });
+  await fs.writeFile(storyFile(), JSON.stringify(doc, null, 2));
+  expect(await store.load()).toEqual(doc);
+  const changed = await store.apply({ type: 'setTitleText', title: '새 제목' });
+  expect(changed.version).toBe(3);
+  expect(JSON.parse(await fs.readFile(storyFile(), 'utf8')).version).toBe(3);
 });
 
 test('a story with a sequence block loads; a block type this tool does not know is still refused', async () => {

@@ -34,7 +34,7 @@ export type GifBlock = {
 };
 export type LogoBlock = { id: string; type: 'logo' };
 export type Block = TextBlock | PhotosBlock | SequenceBlock | GifBlock | LogoBlock;
-export type Story = { version: 1 | 2; rev: number; title: string; width: number; blocks: Block[]; exports: string[] };
+export type Story = { version: 1 | 2 | 3; rev: number; title: string; width: number; blocks: Block[]; exports: string[] };
 
 const AssetRefSchema = z.object({ root: z.enum(['activity', 'club']), path: z.string() });
 const OverlaySchema = z.object({ text: z.string(), color: z.string(), size: z.number() });
@@ -85,7 +85,7 @@ const BlockSchema = z.discriminatedUnion('type', [
 ]);
 
 export const StorySchema: z.ZodType<Story> = z.object({
-  version: z.union([z.literal(1), z.literal(2)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
   rev: z.number().int(),
   title: z.string(),
   width: z.number().positive(),
@@ -93,10 +93,14 @@ export const StorySchema: z.ZodType<Story> = z.object({
   exports: z.array(z.string()),
 });
 
-/** 어느 사진 묶음의 어느 사진에든 box, zoom, turn 가운데 하나라도 있으면 2, 아니면 1 */
-export function docVersion(story: Story): 1 | 2 {
-  const has = story.blocks.some((b) => b.type === 'photos'
-    && b.items.some((i) => i.box !== undefined || i.zoom !== undefined || i.turn !== undefined));
+/**
+ * 문서 버전(설계 5.5): 사진이 5장 이상인 묶음이나 새 8종 배치(NEW_LAYOUTS)의 묶음이 있으면 3(4단계 전의 도구는 열지 않는다).
+ * 그 밖에는 어느 사진 묶음의 어느 사진에든 box, zoom, turn 가운데 하나라도 있으면 2, 아니면 1
+ */
+export function docVersion(story: Story): 1 | 2 | 3 {
+  const photos = story.blocks.filter((b): b is PhotosBlock => b.type === 'photos');
+  if (photos.some((b) => b.items.length >= 5 || NEW_LAYOUTS.has(b.layout))) return 3;
+  const has = photos.some((b) => b.items.some((i) => i.box !== undefined || i.zoom !== undefined || i.turn !== undefined));
   return has ? 2 : 1;
 }
 
