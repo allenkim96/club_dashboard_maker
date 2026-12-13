@@ -355,6 +355,15 @@ describe('story.css wrapping rules', () => {
     expect(rule('.story .text-block p + p')).toContain('margin-top: 1.7em');
   });
 
+  test('a framed photo whose file is missing keeps its white frame', () => {
+    // .framed.missing를 고르는 규칙의 배경: 흰 테두리(#FFFFFF)만 있어야 한다. 회색은 안쪽 칸(.missing-fill)이 깐다.
+    const backgrounds = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+      .filter(([, sel]) => sel!.split(',').some((s) => s.trim() === '.story figure.framed.missing'))
+      .flatMap(([, , body]) => [...body!.matchAll(/(?:^|;)\s*background\s*:\s*([^;]+)/g)].map((m) => m[1]!.trim()));
+    expect(backgrounds).toEqual(['#FFFFFF']);
+    expect(rule('.story figure .missing-fill')).toContain('background: #EEEEEE');
+  });
+
   test('labels are centred, may wrap, and are not narrowed by their position', () => {
     const label = rule('.story .label');
     expect(label).not.toContain('nowrap');
@@ -531,23 +540,28 @@ describe('looks: face cards and framed photos', () => {
     expect(circle.textContent).toContain('사진을 찾을 수 없습니다');
   });
 
-  test('inset: photos 2 and 3 are framed and come after the base in the DOM, even when items are listed small-first', () => {
+  test('inset: photos 2 and 3 are framed and drawn after every plain photo, whatever the items order', () => {
     const tp = storyOf([{ id: 'b1', type: 'photos', layout: 'inset', items: [named('i1', 'a.jpg'), named('i2', 'b.jpg'), named('i3', 'c.jpg')] }]);
     const d = view(tp, ctxOf(infos));
     expect([...d.querySelectorAll('figure')].map(f => f.getAttribute('data-item-id'))).toEqual(['i1', 'i2', 'i3']);
     expect([...d.querySelectorAll('figure.framed')].map(f => f.getAttribute('data-item-id'))).toEqual(['i2', 'i3']);
 
+    // 직접 놓은 속 사진 5장: items[1], items[2]가 떠 있는 사진(framed)이고 items 차례로는 plain인 p4, p5보다 앞이다.
+    // 나중에 그린 사진이 위에 오므로 떠 있는 사진은 plain 사진을 모두 그린 뒤에 그려야 바탕 위에 보인다.
+    const five = [...infos, info('d.jpg', 800, 600), info('e.jpg', 800, 600)];
     const free = storyOf([{
       id: 'b1', type: 'photos', layout: 'inset',
       items: [
-        named('s1', 'a.jpg', { box: B(100, 100, 300, 200) }),
-        named('base', 'b.jpg', { box: B(0, 0, 1200, 800) }),
-        named('s2', 'c.jpg', { box: B(700, 400, 300, 200) }),
+        named('base', 'a.jpg', { box: B(0, 0, 1200, 800) }),
+        named('f1', 'b.jpg', { box: B(788, 268, 360, 480) }),
+        named('f2', 'c.jpg', { box: B(52, 600, 360, 480) }), // 바탕과 p4에 함께 걸친다
+        named('p4', 'd.jpg', { box: B(0, 800, 600, 400) }),
+        named('p5', 'e.jpg', { box: B(600, 800, 600, 400) }),
       ],
     }]);
-    const order = [...view(free, ctxOf(infos)).querySelectorAll('figure')].map(f => f.getAttribute('data-item-id'));
-    // items[1], items[2]가 framed(떠 있는 사진): base는 바탕으로 먼저, s1(items[0])은 plain이라 base와 같이 먼저
-    expect(order).toEqual(['s1', 'base', 's2']);
+    const fd = view(free, ctxOf(five));
+    expect([...fd.querySelectorAll('figure')].map(f => f.getAttribute('data-item-id'))).toEqual(['base', 'p4', 'p5', 'f1', 'f2']);
+    expect([...fd.querySelectorAll('figure.framed')].map(f => f.getAttribute('data-item-id'))).toEqual(['f1', 'f2']);
   });
 
   test('a framed photo draws its img 14px inside every side', () => {
