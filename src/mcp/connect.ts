@@ -40,20 +40,33 @@ export async function ensureTool(deps: ConnectDeps = {}): Promise<ToolClient> {
   throw new ToolError(START_FAILED);
 }
 
-/** MCP가 끝나도 도구는 남아야 하므로 떼어서 실행한다. */
-export function launchTool(repoRoot: string): void {
+/** 도구를 켜는 프로그램을 실행하지 못했을 때(예: ENOENT, EPERM) 표준 오류에 남기는 말. */
+export const LAUNCH_FAILED = '도구를 켜는 프로그램을 실행하지 못했습니다:';
+
+/** launchTool이 쓰는 것. 시험은 가짜 spawn과 OS를 넘긴다. */
+export type LaunchDeps = { spawn?: typeof spawn; platform?: NodeJS.Platform };
+
+/**
+ * MCP가 끝나도 도구는 남아야 하므로 떼어서 실행한다.
+ * 실행하지 못해도 MCP 프로세스는 죽지 않는다: 'error'를 듣고 남기기만 하며, ensureTool의 기다림이 START_FAILED로 끝난다.
+ */
+export function launchTool(repoRoot: string, deps: LaunchDeps = {}): void {
+  const run = deps.spawn ?? spawn;
   const script = path.join(repoRoot, 'bin', 'start-tool.mjs');
   const env = { ...process.env, CLUB_POST_MAKER_NO_OPEN: '1' };
-  if (process.platform === 'win32') {
+  const report = (e: Error) => console.error(LAUNCH_FAILED, e.message);
+  if ((deps.platform ?? process.platform) === 'win32') {
     // cmd /s는 줄 전체를 감싼 바깥 따옴표 한 쌍을 벗긴다. 그래서 경로에 공백이 있어도 안쪽 따옴표가 남는다.
     const line = `"start "동호회 글 만들기" /min "${process.execPath}" "${script}""`;
-    const child = spawn('cmd.exe', ['/d', '/s', '/c', line], {
+    const child = run(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', line], {
       cwd: repoRoot, env, detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true,
     });
+    child.on('error', report);
     child.unref();
     return;
   }
-  const child = spawn(process.execPath, [script], { cwd: repoRoot, env, detached: true, stdio: 'ignore' });
+  const child = run(process.execPath, [script], { cwd: repoRoot, env, detached: true, stdio: 'ignore' });
+  child.on('error', report);
   child.unref();
 }
 
