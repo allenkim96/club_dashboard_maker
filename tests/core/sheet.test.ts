@@ -1,12 +1,16 @@
+import { randomBytes } from 'node:crypto';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import type { Shot } from '../../src/core/export';
-import { contactSheet, previewPages } from '../../src/core/sheet';
+import { contactSheet, PREVIEW, previewPages } from '../../src/core/sheet';
 
 const solid = (w: number, h: number, color = '#888888') =>
   sharp({ create: { width: w, height: h, channels: 3, background: color } }).png().toBuffer();
 const many = async (n: number) => Promise.all(Array.from({ length: n }, () => solid(500, 300)));
 const shot = async (w: number, h: number): Promise<Shot> => ({ blockId: 'b', png: await solid(w, h, '#336699'), height: h });
+/** 화소마다 아무 값인 블록 그림. */
+const noise = async (w: number, h: number): Promise<Shot> =>
+  ({ blockId: 'n', png: await sharp(randomBytes(w * h * 3), { raw: { width: w, height: h, channels: 3 } }).png({ compressionLevel: 0 }).toBuffer(), height: h });
 
 describe('contactSheet', () => {
   it('lays out three images in one row', async () => {
@@ -53,5 +57,27 @@ describe('previewPages', () => {
     const { pages, truncated } = await previewPages([await shot(1200, 20000)], 1200);
     expect(pages).toHaveLength(8);
     expect(truncated).toBe(true);
+  });
+
+  it('preview stops before the pages pass the byte budget', async () => {
+    // 잡음은 JPEG로 잘 줄지 않는다: 800×1568 한 장이 PREVIEW.maxBytes의 절반을 넘고 한도보다는 작다.
+    const { pages, truncated } = await previewPages([await noise(800, PREVIEW.pageHeight * 3)], 800);
+    const sizes = pages.map((p) => p.length);
+    expect(sizes[0]).toBeGreaterThan(PREVIEW.maxBytes / 2);
+    expect(pages.length).toBeGreaterThanOrEqual(1);
+    expect(pages.length).toBeLessThan(3);
+    expect(sizes.reduce((s, n) => s + n, 0)).toBeLessThanOrEqual(PREVIEW.maxBytes);
+    expect(truncated).toBe(true);
+  });
+
+  it('preview always returns the first page, even past the budget', async () => {
+    const two = await previewPages([await shot(1200, 1200), await shot(1200, 3000)], 1200, 1);
+    expect(two.pages).toHaveLength(1);
+    expect((await sharp(two.pages[0]!).metadata()).height).toBe(800);
+    expect(two.truncated).toBe(true);
+    // 한 장뿐이면 남긴 것이 없다.
+    const one = await previewPages([await shot(1200, 1200)], 1200, 1);
+    expect(one.pages).toHaveLength(1);
+    expect(one.truncated).toBe(false);
   });
 });

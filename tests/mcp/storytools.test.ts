@@ -8,7 +8,7 @@ import { NOT_CLAUDE_STEP, NOTHING_TO_UNDO, STALE_STORY } from '../../src/core/st
 import type { Story } from '../../src/core/types';
 import { ToolClient } from '../../src/mcp/client';
 import { draftPostPrompt, INSTRUCTIONS } from '../../src/mcp/guide';
-import { AT_RULE, PREVIEW_TRUNCATED } from '../../src/mcp/storyTools';
+import { AT_RULE, previewTruncated } from '../../src/mcp/storyTools';
 import { connectMcp } from '../helpers/mcp';
 
 type Ctx = Awaited<ReturnType<typeof connectMcp>>;
@@ -173,18 +173,22 @@ it('previews at 800 wide', async () => {
 
 it('preview says what is missing and where it stopped', async () => {
   const bodies: unknown[] = [];
+  const page = (await sharp({ create: { width: 800, height: 100, channels: 3, background: '#888888' } }).jpeg().toBuffer()).toString('base64');
   const c = await up({
     client: (base) => new ToolClient(base, (url, init) => {
       if (!String(url).endsWith('/preview')) return fetch(url, init);
       bodies.push(JSON.parse(String(init?.body)));
-      return Promise.resolve(Response.json({ pages: [], missing: ['IMG 0001.JPG', 'IMG 0002.JPG'], truncated: true }));
+      return Promise.resolve(Response.json({ pages: [page, page], missing: ['IMG 0001.JPG', 'IMG 0002.JPG'], truncated: true }));
     }),
   });
   const r = await call(c, 'preview_story', { folder: c.folder, from: 2, to: 5 });
   expect(r.isError).toBe(false);
   expect(bodies).toEqual([{ from: 2, to: 5 }]);
-  expect(r.text).toBe(['0장', '회색 칸으로 남는 자료: IMG 0001.JPG, IMG 0002.JPG', PREVIEW_TRUNCATED].join('\n'));
-  expect(PREVIEW_TRUNCATED).toBe('8장까지만 보였습니다. 블록 범위를 골라 나머지를 보세요.');
+  expect(r.images).toHaveLength(2);
+  // 장 수 한도(8)가 아니라 실제로 보인 장 수를 말한다(바이트 한도에서 일찍 멈출 수 있다).
+  expect(r.text).toBe(['2장', '회색 칸으로 남는 자료: IMG 0001.JPG, IMG 0002.JPG', previewTruncated(2)].join('\n'));
+  expect(previewTruncated(2)).toBe('2장까지만 보였습니다. 블록 범위를 골라 나머지를 보세요.');
+  expect(previewTruncated(8)).toBe('8장까지만 보였습니다. 블록 범위를 골라 나머지를 보세요.');
 });
 
 it('saves and lists placeholders', async () => {

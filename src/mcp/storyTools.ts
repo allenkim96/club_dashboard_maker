@@ -11,7 +11,8 @@ export type StoryToolDeps = Pick<AssetToolDeps, 'tool' | 'guard'>;
 
 /** read_story의 둘째 줄: at과 블록 번호를 어떻게 세는지. */
 export const AT_RULE = '블록 번호는 0부터다. at=n은 n번 블록 바로 앞, 블록 수와 같으면 맨 끝이다.';
-export const PREVIEW_TRUNCATED = `${PREVIEW.maxPages}장까지만 보였습니다. 블록 범위를 골라 나머지를 보세요.`;
+/** 미리보기가 다 보이지 못했을 때. 장 수 한도나 바이트 한도에 걸리므로 실제로 보인 장 수를 쓴다. */
+export const previewTruncated = (shown: number): string => `${shown}장까지만 보였습니다. 블록 범위를 골라 나머지를 보세요.`;
 export const edited = (rev: number): string => `고쳤습니다. 새 판(rev) ${rev}`;
 export const undone = (rev: number): string => `되돌렸습니다. 새 판(rev) ${rev}`;
 
@@ -103,13 +104,13 @@ export function registerStoryTools(server: McpServer, deps: StoryToolDeps): void
   }));
 
   server.registerTool('preview_story', {
-    description: `지금 이야기를 저장할 때와 같은 그림으로 줄여 봅니다(폭 ${PREVIEW.width}px, 한 장 높이 ${PREVIEW.pageHeight}px 이하, ${PREVIEW.maxPages}장까지). from·to(블록 번호, 0부터, 둘 다 포함)로 범위를 고를 수 있습니다.`,
+    description: `지금 이야기를 저장할 때와 같은 그림으로 줄여 봅니다(폭 ${PREVIEW.width}px, 한 장 높이 ${PREVIEW.pageHeight}px 이하, ${PREVIEW.maxPages}장까지, 그림이 크면 더 적게). from·to(블록 번호, 0부터, 둘 다 포함)로 범위를 고를 수 있습니다.`,
     inputSchema: z.object({ folder: FolderId, from: z.number().int().min(0).optional(), to: z.number().int().min(0).optional() }),
   }, deps.guard(async ({ folder, from, to }) => {
     const r = await (await deps.tool()).post<Preview>(`${base(folder)}/preview`, { from, to });
     const lines = [`${r.pages.length}장`];
     if (r.missing.length > 0) lines.push(`회색 칸으로 남는 자료: ${r.missing.join(', ')}`);
-    if (r.truncated) lines.push(PREVIEW_TRUNCATED);
+    if (r.truncated) lines.push(previewTruncated(r.pages.length));
     const result: ToolResult = { content: r.pages.map((data) => ({ type: 'image' as const, data, mimeType: 'image/jpeg' })) };
     result.content.push({ type: 'text', text: lines.join('\n') });
     return result;

@@ -2,7 +2,8 @@ import sharp, { type OverlayOptions } from 'sharp';
 import type { Shot } from './export';
 
 export const SHEET = { cell: 384, cols: 4, max: 12, quality: 80 } as const;
-export const PREVIEW = { width: 800, pageHeight: 1568, maxPages: 8, quality: 80 } as const;
+/** maxBytes: 한 번에 돌려주는 미리보기 JPEG의 바이트 합. 도구 결과 하나가 너무 커지지 않게 한다. */
+export const PREVIEW = { width: 800, pageHeight: 1568, maxPages: 8, quality: 80, maxBytes: 900_000 } as const;
 
 export const SHEET_COUNT = `한 번에 모아 볼 수 있는 그림은 1~${SHEET.max}개입니다`;
 
@@ -46,8 +47,11 @@ export async function contactSheet(images: Buffer[]): Promise<Buffer> {
 
 type Slice = { png: Buffer; height: number };
 
-/** 블록 사진들을 이어 폭 800으로 줄이고 한 장 높이 1568 이하로 나눈 JPEG들. */
-export async function previewPages(shots: Shot[], storyWidth: number): Promise<{ pages: Buffer[]; truncated: boolean }> {
+/**
+ * 블록 사진들을 이어 폭 800으로 줄이고 한 장 높이 1568 이하로 나눈 JPEG들. 8장까지, 모두 합쳐 maxBytes까지(첫 장은 언제나).
+ * 그래서 남긴 것이 있으면 truncated. maxBytes는 시험용이고, 실제로는 PREVIEW.maxBytes를 쓴다.
+ */
+export async function previewPages(shots: Shot[], storyWidth: number, maxBytes: number = PREVIEW.maxBytes): Promise<{ pages: Buffer[]; truncated: boolean }> {
   const done: Slice[][] = [];
   let current: Slice[] = [];
   let used = 0;
@@ -85,6 +89,7 @@ export async function previewPages(shots: Shot[], storyWidth: number): Promise<{
   else current = [];
 
   const pages: Buffer[] = [];
+  let bytes = 0;
   for (const slices of done) {
     const total = slices.reduce((sum, s) => sum + s.height, 0);
     let top = 0;
@@ -93,12 +98,17 @@ export async function previewPages(shots: Shot[], storyWidth: number): Promise<{
       top += s.height;
       return layer;
     });
-    pages.push(
-      await sharp({ create: { width: PREVIEW.width, height: total, channels: 3, background: '#FFFFFF' } })
-        .composite(layers)
-        .jpeg({ quality: PREVIEW.quality })
-        .toBuffer(),
-    );
+    const jpeg = await sharp({ create: { width: PREVIEW.width, height: total, channels: 3, background: '#FFFFFF' } })
+      .composite(layers)
+      .jpeg({ quality: PREVIEW.quality })
+      .toBuffer();
+    // 한 장은 언제나 보낸다. 그다음 장부터는 모두 합쳐 maxBytes를 넘기기 전에 멈춘다.
+    if (pages.length > 0 && bytes + jpeg.length > maxBytes) {
+      truncated = true;
+      break;
+    }
+    pages.push(jpeg);
+    bytes += jpeg.length;
   }
   return { pages, truncated };
 }
