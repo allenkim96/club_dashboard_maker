@@ -4,7 +4,7 @@ import type { McpServer } from '@modelcontextprotocol/server';
 import { assetKey, storyRefs } from '../core/assetIndex';
 import type { Folder } from '../core/folders';
 import type { AssetInfo } from '../core/library';
-import { pickCandidates } from '../core/motion';
+import { framesAround } from '../core/motion';
 import type { Story } from '../core/types';
 import type { VideoSheet } from '../core/video';
 import type { ToolClient } from './client';
@@ -109,17 +109,17 @@ export function registerAssetTools(server: McpServer, deps: AssetToolDeps): void
   }));
 
   server.registerTool('look_at_video', {
-    description: '영상의 프레임을 모아 보기 그림으로 봅니다. frames(1~12개, 30fps 프레임 번호)를 빼면 움직임이 큰 후보 프레임을 도구가 고릅니다.',
+    description: '영상의 프레임을 모아 보기 그림으로 봅니다. frames(1~12개, 30fps 프레임 번호)를 빼면 도구가 고른 움직임 후보 프레임과 그 앞뒤를 12장까지 보여 줍니다.',
     inputSchema: z.object({ folder: FolderId, item: Item, frames: z.array(z.number().int().min(0)).min(1).max(12).optional() }),
   }, deps.guard(async ({ folder, item, frames }) => {
     const p = pathOf(folder, item);
     const tool = await deps.tool();
     const base = `/api/activities/${enc(folder)}`;
     const sheet = await tool.get<VideoSheet>(`${base}/video/sheet?path=${enc(p)}`);
-    const picked = frames ?? pickCandidates(sheet.motion, 30, 12);
+    const picked = frames ?? framesAround(sheet.candidates, sheet.frameCount, sheet.fps);
     const jpeg = await tool.image(`${base}/contact-sheet`, { video: p, frames: picked });
     const lines = [`영상 길이 ${sheet.duration.toFixed(1)}초(${sheet.frameCount}프레임)`];
-    picked.forEach((f, i) => lines.push(`${i + 1} = 프레임 ${f} (${(f / 30).toFixed(2)}초${sheet.candidates.includes(f) ? ', 도구 후보' : ''})`));
+    picked.forEach((f, i) => lines.push(`${i + 1} = 프레임 ${f} (${(f / sheet.fps).toFixed(2)}초${sheet.candidates.includes(f) ? ', 도구 후보' : ''})`));
     return withImage(lines.join('\n'), jpeg);
   }));
 

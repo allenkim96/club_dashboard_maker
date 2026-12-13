@@ -121,6 +121,36 @@ export function pickCandidates(scores: number[], fps: number, count = 5): number
   return spread(picks.map((f) => Math.min(Math.max(f, 0), n - 1)), n);
 }
 
+/**
+ * 모아 보기에 보일 프레임 `count`개(기본 12): 도구 후보(`pickCandidates`)를 모두 넣고, 후보 구간을 앞뒤로 0.4초씩 넓힌
+ * 범위(0…frameCount−1 안)에서 고르게 채운다. 모두 다르고 오름차순. 프레임이 `count`보다 적으면 있는 프레임 모두.
+ * 후보가 없으면 영상 전체에서 고르게 고른다.
+ */
+export function framesAround(candidates: number[], frameCount: number, fps: number, count = 12): number[] {
+  if (frameCount <= count) return Array.from({ length: frameCount }, (_, i) => i);
+  const last = frameCount - 1;
+  const picked = [...new Set(candidates.filter((f) => Number.isInteger(f) && f >= 0 && f <= last))].sort((a, b) => a - b);
+  // 후보는 다섯 개라 이 경우는 없지만, 칸 수를 넘기지는 않는다.
+  if (picked.length >= count) return picked.slice(0, count);
+
+  const q = Math.round(0.4 * fps);
+  let lo = picked.length > 0 ? Math.max(0, picked[0]! - q) : 0;
+  let hi = picked.length > 0 ? Math.min(last, picked[picked.length - 1]! + q) : last;
+  // 범위가 count프레임보다 좁으면(fps가 낮을 때) 양쪽으로 넓힌다. frameCount > count이므로 끝난다.
+  while (hi - lo + 1 < count) {
+    if (lo > 0) lo--;
+    if (hi - lo + 1 < count && hi < last) hi++;
+  }
+
+  const taken = new Set(picked);
+  const pool: number[] = [];
+  for (let f = lo; f <= hi; f++) if (!taken.has(f)) pool.push(f);
+  // pool은 need개 이상이므로 간격이 1 이상이고, 고른 자리는 겹치지 않는다.
+  const need = count - picked.length;
+  const fill = Array.from({ length: need }, (_, k) => pool[need === 1 ? Math.floor((pool.length - 1) / 2) : Math.round((k * (pool.length - 1)) / (need - 1))]!);
+  return [...picked, ...fill].sort((a, b) => a - b);
+}
+
 /** 겹치거나 뒤집힌 값을 한 프레임씩 밀어 모두 다르고 오름차순이 되게 한다. 값은 0…n−1 안에 남는다(n ≥ 값의 수). */
 function spread(frames: number[], n: number): number[] {
   const out = [...frames];

@@ -3,6 +3,7 @@ import http from 'node:http';
 import sharp from 'sharp';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { VideoSheet } from '../../src/core/video';
 import { TOOL_GONE, ToolClient } from '../../src/mcp/client';
 import { OPEN_ONE, unknownFolderId } from '../../src/mcp/format';
 import { UNEXPECTED } from '../../src/mcp/server';
@@ -96,6 +97,23 @@ it('looks at video frames and makes cuts', async () => {
   expect(json.video).toBe('스윙 영상.mp4');
   expect(json.cuts).toHaveLength(4);
   for (const cut of json.cuts) expect(cut.path.startsWith('등록/_도구/컷')).toBe(true);
+});
+
+it('without frames, look_at_video shows every tool candidate and frames around them', async () => {
+  const c = await up();
+  const sheet = (await (await fetch(`${c.base}/api/activities/${c.folder}/video/sheet?path=${encodeURIComponent('스윙 영상.mp4')}`)).json()) as VideoSheet;
+  expect(sheet.candidates.length).toBeGreaterThan(0);
+  const look = await call(c, 'look_at_video', { folder: c.folder, item: '스윙 영상.mp4' });
+  expect(look.isError, look.text).toBe(false);
+  expect(look.images).toHaveLength(1);
+  const rows = look.text.split('\n').slice(1).map((l) => /^(\d+) = 프레임 (\d+) \((\d+\.\d\d)초(, 도구 후보)?\)$/.exec(l)!);
+  expect(rows.length).toBeLessThanOrEqual(12);
+  expect(rows.length).toBe(Math.min(12, sheet.frameCount));
+  const shown = rows.map((m) => Number(m[2]));
+  expect([...new Set(shown)].sort((a, b) => a - b)).toEqual(shown);
+  for (const f of sheet.candidates) expect(look.text).toContain(`= 프레임 ${f} (${(f / sheet.fps).toFixed(2)}초, 도구 후보)`);
+  // 후보가 아닌 프레임에는 표시가 없다.
+  for (const m of rows) expect(m[4] !== undefined).toBe(sheet.candidates.includes(Number(m[2])));
 });
 
 it("a moved folder comes back as the server's sentence", async () => {
