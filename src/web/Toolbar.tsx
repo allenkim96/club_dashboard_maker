@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
-import type { GifBlock, Label, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
-import { isFree } from '../core/place';
+import type { AssetRef, GifBlock, Label, LayoutKind, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
+import { isFree, safeAspect, turnedAspect } from '../core/place';
 import { assetKey } from '../render/StoryView';
-import { bundleState, canTidy, orderStep } from './bundle';
-import { LABEL_COLORS, LABEL_SIZE, LAYOUTS, NEW_LABEL, useDraft } from './fields';
+import { aspectList, bundleState, canTidy, orderStep } from './bundle';
+import { LABEL_COLORS, LABEL_SIZE, NEW_LABEL, useDraft } from './fields';
 import { Icon } from './Icon';
+import { LayoutPanel, portraitNote } from './LayoutPanel';
 import { findSelection, type Selection } from './StoryPane';
 import { SizePicker, Swatches, TitlePanel } from './TitlePanel';
 
@@ -17,6 +18,7 @@ const SPEEDS = [{ speed: 1, name: '보통 속도' }, { speed: 0.5, name: '느리
 const NO_ASSETS = new Map<string, AssetInfo>();
 /** 자리 다시 잡기 알림이 떠 있는 시간 */
 const AGAIN_MS = 4000;
+export const AGAIN = '자리를 다시 잡았습니다. 되돌리려면 Ctrl+Z';
 
 const Sep = () => <span className="bar-sep" aria-hidden="true" />;
 
@@ -187,6 +189,8 @@ export function Toolbar(props: {
   gifErrors?: ReadonlyMap<string, string>;
   /** 이 블록(id)을 고른 채로 띠가 열리면 `제목` 판도 연다(연속 컷을 막 넣었을 때) */
   openTitleFor?: string | null;
+  /** 이 사진(`블록 id/사진 id`)을 고른 채로 띠가 열리면 이름 판을 연다(동그라미 얼굴 카드의 "이름 넣기": 회원 이름 딱지가 바로 아래에 있다) */
+  openNameFor?: string | null;
   /** 자르기 상태인 사진과 지금 보이는 확대. 그 사진이 골라져 있으면 띠가 자르기 도구가 된다 */
   crop?: { itemId: string; zoom: number } | null;
   /** 사진 띠의 `자르기`(그 사진 id. 키로 눌렀으면 fromKeys), 자르기 띠의 `완료`(null) */
@@ -200,32 +204,36 @@ export function Toolbar(props: {
   /** 사진 띠의 `바꾸기`(왼쪽 자료 칸의 사진으로 바꾼다)와, 바꿀 사진을 고르는 중인지 */
   onReplace?(): void;
   replacing?: boolean;
+  /** 배치 고르기 판의 작은 그림에 쓰는 사진 주소(편집 화면과 같은 주소라 이미 받은 그림을 쓴다) */
+  urlFor?(ref: AssetRef): string;
 }): React.JSX.Element | null {
   const { story, selected, onSelect } = props;
   const run = (cmd: Command) => void props.run(cmd);
-  const [panel, setPanel] = useState<'text' | 'members' | null>(null);
+  const [panel, setPanel] = useState<'text' | 'members' | 'layout' | null>(null);
   const [focusLabel, setFocusLabel] = useState<string | null>(null);
   const pendingAdd = useRef<{ blockId: string; itemId: string; before: Set<string> } | null>(null);
   const titleButton = useRef<HTMLButtonElement>(null);
+  const layoutButton = useRef<HTMLButtonElement>(null);
   const assetMap = props.assets ?? NO_ASSETS;
-  // 직접 놓은 묶음에서 템플릿을 누른 뒤 띠 끝에 4초 동안 보이는 알림
-  const [again, setAgain] = useState(false);
+  // 배치를 고른 뒤 띠 끝에 4초 동안 보이는 알림(직접 놓은 묶음의 되돌리기, 파노라마 띠의 세로 사진)
+  const [again, setAgain] = useState<string | null>(null);
   const againTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const announceAgain = () => {
+  const announceAgain = (text: string) => {
     clearTimeout(againTimer.current);
-    setAgain(true);
-    againTimer.current = setTimeout(() => setAgain(false), AGAIN_MS);
+    setAgain(text);
+    againTimer.current = setTimeout(() => setAgain(null), AGAIN_MS);
   };
   useEffect(() => () => clearTimeout(againTimer.current), []);
   const key = selected ? `${selected.blockId}/${selected.itemId ?? ''}/${selected.labelId ?? ''}` : '';
   const openTitle = selected !== null && selected.itemId === undefined && props.openTitleFor === selected.blockId;
+  const openName = selected?.itemId !== undefined && selected.labelId === undefined && props.openNameFor === `${selected.blockId}/${selected.itemId}`;
 
-  // 다른 것을 고르면 판을 닫는다(막 넣은 연속 컷이면 제목 판을 연다).
+  // 다른 것을 고르면 판을 닫는다(막 넣은 연속 컷이면 제목 판을, 얼굴 카드의 이름 넣기면 이름 판을 연다: 이름 칸에 초점, 아래에 회원 이름).
   useEffect(() => {
-    setPanel(openTitle ? 'text' : null);
+    setPanel(openTitle || openName ? 'text' : null);
     clearTimeout(againTimer.current);
-    setAgain(false);
-  }, [key, openTitle]);
+    setAgain(null);
+  }, [key, openTitle, openName]);
 
   // 새 글자가 문서에 생기면 그 글자를 고르고 글 칸을 연다.
   useEffect(() => {
@@ -248,8 +256,9 @@ export function Toolbar(props: {
   const { block, item, label } = found;
 
   const closePanel = () => {
+    const was = panel;
     setPanel(null);
-    titleButton.current?.focus();
+    (was === 'layout' ? layoutButton : titleButton).current?.focus();
   };
   const titleButtons = (
     <>
@@ -352,6 +361,8 @@ export function Toolbar(props: {
   } else if (item) {
     const photos = block as PhotosBlock;
     const it: PhotoItem = item;
+    // 동그라미 얼굴 카드: 사진 제목이 동그라미 아래 이름이다
+    const face = photos.layout === 'circles';
     name = '사진 도구';
     body = (
       <>
@@ -425,11 +436,12 @@ export function Toolbar(props: {
         <Trash name="사진 지우기" onClick={() => run({ type: 'removePhoto', blockId: photos.id, itemId: it.id })} />
       </>
     );
-    if (panel) {
+    if (panel === 'text' || panel === 'members') {
       panelBody = (
         <TitlePanel
           key={`${key}-${panel}`}
-          legend="사진 제목"
+          legend={face ? '이름' : '사진 제목'}
+          face={face}
           overlay={it.title}
           members={props.members}
           focus={panel}
@@ -470,7 +482,7 @@ export function Toolbar(props: {
         <Trash name="연속 컷 지우기" onClick={() => run({ type: 'removeBlock', blockId: block.id })} />
       </>
     );
-    if (panel) panelBody = blockTitlePanel(block, panel);
+    if (panel === 'text' || panel === 'members') panelBody = blockTitlePanel(block, panel);
   } else if (block.type === 'gif') {
     // 움짤에는 제목·글자가 없다. 구간과 속도는 이 움짤을 만든 영상이 자료 목록에 있어야 바꾼다.
     const gif = block;
@@ -531,28 +543,35 @@ export function Toolbar(props: {
     const state = bundleState(photos, assetMap);
     const free = isFree(photos);
     const tidy = canTidy(photos, story.width);
+    // 그리는 비율(돌린 뒤): 작은 그림, 맞는 장수, 파노라마의 세로 사진 수가 모두 이것으로 잰다
+    const turned = aspectList(photos, assetMap).map((a, i) => turnedAspect(safeAspect(a), photos.items[i]!.turn));
+    const chooseLayout = (kind: LayoutKind) => {
+      setPanel(null);
+      layoutButton.current?.focus();
+      // 템플릿 묶음에서 지금과 같은 템플릿은 보내지 않는다. 직접 놓은 묶음에서는 늘 보내고 알린다.
+      if (!free && photos.layout === kind) return;
+      run({ type: 'setLayout', blockId: photos.id, layout: kind });
+      const portraits = kind === 'panorama' ? turned.filter((a) => a < 1).length : 0;
+      if (portraits > 0) announceAgain(free ? `${portraitNote(portraits)}. 되돌리려면 Ctrl+Z` : portraitNote(portraits));
+      else if (free) announceAgain(AGAIN);
+    };
+    const panelId = `${photos.id}-layouts`;
     name = '사진 묶음 도구';
     body = (
       <>
-        <div className="layout-picker" role="group" aria-label="자리 다시 잡기">
-          {LAYOUTS.map((l) => (
-            <button
-              key={l.id}
-              type="button"
-              className="icon-btn layout-btn"
-              aria-label={`${l.name}${l.id === 'auto' || l.id === 'half' ? '으로' : '로'} 자리 다시 잡기`}
-              title={l.name}
-              onClick={() => {
-                // 템플릿 묶음에서 지금과 같은 템플릿은 보내지 않는다. 직접 놓은 묶음에서는 늘 보내고 알린다.
-                if (!free && photos.layout === l.id) return;
-                run({ type: 'setLayout', blockId: photos.id, layout: l.id });
-                if (free) announceAgain();
-              }}
-            >
-              <Icon name={`layout-${l.id}`} />
-            </button>
-          ))}
-        </div>
+        <button
+          ref={layoutButton}
+          type="button"
+          className="bar-btn bar-layout"
+          aria-expanded={panel === 'layout'}
+          aria-controls={panel === 'layout' ? panelId : undefined}
+          title="사진 자리를 다른 배치로 다시 잡습니다"
+          onClick={() => setPanel(panel === 'layout' ? null : 'layout')}
+        >
+          <Icon name={`layout-${photos.layout}`} size={16} />
+          배치
+          <Icon name="caret" size={14} />
+        </button>
         <span
           className="bar-state"
           role="status"
@@ -561,16 +580,21 @@ export function Toolbar(props: {
         >
           {state}
         </span>
-        <Sep />
-        <button
-          type="button"
-          className="bar-btn"
-          aria-disabled={tidy ? undefined : true}
-          title={tidy ? '사진 사이의 빈 곳을 모두 없애고 위와 왼쪽으로 붙입니다. 일부러 띄운 곳도 닫힙니다.' : '정리할 빈틈이 없습니다'}
-          onClick={() => tidy && run({ type: 'tidyBlock', blockId: photos.id })}
-        >
-          빈틈 정리
-        </button>
+        {/* 동그라미 얼굴 묶음은 카드 크기가 모두 같아 빈틈 정리를 하지 않는다(명령도 거절한다) */}
+        {photos.layout !== 'circles' && (
+          <>
+            <Sep />
+            <button
+              type="button"
+              className="bar-btn"
+              aria-disabled={tidy ? undefined : true}
+              title={tidy ? '사진 사이의 빈 곳을 모두 없애고 위와 왼쪽으로 붙입니다. 일부러 띄운 곳도 닫힙니다.' : '정리할 빈틈이 없습니다'}
+              onClick={() => tidy && run({ type: 'tidyBlock', blockId: photos.id })}
+            >
+              빈틈 정리
+            </button>
+          </>
+        )}
         <Sep />
         <button
           type="button"
@@ -585,14 +609,27 @@ export function Toolbar(props: {
         {titleButtons}
         <Sep />
         <Trash name="묶음 지우기" onClick={() => run({ type: 'removeBlock', blockId: photos.id })} />
-        {again && (
+        {again !== null && (
           <span className="bar-status" role="status">
-            자리를 다시 잡았습니다. 되돌리려면 Ctrl+Z
+            {again}
           </span>
         )}
       </>
     );
-    if (panel) panelBody = blockTitlePanel(photos, panel);
+    if (panel === 'layout') {
+      const srcs = photos.items.map((it) => (props.urlFor && assetMap.has(assetKey(it.src)) ? props.urlFor(it.src) : null));
+      panelBody = (
+        <LayoutPanel
+          key={`${key}-layout`}
+          id={panelId}
+          photos={{ aspects: turned, srcs, turns: photos.items.map((it) => it.turn) }}
+          current={free ? null : photos.layout}
+          free={free}
+          onPick={chooseLayout}
+          onClose={closePanel}
+        />
+      );
+    } else if (panel) panelBody = blockTitlePanel(photos, panel);
   }
 
   return (

@@ -18,6 +18,8 @@ import { barPosition, TILT } from './fields';
 import { EASE_OUT, flyPhoto, reducedMotion, slideFrom } from './motion';
 import { carriesOutside, outsideIsVideo, readOutside, type OutsideDrop } from './outsideDrop';
 import { HANDLE_CURSOR, PhotoHandles } from './PhotoHandles';
+import { blockersFor, FACE_CORNER_TITLE, ratioLocked } from './dragRules';
+import { faceCard } from '../core/looks';
 import { formatBytes, piecesOf, unsavedIn, type Piece } from './pieces';
 import { Toolbar } from './Toolbar';
 import { DRAG_PX, dragMaxY, dragZone, dropFor, nextPlace, sameDrop, SNAP_PX, swapMate, type DropTarget, type MoveDrop } from './photoDrag';
@@ -96,6 +98,18 @@ export type PieceBox = Piece & { top: number; height: number };
 type Entry = { kind: 'insert'; at: number } | { kind: 'edit'; blockId: string };
 type LabelMove = Extract<Command, { type: 'updateLabel' }>;
 
+/** 얼굴 카드 이름 자리(이야기 px) 안쪽의 점선 칸: 이름 자리 높이 84를 기준으로 옆 16, 위아래 12 안쪽, 글자 30(종이 배율 s를 따른다) */
+function faceSlotStyle(at: Box, s: number): CSSProperties {
+  const u = at.h / 84;
+  return {
+    left: (at.x + 16 * u) * s,
+    top: (at.y + 12 * u) * s,
+    width: Math.max(0, at.w - 32 * u) * s,
+    height: Math.max(0, at.h - 24 * u) * s,
+    fontSize: `${Math.max(11, 30 * u * s)}px`,
+  };
+}
+
 /** 묶음 안에서 끄는 사진(자유 배치 설계 7.3, 9.1) 가운데 화면에 그릴 것: 끄는 사진, 묶음의 종이 위 자리(이야기 px)와 높이, 안내선. */
 type MoveView = {
   blockId: string; itemId: string; origin: { x: number; y: number }; height: number; guides: Guides;
@@ -128,6 +142,10 @@ type PhotoDrag = {
   boxes: Box[];
   start: Box;
   others: Box[];
+  /** 끄는 사진이 부딪히는 칸(흰 테두리 사진은 빠진다: blockersFor). 묶음 높이는 others로 잰다 */
+  blockers: Box[];
+  /** 크기를 바꿀 때 늘 비율을 지킨다(동그라미 얼굴 카드) */
+  locked: boolean;
   maxY: number;
   width: number;
   aspects: Aspects;
@@ -439,6 +457,16 @@ export function StoryPane(props: {
     setLiveState(on);
   }, []);
   const [cropping, setCropping] = useState<string | null>(null); // 자르는 사진의 itemId
+  // 동그라미 얼굴 카드의 "이름 넣기"로 고른 사진(`블록 id/사진 id`): 도구 띠가 그 사진의 이름 판을 연다
+  const [nameFor, setNameFor] = useState<string | null>(null);
+  // 고른 것이 다른 것으로 바뀌면 거둔다(같은 사진을 나중에 다시 골라도 판이 저절로 열리지 않게). 고르기가 아직 오지 않은 동안은 둔다
+  const selectedKey = props.selected?.itemId !== undefined ? `${props.selected.blockId}/${props.selected.itemId}` : null;
+  const lastSelectedKey = useRef(selectedKey);
+  useEffect(() => {
+    const changed = lastSelectedKey.current !== selectedKey;
+    lastSelectedKey.current = selectedKey;
+    if (changed && nameFor !== null && selectedKey !== nameFor) setNameFor(null);
+  }, [selectedKey, nameFor]);
   const [wheeling, setWheeling] = useState(false); // 자르기에서 휠이 도는 중: 그림이 바로 따라온다
   const focusSlider = useRef(false); // 키로 자르기에 들어왔다: 그려지면 초점을 밀대로
   const barFocus = useRef(false); // 초점이 도구 띠 안에 있다(나갈 때 초점을 `자르기`로 돌려줄지)
@@ -1240,7 +1268,7 @@ export function StoryPane(props: {
       burst = { blockId: sel.blockId, itemId, start: cur, ...resizeLimits(cur, boxes) };
       keyBurst.current = burst;
     }
-    const others = boxes.filter((_, i) => i !== index);
+    const others = blockersFor(shownBlock, boxes, index);
     const width = story.width;
     const { start, min, maxBottom } = burst;
     let want: Box;
@@ -1248,12 +1276,14 @@ export function StoryPane(props: {
     if ('move' in k) {
       want = { ...cur, x: cur.x + k.move[0], y: cur.y + k.move[1] };
       next = moveStep(others, cur, want, width);
-    } else if ('edge' in k) {
+    } else if ('edge' in k && !ratioLocked(shownBlock)) {
       want = k.edge === 'e' ? { ...cur, w: cur.w + k.by } : { ...cur, h: cur.h + k.by };
       next = resizeStep(others, cur, k.edge, want, width, { min, maxBottom });
     } else {
+      // 비율을 지키는 크기 바꾸기(동그라미 얼굴 카드는 변 키도 이것: 높이 키는 같은 비율의 폭으로 바꾼다)
       const ratio = start.w / start.h;
-      const w = cur.w + k.ratio;
+      const by = 'ratio' in k ? k.ratio : k.edge === 'e' ? k.by : Math.round(k.by * ratio);
+      const w = cur.w + by;
       want = { ...cur, w, h: w / ratio };
       next = resizeStep(others, cur, 'se', want, width, { min, maxBottom, keepRatio: ratio, start });
     }
@@ -1442,8 +1472,8 @@ export function StoryPane(props: {
       return;
     }
     const want = { ...d.start, x: d.start.x + p.x - d.p0.x, y: d.start.y + p.y - d.p0.y };
-    const snapped = alt ? { box: want, guides: NO_GUIDES } : snapMove(d.others, want, d.width, SNAP_PX / k);
-    const next = moveStep(d.others, d.current, snapped.box, d.width, { maxY: d.maxY });
+    const snapped = alt ? { box: want, guides: NO_GUIDES } : snapMove(d.blockers, want, d.width, SNAP_PX / k);
+    const next = moveStep(d.blockers, d.current, snapped.box, d.width, { maxY: d.maxY });
     // 안·밖(설계 9.2): 재는 곳은 지금 그려진 묶음(.photos)의 화면 위 끝과, 안이면 이 걸음이 그릴 높이, 밖이면 나간 순간의 높이로 셈한 아래 끝이다
     // (틈을 벌리는 끌기에서 포인터는 이 걸음이 내린 사진 안에 있다: 한 프레임 늦게 그려진 높이로 재면 빠르게 끌 때 "밖"이 되어 버린다)
     const inHeight = bundleBottom([...d.others, next]);
@@ -1534,10 +1564,11 @@ export function StoryPane(props: {
    */
   function stepResize(d: PhotoDrag, r: ResizeDrag, p: { x: number; y: number }, k: number, alt: boolean, shift: boolean) {
     const want = pullEdges(d.start, r.handle, p.x - d.p0.x, p.y - d.p0.y);
-    const keepRatio = shift && r.handle.length === 2 ? d.start.w / d.start.h : undefined; // Shift는 변 손잡이에서 아무 일도 하지 않는다
+    // Shift는 변 손잡이에서 아무 일도 하지 않는다. 동그라미 얼굴 카드는 Shift 없이도 비율을 지킨다(모서리 손잡이만 있다)
+    const keepRatio = (shift || d.locked) && r.handle.length === 2 ? d.start.w / d.start.h : undefined;
     const lead = keepRatio === undefined ? undefined : resizeLead(d.start, r.handle, want);
-    const snapped = alt ? { box: want, guides: NO_GUIDES } : snapResize(d.others, want, r.handle, d.width, SNAP_PX / k, r.min, lead);
-    const next = resizeStep(d.others, d.current, r.handle, snapped.box, d.width, { min: r.min, maxBottom: r.maxBottom, keepRatio, start: d.start });
+    const snapped = alt ? { box: want, guides: NO_GUIDES } : snapResize(d.blockers, want, r.handle, d.width, SNAP_PX / k, r.min, lead);
+    const next = resizeStep(d.blockers, d.current, r.handle, snapped.box, d.width, { min: r.min, maxBottom: r.maxBottom, keepRatio, start: d.start });
     d.current = next;
     const was = d.cmd; // 같은 칸이면 그 객체를 그대로 둔다: 포인터가 움직일 때마다 미리 보기를 다시 얹지 않게
     if (sameBox(next, d.start)) d.cmd = null;
@@ -1676,6 +1707,8 @@ export function StoryPane(props: {
       boxes,
       start,
       others: boxes.filter((_, i) => i !== index),
+      blockers: blockersFor(shownBlock, boxes, index),
+      locked: ratioLocked(shownBlock),
       maxY: dragMaxY(bundleBottom(boxes), start.h),
       width: story.width,
       aspects: aspectsOf(docBlock, ctx.assets),
@@ -2220,6 +2253,19 @@ export function StoryPane(props: {
   // 고른 사진 위의 장치 자리
   const itemStyle = itemBox && { left: itemBox.x * s, top: itemBox.y * s, width: itemBox.w * s, height: itemBox.h * s };
 
+  // 동그라미 얼굴 카드의 빈 이름 자리(편집 화면에만): 누르면 그 사진을 고르고 회원 이름부터 고르는 이름 판을 연다
+  const faceSlots = useMemo(() => {
+    if (entry !== null || cropOn) return [];
+    return editable.flatMap((b) =>
+      b.type === 'photos' && b.layout === 'circles'
+        ? b.items.flatMap((it) => {
+            const r = geo.items[it.id];
+            return it.title || !r ? [] : [{ blockId: b.id, itemId: it.id, at: faceCard(r, story.width).name }];
+          })
+        : [],
+    );
+  }, [editable, geo.items, entry, cropOn, story.width]);
+
   return (
     <div className="story-pane" ref={root} onClick={() => onSelect(null)}>
       <div className="paper-holder" ref={holder} style={{ width: `${paperW}px` }} onPointerLeave={() => setHover(null)}>
@@ -2350,7 +2396,15 @@ export function StoryPane(props: {
           )}
           {/* 크기 손잡이: 사진째 고른 동안만(글자를 고르면 글자의 손잡이만, 자르는 동안에는 없다) */}
           {!cropOn && docBlock && docItem && itemBox && selected?.labelId === undefined && (
-            <PhotoHandles key={docItem.id} rect={itemBox} scale={s} blockId={docBlock.id} active={moving?.resize?.handle} onStart={startResize} />
+            <PhotoHandles
+              key={docItem.id}
+              rect={itemBox}
+              scale={s}
+              blockId={docBlock.id}
+              active={moving?.resize?.handle}
+              onStart={startResize}
+              {...(ratioLocked(docBlock) ? { cornersOnly: true, cornerTitle: FACE_CORNER_TITLE } : {})}
+            />
           )}
           {/* 사진 고르기 단추: 묶음이나 그 안의 사진을 골랐을 때만. Tab으로 가고(보이는 순서), 마우스는 지나간다(초점 테두리만 보인다) */}
           {picks.map(({ id, at }, n) => (
@@ -2366,6 +2420,23 @@ export function StoryPane(props: {
                 if (selected?.itemId !== id || selected.labelId !== undefined) onSelect({ blockId: selected!.blockId, itemId: id });
               }}
             />
+          ))}
+          {!moving && faceSlots.map(({ blockId, itemId, at }) => (
+            <button
+              key={itemId}
+              type="button"
+              className="face-slot"
+              data-overlay-block={blockId}
+              title="이 사진의 제목이 동그라미 아래 이름이 됩니다"
+              style={faceSlotStyle(at, s)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect({ blockId, itemId });
+                setNameFor(`${blockId}/${itemId}`);
+              }}
+            >
+              이름 넣기
+            </button>
           ))}
           {moving?.resize && (
             <span
@@ -2477,6 +2548,7 @@ export function StoryPane(props: {
               run={sendFromBar}
               onSelect={onSelect}
               assets={ctx.assets}
+              urlFor={ctx.urlFor}
               onEditText={(blockId) => setEntry({ kind: 'edit', blockId })}
               onChangeCuts={props.onChangeCuts}
               onChangeGif={props.onChangeGif}
@@ -2484,6 +2556,7 @@ export function StoryPane(props: {
               remakingGifs={props.remakingGifs}
               gifErrors={props.gifErrors}
               openTitleFor={props.openTitleFor}
+              openNameFor={nameFor}
               crop={cropOn ? { itemId: cropping!, zoom: cropState.current?.shown.zoom ?? zoomOf(shownItem ?? docItem!) } : null}
               onCrop={(itemId, fromKeys) => {
                 if (itemId === null) leaveCrop();
