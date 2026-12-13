@@ -1972,6 +1972,31 @@ ol {
   outline-offset: -2px;
   background: var(--pick-wash);
 }
+/* 동그라미 얼굴 카드의 빈 이름 자리: 편집 화면에만 보이는 점선 칸(저장한 이미지에는 없다) */
+.face-slot {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 2px dashed rgba(29, 43, 36, 0.35);
+  border-radius: 10px;
+  background: transparent;
+  color: rgba(29, 43, 36, 0.6);
+  font-family: inherit;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+.face-slot:hover {
+  border-color: var(--pick);
+  background: var(--pick-wash);
+  color: var(--pick);
+}
+.face-slot:focus-visible {
+  outline: 2px solid var(--pick);
+  outline-offset: 2px;
+}
 
 /*
  * 고른 사진의 크기 손잡이(자유 배치 설계 9.3). 글자의 모서리 손잡이(.label-grip)와 한 식구: 종이 바탕, 파란 1.5px 테두리, 12px.
@@ -2263,16 +2288,10 @@ ol {
   color: var(--go);
   font-weight: 600;
 }
-.layout-picker {
-  display: flex;
-  gap: 1px;
-}
-.layout-btn {
-  position: relative;
-  color: var(--text-dim);
-}
-.layout-btn:hover {
-  color: var(--text);
+/* 배치: 지금 배치의 아이콘 + 글 + 펼침 표시. 누르면 아래에 배치 고르기 판이 열린다 */
+.bar-layout .icon:last-child {
+  margin: 0 -4px 0 -2px;
+  opacity: 0.8;
 }
 .label-input {
   width: 150px;
@@ -2355,6 +2374,176 @@ ol {
   justify-self: start;
   margin: -2px 0 -4px -10px;
   color: var(--text-dim);
+}
+
+/* 배치 고르기 판: 위는 지금 장수에 맞는 배치를 그 묶음의 사진으로 그린 작은 그림, 아래는 나머지 배치의 이름 줄 */
+.layout-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 2;
+  display: grid;
+  gap: 8px;
+  width: 548px;
+  max-width: calc(100vw - 32px);
+  padding: 14px 14px 12px;
+  transform-origin: 40px 0;
+  animation: panel-in var(--t-mid) var(--ease-out) both;
+  /* 열려서 굴려 보일 때 아래쪽 확대 막대(.zoom-bar: 바닥에서 16, 높이 44)를 비켜 선다 */
+  scroll-margin: 12px 12px 76px;
+}
+/* 판 아래의 보이지 않는 꼬리: 이야기의 맨 끝 블록에서도 작업 면이 scroll-margin만큼 더 굴러 판이 확대 막대 위로 올라온다 */
+.layout-panel::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 1px;
+  height: 76px;
+  pointer-events: none;
+}
+.panel-head {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+.panel-head + .pick-grid,
+.panel-head + .pick-chips {
+  margin-bottom: 6px;
+}
+.pick-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+.pick {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 4px 7px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.pick:hover {
+  background: var(--raise);
+}
+.pick[aria-pressed='true'] {
+  background: var(--raise);
+  box-shadow: inset 0 0 0 2px var(--go);
+}
+.pick[aria-pressed='true'] .pick-name {
+  color: var(--go);
+}
+.pick-name {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.pick-sub {
+  color: var(--text-dim);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+.pick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.pick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-13);
+  font-weight: 500;
+  cursor: pointer;
+}
+.pick-chip .icon {
+  color: var(--text-dim);
+}
+.pick-chip .pick-name {
+  font-weight: 500;
+}
+.pick-chip:hover {
+  background: var(--raise);
+}
+.pick-chip:hover .icon {
+  color: var(--text);
+}
+.layout-panel .panel-note {
+  margin: 2px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--edge);
+  line-height: 1.5;
+  word-break: keep-all;
+}
+/* 작은 그림: 흰 종이 위의 사진 칸. 칸 사이 흰 줄이 배치의 모양을 읽게 한다 */
+.thumb-box {
+  display: grid;
+  place-items: center;
+  width: 92px;
+  height: 64px;
+  margin-bottom: 6px;
+}
+.thumb-box.is-icon {
+  color: var(--text-dim);
+}
+.thumb {
+  position: relative;
+  overflow: hidden;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+.thumb-cell {
+  position: absolute;
+  overflow: hidden;
+  box-sizing: border-box;
+  border: 1px solid #fff;
+  background: #c9d2cd;
+}
+.thumb-cell img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.thumb-cell img.is-turned {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: auto;
+  height: auto;
+}
+.thumb-cell.is-circle {
+  border: 0;
+  border-radius: 50%;
+}
+.thumb-cell.is-framed {
+  border: 0;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+.thumb-in {
+  position: absolute;
+  overflow: hidden;
+  background: #aebbb4;
+}
+.thumb-name {
+  position: absolute;
+  border-radius: 999px;
+  background: #dfe5e2;
 }
 
 /* ---------- 긴 이미지로 저장 (대화 상자): 왼쪽에 저장될 모습, 오른쪽에 고를 것 ---------- */
@@ -3198,6 +3387,12 @@ ol.export-files {
   color: var(--chrome);
   font-weight: 600;
 }
+/* 쓰는 글과 맞는 회원 이름(동그라미 얼굴 카드의 이름 판) */
+.chip.is-hit {
+  border-color: transparent;
+  background: var(--pick-wash);
+  color: var(--text);
+}
 
 /* 스위치: 체크 상자를 감추고 그린다 */
 .switch {
@@ -4007,7 +4202,9 @@ button:active:not(:disabled) {
   cursor: default;
   transition: color var(--t-fast) ease, background-color var(--t-fast) ease;
 }
-.bar-state[data-state='template'] {
+/* 빈 사진 자리도 템플릿처럼 아직 자리만 정해 둔 상태다 */
+.bar-state[data-state='template'],
+.bar-state[data-state='blank'] {
   background: var(--pick-wash);
   color: var(--pick);
 }

@@ -131,11 +131,11 @@ describe('빈 자리 채우기(설계 6.5)', () => {
     fireEvent.click(boxOf('b2'));
     expect(onSelect).toHaveBeenLastCalledWith({ blockId: 'b2' });
 
-    // 빈 사진 자리: 블록 손잡이가 눌린 채이고, Alt+↓로 옮기고, Delete로 뺀다(도구 띠는 없다)
+    // 빈 사진 자리: 블록 손잡이가 눌린 채이고, Alt+↓로 옮기고, Delete로 뺀다. 띠는 Toolbar의 '빈 사진 자리 도구' 하나다(그 단추들은 blankbar.test.tsx)
     const pane = (sel: Selection) => <StoryPane story={story()} ctx={ctx} selected={sel} onSelect={onSelect} run={run} />;
     rerender(pane({ blockId: 'b1' }));
     expect(screen.getByRole('button', { name: '2번째 블록, 끌어서 순서 바꾸기' }).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.queryByRole('toolbar')).toBeNull();
+    expect(screen.queryAllByRole('toolbar').map((t) => t.getAttribute('aria-label'))).toEqual(['빈 사진 자리 도구']);
     fireEvent.keyDown(document.body, { key: 'ArrowDown', altKey: true });
     expect(run).toHaveBeenLastCalledWith({ type: 'moveBlock', blockId: 'b1', to: 2 });
     fireEvent.keyDown(document.body, { key: 'Delete' });

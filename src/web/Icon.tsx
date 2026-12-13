@@ -4,6 +4,10 @@ const GEAR = 'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1
 
 const p = (d: string) => <path key={d} d={d} />;
 const r = (x: number, y: number, w: number, h: number, rx = 1) => <rect key={`${x}-${y}-${w}`} x={x} y={y} width={w} height={h} rx={rx} />;
+/** 칠한 네모: 다른 칸 위에 올라앉은 작은 사진 */
+const s = (x: number, y: number, w: number, h: number, rx = 1) => (
+  <rect key={`s${x}-${y}-${w}`} x={x} y={y} width={w} height={h} rx={rx} fill="currentColor" stroke="none" />
+);
 const c = (cx: number, cy: number, radius: number, solid = false) => (
   <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r={radius} fill={solid ? 'currentColor' : 'none'} stroke={solid ? 'none' : undefined} />
 );
@@ -51,6 +55,18 @@ const SHAPES = {
   'layout-bigTop': [r(3, 3, 18, 10), r(3, 15, 8, 6), r(13, 15, 8, 6)],
   'layout-grid': [r(3, 3, 8, 8), r(13, 3, 8, 8), r(3, 13, 8, 8), r(13, 13, 8, 8)],
   'layout-half': [r(3, 3, 9, 18)],
+  'layout-bigSide': [r(3, 4, 11, 16), r(16, 4, 5, 7), r(16, 13, 5, 7)],
+  'layout-bigCenter': [r(8, 4, 8, 16), r(3, 4, 3, 7), r(3, 13, 3, 7), r(18, 4, 3, 7), r(18, 13, 3, 7)],
+  /** 가지런한 줄: 줄마다 높이가 같고 폭이 다르다 */
+  'layout-justified': [r(3, 4, 6, 7), r(11, 4, 10, 7), r(3, 13, 11, 7), r(16, 13, 5, 7)],
+  /** 벽돌 쌓기: 두 단의 높이가 엇갈린다 */
+  'layout-masonry': [r(3, 3, 8, 10), r(3, 15, 8, 6), r(13, 3, 8, 6), r(13, 11, 8, 10)],
+  'layout-grid3': [r(3, 6, 5, 5), r(9.5, 6, 5, 5), r(16, 6, 5, 5), r(3, 13, 5, 5), r(9.5, 13, 5, 5), r(16, 13, 5, 5)],
+  /** 속 사진: 큰 사진 위에 흰 테두리 작은 사진 */
+  'layout-inset': [r(3, 4, 18, 16, 1.5), s(12, 11, 6, 6, 0.8)],
+  'layout-panorama': [r(3, 4, 18, 4), r(3, 10, 18, 4), r(3, 16, 18, 4)],
+  /** 동그라미 얼굴: 동그라미와 그 아래 이름 줄 */
+  'layout-circles': [c(7.5, 9, 3.5), c(16.5, 9, 3.5), p('M5 16.5h5'), p('M14 16.5h5')],
 } as const;
 
 export type IconName = keyof typeof SHAPES;

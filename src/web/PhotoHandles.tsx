@@ -42,13 +42,16 @@ export function PhotoHandles(props: {
   blockId: string;
   /** 지금 끄는 손잡이(파랗게 찬다) */
   active?: Handle;
+  /** 모서리 손잡이만(동그라미 얼굴 카드: 늘 비율을 지킨다). cornerTitle은 그 손잡이의 title */
+  cornersOnly?: boolean;
+  cornerTitle?: string;
   onStart(handle: Handle, e: PointerEvent): void;
 }): React.JSX.Element {
   const { rect, scale: s } = props;
   const w = rect.w * s;
   const h = rect.h * s;
   // 'n'·'s'는 가로 변(길이 w), 'e'·'w'는 세로 변(길이 h) 위에 선다
-  const shown = ORDER.filter((hd) => hd.length === 2 || ((hd === 'n' || hd === 's' ? w : h) >= SIDE_MIN_PX));
+  const shown = ORDER.filter((hd) => hd.length === 2 || (!props.cornersOnly && (hd === 'n' || hd === 's' ? w : h) >= SIDE_MIN_PX));
   return (
     <div className="photo-handles" data-overlay-block={props.blockId} style={{ left: `${rect.x * s}px`, top: `${rect.y * s}px`, width: `${w}px`, height: `${h}px` }}>
       {shown.map((hd) => (
@@ -57,7 +60,7 @@ export function PhotoHandles(props: {
           type="button"
           className={`photo-handle is-${hd}${hd === props.active ? ' is-active' : ''}`}
           aria-label={HANDLE_NAMES[hd]}
-          title={hd.length === 2 ? CORNER_TITLE : SIDE_TITLE}
+          title={hd.length === 2 ? props.cornerTitle ?? CORNER_TITLE : SIDE_TITLE}
           tabIndex={-1}
           style={{ '--cursor': HANDLE_CURSOR[hd] } as CSSProperties}
           onPointerDown={(e) => props.onStart(hd, e)}
