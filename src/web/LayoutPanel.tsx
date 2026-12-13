@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties } from 'react';
+import { useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { computeLayout, LAYOUT_FIT, LAYOUT_NAMES, pickLayout, type Rect } from '../core/layout';
 import { faceCard, looksOf, pictureArea, type Look } from '../core/looks';
 import { LAYOUT_KINDS, type LayoutKind, type PhotoItem, type Turn } from '../core/types';
@@ -125,9 +125,13 @@ export function LayoutPanel(props: {
   const { photos, current } = props;
   const root = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
+  // 열리면 판 전체가 보이게 한 번 굴린다: 아래쪽 확대 막대에 가리지 않게 app.css의 scroll-margin만큼 비켜 서고,
+  // 이야기의 맨 끝 블록에서도 그만큼 굴릴 수 있게 판 아래에 보이지 않는 꼬리(::after)를 둔다. 초점은 눌린 배치에서 시작한다.
+  useLayoutEffect(() => {
     const el = root.current;
-    (el?.querySelector<HTMLElement>('[aria-pressed="true"]') ?? el?.querySelector<HTMLElement>('button'))?.focus();
+    if (!el) return;
+    el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    (el.querySelector<HTMLElement>('[aria-pressed="true"]') ?? el.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true });
   }, []);
 
   const pick = (kind: LayoutKind) => (

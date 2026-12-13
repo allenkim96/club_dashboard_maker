@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
-import type { AssetRef, GifBlock, Label, LayoutKind, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
+import { LAYOUT_NAMES } from '../core/layout';
+import type { AssetRef, BlankBlock, GifBlock, Label, LayoutKind, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
 import { isFree, safeAspect, turnedAspect } from '../core/place';
 import { assetKey } from '../render/StoryView';
 import { aspectList, bundleState, canTidy, orderStep } from './bundle';
@@ -254,6 +255,8 @@ export function Toolbar(props: {
   const found = findSelection(story, selected);
   if (!found || !selected) return null;
   const { block, item, label } = found;
+  // 빈 연속 컷 자리에는 띠가 없다: 옮기기·빼기는 블록 손잡이와 키(Alt+↑/↓, Delete)로, 채우기는 영상 고르기로 한다
+  if (block.type === 'blank' && block.want === 'sequence') return null;
 
   const closePanel = () => {
     const was = panel;
@@ -279,8 +282,8 @@ export function Toolbar(props: {
     </>
   );
 
-  // 블록 제목(사진 묶음, 연속 컷): 같은 판, 같은 명령.
-  const blockTitlePanel = (b: PhotosBlock | SequenceBlock, focus: 'text' | 'members') => (
+  // 블록 제목(사진 묶음, 연속 컷, 빈 사진 자리): 같은 판, 같은 명령. 빈 자리의 제목은 채운 묶음의 제목이 되고, 글로 내리지 않는다.
+  const blockTitlePanel = (b: PhotosBlock | SequenceBlock | BlankBlock, focus: 'text' | 'members') => (
     <TitlePanel
       key={`${key}-${focus}`}
       legend="묶음 제목"
@@ -288,7 +291,7 @@ export function Toolbar(props: {
       overlay={b.title}
       members={props.members}
       focus={focus}
-      canLower={b.title !== undefined}
+      canLower={b.type !== 'blank' && b.title !== undefined}
       onCommit={(title) => run({ type: 'setTitle', blockId: b.id, title })}
       onLower={() => {
         setPanel(null);
@@ -538,6 +541,51 @@ export function Toolbar(props: {
         )}
       </>
     );
+  } else if (block.type === 'blank') {
+    // 빈 사진 자리(배치 고르기 판 그림의 "빈 사진 자리에서"): 사진이 아직 없으니 판은 14종을 정해 둔 모양으로 그린다
+    const blank = block;
+    const chooseLayout = (kind: LayoutKind) => {
+      setPanel(null);
+      layoutButton.current?.focus();
+      if (blank.layout !== kind) run({ type: 'setLayout', blockId: blank.id, layout: kind });
+    };
+    const panelId = `${blank.id}-layouts`;
+    name = '빈 사진 자리 도구';
+    body = (
+      <>
+        <button
+          ref={layoutButton}
+          type="button"
+          className="bar-btn bar-layout"
+          aria-expanded={panel === 'layout'}
+          aria-controls={panel === 'layout' ? panelId : undefined}
+          title="사진을 넣었을 때 놓일 배치를 고릅니다"
+          onClick={() => setPanel(panel === 'layout' ? null : 'layout')}
+        >
+          <Icon name={`layout-${blank.layout}`} size={16} />
+          배치
+          <Icon name="caret" size={14} />
+        </button>
+        <span className="bar-state" role="status" data-state="blank" title="왼쪽 자료에서 사진을 끌어 놓으면 이 배치로 채워집니다">
+          빈 자리: {LAYOUT_NAMES[blank.layout]}
+        </span>
+        <Sep />
+        <button type="button" className="bar-btn" title="이 빈 자리를 바로 아래에 하나 더 만듭니다" onClick={() => run({ type: 'duplicateBlock', blockId: blank.id })}>
+          <Icon name="copy" />
+          복제
+        </button>
+        <Sep />
+        <button ref={titleButton} type="button" className="bar-btn" aria-expanded={panel === 'text'} onClick={() => setPanel(panel === 'text' ? null : 'text')}>
+          <Icon name="title" size={16} />
+          제목
+        </button>
+        <Sep />
+        <Trash name="빈 자리 지우기" onClick={() => run({ type: 'removeBlock', blockId: blank.id })} />
+      </>
+    );
+    if (panel === 'layout') {
+      panelBody = <LayoutPanel key={`${key}-layout`} id={panelId} current={blank.layout} onPick={chooseLayout} onClose={closePanel} />;
+    } else if (panel) panelBody = blockTitlePanel(blank, panel);
   } else {
     const photos = block as PhotosBlock;
     const state = bundleState(photos, assetMap);

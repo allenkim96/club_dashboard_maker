@@ -555,8 +555,8 @@ export function StoryPane(props: {
 
   const found = findSelection(story, props.selected);
   const selected = found ? props.selected : null;
-  /** 빈 자리를 고르면 도구 띠를 띄우지 않는다(띠는 빈 자리를 모른다). 옮기기·빼기는 블록 손잡이와 키(Alt+↑/↓, Delete)로 한다. */
-  const barless = found?.block.type === 'blank';
+  /** 빈 연속 컷 자리를 고르면 도구 띠를 띄우지 않는다. 옮기기·빼기는 블록 손잡이와 키(Alt+↑/↓, Delete)로 한다. 빈 사진 자리는 배치·복제·제목 띠가 있다. */
+  const barless = found?.block.type === 'blank' && found.block.want === 'sequence';
   const selectedIndex = selected ? editable.findIndex((b) => b.id === selected.blockId) : -1;
 
   // 고른 사진: 문서의 사진(끌기의 시작점)과 지금 보이는 사진(손잡이 자리, 얹어 둔 값까지)

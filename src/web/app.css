@@ -2351,6 +2351,18 @@ ol {
   padding: 14px 14px 12px;
   transform-origin: 40px 0;
   animation: panel-in var(--t-mid) var(--ease-out) both;
+  /* 열려서 굴려 보일 때 아래쪽 확대 막대(.zoom-bar: 바닥에서 16, 높이 44)를 비켜 선다 */
+  scroll-margin: 12px 12px 76px;
+}
+/* 판 아래의 보이지 않는 꼬리: 이야기의 맨 끝 블록에서도 작업 면이 scroll-margin만큼 더 굴러 판이 확대 막대 위로 올라온다 */
+.layout-panel::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 1px;
+  height: 76px;
+  pointer-events: none;
 }
 .panel-head {
   margin: 0;
@@ -4148,7 +4160,9 @@ button:active:not(:disabled) {
   cursor: default;
   transition: color var(--t-fast) ease, background-color var(--t-fast) ease;
 }
-.bar-state[data-state='template'] {
+/* 빈 사진 자리도 템플릿처럼 아직 자리만 정해 둔 상태다 */
+.bar-state[data-state='template'],
+.bar-state[data-state='blank'] {
   background: var(--pick-wash);
   color: var(--pick);
 }

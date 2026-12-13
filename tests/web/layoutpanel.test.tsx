@@ -65,3 +65,19 @@ test('a photo that cannot be read is an empty cell', () => {
 test('fitText reads LAYOUT_FIT in plain words', () => {
   expect(LAYOUT_KINDS.map(fitText)).toEqual(['몇 장이든', '1~4장', '1~3장', '2~5장', '4~8장', '1장', '2~5장', '3~7장', '4~12장', '4~10장', '6~12장', '2~3장', '1~4장', '3~8장']);
 });
+
+test('on opening, the panel scrolls itself fully into view once, and focus does not scroll on its own', () => {
+  const into = vi.fn();
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+  Element.prototype.scrollIntoView = into;
+  try {
+    render(<LayoutPanel id="b1-layouts" current="grid" onPick={() => {}} onClose={() => {}} />);
+    expect(into).toHaveBeenCalledTimes(1);
+    expect(into.mock.contexts[0]).toBe(panel());
+    expect(into).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' });
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  } finally {
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    focus.mockRestore();
+  }
+});
