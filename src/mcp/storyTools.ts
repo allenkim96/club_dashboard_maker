@@ -120,8 +120,7 @@ export function registerStoryTools(server: McpServer, deps: StoryToolDeps): void
     description: 'Claude가 한 가장 최근 단계(edit_story 한 번, 또는 continue로 합쳐진 여러 번)를 되돌립니다. 가장 최근 고침이 화면에서 한 것이면 거절합니다.',
     inputSchema: z.object({ folder: FolderId }),
   }, deps.guard(async ({ folder }) => {
-    // 빈 본문에 JSON 머리글만 있으면 서버가 거절하므로 빈 객체를 보낸다.
-    const { rev } = await (await deps.tool()).post<{ rev: number }>(`${base(folder)}/claude/undo`, {});
+    const { rev } = await (await deps.tool()).post<{ rev: number }>(`${base(folder)}/claude/undo`);
     return text(undone(rev));
   }));
 

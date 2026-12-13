@@ -30,8 +30,10 @@ export class ToolClient {
     throw new ToolError(sentence ?? `도구가 ${res.status}로 답했습니다`);
   }
 
+  /** 본문이 없으면 JSON 머리글도 보내지 않는다: 머리글만 있고 본문이 비면 서버(Fastify)가 400으로 거절한다. */
   private static post(body?: unknown): RequestInit {
-    return { method: 'POST', headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) };
+    if (body === undefined) return { method: 'POST' };
+    return { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
   }
 
   async get<T>(path: string): Promise<T> {
