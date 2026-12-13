@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react';
 import { computeLayout, type Rect } from '../core/layout';
+import { faceCard, floatingOf, looksOf, pictureArea, type Look } from '../core/looks';
 import { bundleGeometry, isFree, turnFrame, turnedFocus, zoomOf } from '../core/place';
 import { assetAspect, assetKey } from '../core/assetIndex';
 import type { AssetInfo } from '../core/library';
@@ -97,14 +98,28 @@ function turnStyle(rect: Rect, turn: Turn): CSSProperties {
   return { left: px(f.left), top: px(f.top), width: px(f.width), height: px(f.height), transform: `rotate(${turn}deg)` };
 }
 
-function FigureView({ item, rect, ctx }: { item: PhotoItem; rect: Rect; ctx: RenderCtx }) {
+/** rect 안에서 본 area의 칸(왼쪽 위 = rect의 왼쪽 위). */
+const within = (area: Rect, rect: Rect): Rect => ({ x: area.x - rect.x, y: area.y - rect.y, w: area.w, h: area.h });
+
+/** 얼굴 카드의 이름 자리(설계 5.4): 한 줄, 가운데, 굵게, 넘치면 …. 자동 색은 늘 어두운 글자(흰 바탕 위라서). */
+function FaceName({ title, rect }: { title: Overlay; rect: Rect }) {
+  const color = title.color === 'auto' ? DARK_TEXT : title.color;
+  return (
+    <div className="face-name" style={{ ...boxStyle(rect), fontSize: px(title.size), color, lineHeight: px(rect.h) }}>
+      {title.text}
+    </div>
+  );
+}
+
+function FigureView({ item, rect, look, width, ctx }: { item: PhotoItem; rect: Rect; look: Look; width: number; ctx: RenderCtx }) {
   const asset = ctx.assets.get(assetKey(item.src));
   const box = boxStyle(rect);
   const title = item.title;
+  const circle = look === 'circle';
   const titleColor = title ? resolveTitleColor(title.color, asset?.topLuma != null ? [asset.topLuma] : []) : '';
   const overlays = (
     <>
-      {title && (
+      {title && !circle && (
         <div className="item-title" style={overlayStyle(title, titleColor, rect.w - 2 * TITLE_MARGIN)}>
           {title.text}
         </div>
@@ -112,25 +127,51 @@ function FigureView({ item, rect, ctx }: { item: PhotoItem; rect: Rect; ctx: Ren
       {item.labels.map((l) => <LabelView key={l.id} label={l} photoWidth={rect.w} />)}
     </>
   );
-  if (!asset) {
+  if (look === 'plain') {
+    if (!asset) {
+      return (
+        <figure className="missing" data-item-id={item.id} style={box}>
+          <MissingText src={item.src} />
+          {overlays}
+        </figure>
+      );
+    }
+    const zoom = zoomOf(item);
+    const img = (p: Point) => <img src={ctx.urlFor(item.src)} alt="" draggable={false} style={imgStyle(p, zoom)} />;
     return (
-      <figure className="missing" data-item-id={item.id} style={box}>
-        <MissingText src={item.src} />
+      <figure data-item-id={item.id} style={box}>
+        {item.turn === undefined ? (
+          img(item.focus)
+        ) : (
+          <span className="turn" style={turnStyle(rect, item.turn)}>
+            {img(turnedFocus(item.focus, item.turn))}
+          </span>
+        )}
         {overlays}
       </figure>
     );
   }
+  // 꾸민 사진: 동그라미(얼굴 카드) 또는 흰 테두리. 사진은 pictureArea의 자리에만 그린다.
+  const area = within(pictureArea(look, rect, width), rect);
   const zoom = zoomOf(item);
-  const img = (p: Point) => <img src={ctx.urlFor(item.src)} alt="" draggable={false} style={imgStyle(p, zoom)} />;
+  const inner = asset ? (
+    item.turn === undefined ? (
+      <img src={ctx.urlFor(item.src)} alt="" draggable={false} style={imgStyle(item.focus, zoom)} />
+    ) : (
+      <span className="turn" style={turnStyle(area, item.turn)}>
+        <img src={ctx.urlFor(item.src)} alt="" draggable={false} style={imgStyle(turnedFocus(item.focus, item.turn), zoom)} />
+      </span>
+    )
+  ) : (
+    <MissingText src={item.src} />
+  );
+  const className = `${circle ? 'face' : 'framed'}${asset ? '' : ' missing'}`;
   return (
-    <figure data-item-id={item.id} style={box}>
-      {item.turn === undefined ? (
-        img(item.focus)
-      ) : (
-        <span className="turn" style={turnStyle(rect, item.turn)}>
-          {img(turnedFocus(item.focus, item.turn))}
-        </span>
-      )}
+    <figure className={className} data-item-id={item.id} style={box}>
+      <div className={`${circle ? 'face-circle' : 'pic'}${asset ? '' : ' missing-fill'}`} style={boxStyle(area)}>
+        {inner}
+      </div>
+      {circle && title && <FaceName title={title} rect={within(faceCard(rect, width).name, rect)} />}
       {overlays}
     </figure>
   );
@@ -147,10 +188,14 @@ function PhotosView({ block, width, ctx }: { block: PhotosBlock; width: number; 
     if (underTitle && luma != null) topLumas.push(luma);
   });
   const title = block.title;
+  const looks = looksOf(block);
+  const floating = floatingOf(block);
+  // 그리는 차례: 떠 있지 않은 사진 먼저, 떠 있는 사진 나중(둘 다 items 차례). 나중에 그린 사진이 위에 온다.
+  const order = [...block.items.keys()].sort((a, b) => Number(floating[a]) - Number(floating[b]) || a - b);
   return (
     <section data-block-id={block.id} data-block-type="photos">
       <div className="photos" style={{ width: px(width), height: px(layout.height) }}>
-        {block.items.map((item, i) => <FigureView key={item.id} item={item} rect={layout.rects[i]!} ctx={ctx} />)}
+        {order.map((i) => <FigureView key={block.items[i]!.id} item={block.items[i]!} rect={layout.rects[i]!} look={looks[i]!} width={width} ctx={ctx} />)}
         {title && (
           <div className="title" style={overlayStyle(title, resolveTitleColor(title.color, topLumas), width - 2 * TITLE_MARGIN)}>
             {title.text}

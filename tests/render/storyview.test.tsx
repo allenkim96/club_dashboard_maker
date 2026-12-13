@@ -480,3 +480,100 @@ describe('zoom and turn', () => {
     expect((d.querySelector('.photos') as HTMLElement).style.height).toBe(`${layout.height}px`);
   });
 });
+
+describe('looks: face cards and framed photos', () => {
+  const infos = [info('a.jpg', 800, 600), info('b.jpg', 800, 600), info('c.jpg', 800, 600)];
+  const named = (id: string, p: string, extra: Partial<PhotoItem> = {}) => item(id, p, extra);
+
+  test('circles bundle: photo inside a circle, name under it', () => {
+    const story = storyOf([{
+      id: 'b1', type: 'photos', layout: 'circles',
+      items: [
+        named('i1', 'a.jpg'),
+        named('i2', 'b.jpg', { title: { text: '테디', color: 'auto', size: 40 } }),
+        named('i3', 'c.jpg'),
+      ],
+    }]);
+    const d = view(story, ctxOf(infos));
+    const faces = [...d.querySelectorAll('figure.face')] as HTMLElement[];
+    expect(faces).toHaveLength(3);
+    const circles = faces.map(f => f.querySelector('.face-circle') as HTMLElement);
+    expect(circles.map(c => [c.style.width, c.style.height])).toEqual([['336px', '336px'], ['336px', '336px'], ['336px', '336px']]);
+    expect(circles.every(c => c.style.left === '0px' && c.style.top === '0px' && c.querySelector('img'))).toBe(true);
+    const names = [...d.querySelectorAll('.face-name')] as HTMLElement[];
+    expect(names).toHaveLength(1); // 제목이 없으면 이름 자리를 그리지 않는다
+    expect(names[0].textContent).toBe('테디');
+    expect(names[0].style.color).toBe('rgb(17, 17, 17)'); // auto = #111111
+    expect(names[0].style.top).toBe('336px');
+    expect(names[0].style.height).toBe('84px');
+    expect(d.querySelector('.item-title')).toBeNull();
+  });
+
+  test('a chosen name color is kept', () => {
+    const story = storyOf([{ id: 'b1', type: 'photos', layout: 'circles', items: [named('i1', 'a.jpg', { title: { text: '이름', color: '#F2792B', size: 30 } })] }]);
+    const name = view(story, ctxOf(infos)).querySelector('.face-name') as HTMLElement;
+    expect(name.style.color).toBe('rgb(242, 121, 43)');
+  });
+
+  test('a turned face card turns its picture inside the circle square', () => {
+    const story = storyOf([{ id: 'b1', type: 'photos', layout: 'circles', items: [named('i1', 'a.jpg', { turn: 90 })] }]);
+    const circle = view(story, ctxOf(infos)).querySelector('.face-circle') as HTMLElement;
+    const turn = circle.querySelector('.turn') as HTMLElement;
+    expect(turn.style.transform).toBe('rotate(90deg)');
+    expect(turn.style.width).toBe(circle.style.width);
+    expect(turn.style.height).toBe(circle.style.height);
+  });
+
+  test('a missing photo in a face card is a gray circle', () => {
+    const story = storyOf([{ id: 'b1', type: 'photos', layout: 'circles', items: [named('i1', 'gone.jpg')] }]);
+    const d = view(story, ctxOf([]));
+    const circle = d.querySelector('figure.face.missing .face-circle.missing-fill') as HTMLElement;
+    expect(circle.textContent).toContain('사진을 찾을 수 없습니다');
+  });
+
+  test('inset: photos 2 and 3 are framed and come after the base in the DOM, even when items are listed small-first', () => {
+    const tp = storyOf([{ id: 'b1', type: 'photos', layout: 'inset', items: [named('i1', 'a.jpg'), named('i2', 'b.jpg'), named('i3', 'c.jpg')] }]);
+    const d = view(tp, ctxOf(infos));
+    expect([...d.querySelectorAll('figure')].map(f => f.getAttribute('data-item-id'))).toEqual(['i1', 'i2', 'i3']);
+    expect([...d.querySelectorAll('figure.framed')].map(f => f.getAttribute('data-item-id'))).toEqual(['i2', 'i3']);
+
+    const free = storyOf([{
+      id: 'b1', type: 'photos', layout: 'inset',
+      items: [
+        named('s1', 'a.jpg', { box: B(100, 100, 300, 200) }),
+        named('base', 'b.jpg', { box: B(0, 0, 1200, 800) }),
+        named('s2', 'c.jpg', { box: B(700, 400, 300, 200) }),
+      ],
+    }]);
+    const order = [...view(free, ctxOf(infos)).querySelectorAll('figure')].map(f => f.getAttribute('data-item-id'));
+    // items[1], items[2]가 framed(떠 있는 사진): base는 바탕으로 먼저, s1(items[0])은 plain이라 base와 같이 먼저
+    expect(order).toEqual(['s1', 'base', 's2']);
+  });
+
+  test('a framed photo draws its img 14px inside every side', () => {
+    const tp = storyOf([{ id: 'b1', type: 'photos', layout: 'inset', items: [named('i1', 'a.jpg'), named('i2', 'b.jpg')] }]);
+    const f = view(tp, ctxOf(infos)).querySelector('figure.framed') as HTMLElement;
+    const w = parseFloat(f.style.width);
+    const h = parseFloat(f.style.height);
+    const pic = f.querySelector('.pic') as HTMLElement;
+    expect([pic.style.left, pic.style.top]).toEqual(['14px', '14px']);
+    expect([parseFloat(pic.style.width), parseFloat(pic.style.height)]).toEqual([w - 28, h - 28]);
+    expect(pic.querySelector('img')).not.toBeNull();
+  });
+
+  test('a framed photo keeps its title overlay on the whole card', () => {
+    const tp = storyOf([{ id: 'b1', type: 'photos', layout: 'inset', items: [named('i1', 'a.jpg'), named('i2', 'b.jpg', { title: { text: '속', color: '#111111', size: 30 } })] }]);
+    const f = view(tp, ctxOf(infos)).querySelector('figure.framed') as HTMLElement;
+    expect(f.querySelector('.item-title')?.textContent).toBe('속');
+  });
+
+  test('old bundles carry no face or framed classes and no wrappers', () => {
+    for (const layout of ['auto', 'row', 'column', 'bigTop', 'grid', 'half', 'inset'] as const) {
+      const n = layout === 'inset' ? 1 : 3;
+      const story = storyOf([{ id: 'b1', type: 'photos', layout, items: infos.slice(0, n).map((a, i) => named(`i${i}`, a.ref.path)) }]);
+      const d = view(story, ctxOf(infos));
+      expect(d.querySelector('.face, .framed, .face-circle, .pic, .face-name')).toBeNull();
+      expect(d.querySelector('figure > img')).not.toBeNull();
+    }
+  });
+});

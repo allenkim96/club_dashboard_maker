@@ -9,6 +9,7 @@ import { indexAssets, storyRefs } from './assetIndex';
 import { RefusedError } from './errors';
 import { gifFilePath } from './gif';
 import { listAssets, type AssetInfo } from './library';
+import { looksOf, pictureArea } from './looks';
 import { bundleGeometry, coverSize, turnedAspect, zoomOf } from './place';
 import { assertWritable, outputDir, resolveAsset, toolDir, type Roots } from './paths';
 import type { StoryStore } from './store';
@@ -76,11 +77,14 @@ export function imageLimits(story: Story, assets: Map<string, AssetInfo>): Map<s
   for (const block of story.blocks) {
     if (block.type !== 'photos') continue;
     const { rects } = bundleGeometry(block, block.items.map((it) => assetAspect(it.src, assets)), story.width);
+    const looks = looksOf(block);
     block.items.forEach((it, i) => {
       if (it.box === undefined && it.zoom === undefined && it.turn === undefined) return;
       const rect = rects[i];
       if (!rect) return;
-      const cover = coverSize(turnedAspect(assetAspect(it.src, assets), it.turn), rect, zoomOf(it));
+      // 그림이 놓이는 자리(동그라미·흰 테두리 안쪽)로 잰다
+      const area = pictureArea(looks[i]!, rect, story.width);
+      const cover = coverSize(turnedAspect(assetAspect(it.src, assets), it.turn), area, zoomOf(it));
       const key = assetKey(it.src);
       limits.set(key, Math.max(floor, limits.get(key) ?? 0, 2 * Math.ceil(Math.max(cover.w, cover.h))));
     });

@@ -6,6 +6,13 @@
 .story figure img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .story figure .turn { position: absolute; display: block; }
 .story figure.missing { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; background: #EEEEEE; color: #666666; font-size: 28px; text-align: center; }
+.story figure.face, .story figure.framed { background: transparent; }
+.story figure.face.missing, .story figure.framed.missing { display: block; padding: 0; background: transparent; }
+.story figure.framed { overflow: visible; background: #FFFFFF; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18); }
+.story figure .face-circle { position: absolute; overflow: hidden; border-radius: 50%; background: #E6E6E6; }
+.story figure .pic { position: absolute; overflow: hidden; background: #E6E6E6; }
+.story figure .missing-fill { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; background: #EEEEEE; color: #666666; font-size: 28px; text-align: center; }
+.story figure .face-name { position: absolute; text-align: center; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .story .sequence figure { margin: 0; border: 0; border-radius: 0; }
 .story figure.missing .missing-name { max-width: 100%; font-size: 24px; overflow-wrap: anywhere; }
 .story .title, .story .item-title { position: absolute; left: 16px; top: 16px; margin: 0; line-height: 1.25; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }

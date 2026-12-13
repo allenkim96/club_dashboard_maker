@@ -653,3 +653,24 @@ test('a wide photo in a 300×1200 box is exported with its stripes alive', async
   expect(min).toBeLessThan(64);
   expect(max).toBeGreaterThan(192);
 }, 120_000);
+
+describe('imageLimits on decorated photos', () => {
+  const info = (path: string, width: number, height: number): AssetInfo => ({
+    ref: { root: 'activity', path }, aliases: [], kind: 'photo', name: path, bytes: 1, width, height, takenAt: null, topLuma: 0.5,
+  });
+  const wide = new Map([[assetKey({ root: 'activity', path: 'w.jpg' }), info('w.jpg', 3000, 2000)]]);
+  const key = assetKey({ root: 'activity', path: 'w.jpg' });
+
+  test('imageLimits measures a face card by its circle', () => {
+    // 칸 300×384: 동그라미 300×300(이름 자리 84). 비율 1.5인 사진이 300×300을 덮으면 450×300, zoom 4 → 1800×1200
+    const s = storyOf(bundle('b', [photoItem('w', { box: B(0, 0, 300, 384), zoom: 4 })], 'circles'));
+    expect(imageLimits(s, wide).get(key)).toBe(2 * 1800);
+    // 칸 전체(300×384)로 쟀다면 덮는 그림은 576×384 → 4배 2304 → 4608이 나온다
+  });
+
+  test('imageLimits measures a framed photo by its inner area', () => {
+    // 직접 놓은 inset의 둘째 사진: 칸 400×300 → 안쪽 372×272, 덮는 그림 408×272, zoom 4 → 1632×1088
+    const s = storyOf(bundle('b', [photoItem('base', { box: B(0, 0, 1200, 800) }), photoItem('w', { box: B(100, 100, 400, 300), zoom: 4 })], 'inset'));
+    expect(imageLimits(s, wide).get(key)).toBe(2 * 1632);
+  });
+});

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { PhotoInput } from '../core/arrange';
 import { applyCommand, MAX_PER_BLOCK, type Aspects, type Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
+import { looksOf, pictureArea } from '../core/looks';
 import { bundleBottom, bundleBoxes, bundleGeometry, cleanZoom, cropNudge, cropZoom, guidesOn, isFree, moveStep, readingOrder, sameBox, snapMove, stuckReason, swapChangesOrder, zoomOf, type Guides } from '../core/place';
 import { pullEdges, resizeLead, resizeLimits, resizeStep, snapResize, type Handle } from '../core/place';
 import type { AssetRef, Block, GifBlock, Label, PhotoItem, PhotosBlock, SequenceBlock, Story, Turn } from '../core/types';
@@ -533,18 +534,20 @@ export function StoryPane(props: {
   const docBlock = found?.block.type === 'photos' ? (found.block as PhotosBlock) : undefined;
   const shownItem = docItem ? findSelection(display, { blockId: selected!.blockId, itemId: docItem.id })?.item : undefined;
   const itemBox = docItem ? geo.items[docItem.id] : undefined;
+  /** 사진을 그리는 자리: 얼굴 카드는 동그라미 정사각, 흰 테두리는 안쪽. 자르기 층과 자르기 셈이 이 자리를 쓴다. */
+  const cropArea = docBlock && docItem && itemBox ? pictureArea(looksOf(docBlock)[docBlock.items.findIndex((i) => i.id === docItem.id)] ?? 'plain', itemBox, story.width) : undefined;
   /** 자르기 상태: 자르기로 들어간 사진이 (글자가 아니라) 사진째 골라져 있는 동안. */
   const cropOn = cropping !== null && docBlock !== undefined && docItem?.id === cropping && selected?.labelId === undefined;
   /** 자르기의 셈에 쓰는 값. 키·휠·띠가 늘 지금 값을 읽도록 ref에 둔다. */
   const cropState = useRef<{ blockId: string; itemId: string; doc: CropValue; shown: CropValue; w: number; h: number; aspect: number; turn?: Turn } | null>(null);
-  cropState.current = cropOn && docBlock && docItem && itemBox
+  cropState.current = cropOn && docBlock && docItem && cropArea
     ? {
         blockId: docBlock.id,
         itemId: docItem.id,
         doc: { zoom: zoomOf(docItem), focus: docItem.focus },
         shown: { zoom: zoomOf(shownItem ?? docItem), focus: (shownItem ?? docItem).focus },
-        w: itemBox.w,
-        h: itemBox.h,
+        w: cropArea.w,
+        h: cropArea.h,
         aspect: assetAspect(docItem.src, ctx.assets),
         turn: docItem.turn,
       }
@@ -2301,13 +2304,13 @@ export function StoryPane(props: {
             </div>
           )}
 
-          {cropOn && docBlock && docItem && itemBox && itemStyle && (
+          {cropOn && docBlock && docItem && cropArea && (
             <CropLayer
               key={docItem.id}
-              style={itemStyle}
+              style={{ left: cropArea.x * s, top: cropArea.y * s, width: cropArea.w * s, height: cropArea.h * s }}
               blockId={docBlock.id}
-              width={itemBox.w}
-              height={itemBox.h}
+              width={cropArea.w}
+              height={cropArea.h}
               scale={s}
               aspect={assetAspect(docItem.src, ctx.assets)}
               turn={docItem.turn}
