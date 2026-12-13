@@ -135,6 +135,7 @@ test.each([
 
 test('version 4 문서는 새 문서, version 3은 아니다', () => {
   expect(isNewerDocument({ version: 3, blocks: [] })).toBe(false);
+  expect(isNewerDocument({ version: 3, blocks: [{ id: 'x', type: 'blank', want: 'photos', layout: 'circles', hint: '' }] })).toBe(false);
   expect(isNewerDocument({ version: 4, blocks: [] })).toBe(true);
 });
 

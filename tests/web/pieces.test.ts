@@ -59,6 +59,16 @@ describe('piecesOf', () => {
     expect(unsavedIn(ctx(null, [gif('g1')]))(gif('g1'))).toBe(false);
     expect(unsavedIn(ctx(null, []))(text('t1'))).toBe(false);
   });
+
+  test('unsavedIn은 빈 자리를 저장하지 않는 블록으로 본다', () => {
+    const ctx: RenderCtx = { assets: new Map(), urlFor: () => '', logoUrl: '/logo' };
+    const spot: Block = { id: 'x', type: 'blank', want: 'photos', layout: 'circles', hint: '조 편성' };
+    const seqSpot: Block = { id: 's', type: 'blank', want: 'sequence', hint: '' };
+    expect(unsavedIn(ctx)(spot)).toBe(true);
+    expect(unsavedIn(ctx)(seqSpot)).toBe(true);
+    expect(shape([text('t1'), spot, text('t2'), seqSpot], unsavedIn(ctx))).toEqual(['1:image:t1,t2']);
+    expect(shape([spot, gif('g1'), seqSpot], unsavedIn(ctx))).toEqual([]);
+  });
 });
 
 describe('piecesOf and the export', () => {

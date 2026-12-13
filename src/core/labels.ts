@@ -15,7 +15,7 @@ type AnyCommand = { type: string } & Record<string, unknown>;
 type Namer = string | ((cmd: AnyCommand, before: Story) => string);
 
 const BLOCK_NAMES: Record<string, string> = {
-  photos: '사진 묶음', text: '글', sequence: '연속 컷', gif: '움짤', logo: '로고',
+  photos: '사진 묶음', text: '글', sequence: '연속 컷', gif: '움짤', logo: '로고', blank: '빈 자리',
 };
 
 const count = (v: unknown) => (Array.isArray(v) ? v.length : 0);
@@ -38,7 +38,7 @@ function titleLabel(cmd: AnyCommand, before: Story): string {
   if (!title || typeof title.text !== 'string' || title.text.trim() === '') return '제목 지움';
   const block = blockOf(before, cmd.blockId);
   let had = false;
-  if (block && (block.type === 'photos' || block.type === 'sequence')) {
+  if (block && (block.type === 'photos' || block.type === 'sequence' || block.type === 'blank')) {
     if (cmd.itemId === undefined) had = block.title !== undefined;
     else if (block.type === 'photos') had = block.items.find((it) => it.id === cmd.itemId)?.title !== undefined;
   }

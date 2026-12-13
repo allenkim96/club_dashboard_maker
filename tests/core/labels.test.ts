@@ -11,6 +11,7 @@ const story: Story = {
     { id: 't', type: 'text', paragraphs: ['글'] },
     { id: 's', type: 'sequence', video: ref('v.mp4'), cuts: [], title: { text: '스윙', color: 'auto', size: 34 } },
     { id: 'g', type: 'gif', video: ref('v.mp4'), from: 0, to: 29, speed: 1, src: ref('등록/_도구/움짤/a.gif'), width: 1, height: 1, bytes: 1 },
+    { id: 'b', type: 'blank', want: 'photos', layout: 'circles', hint: '조 편성', title: { text: '✍ 제목', color: 'auto', size: 34 } },
     { id: 'l', type: 'logo' },
   ],
 };
@@ -67,6 +68,9 @@ test.each<[Command, string]>([
   [{ type: 'duplicateBlock', blockId: 's' }, '연속 컷 복제함'],
   [{ type: 'duplicateBlock', blockId: 'g' }, '움짤 복제함'],
   [{ type: 'duplicateBlock', blockId: 'nope' }, '고침'],
+  [{ type: 'removeBlock', blockId: 'b' }, '빈 자리 지움'],
+  [{ type: 'duplicateBlock', blockId: 'b' }, '빈 자리 복제함'],
+  [{ type: 'setTitle', blockId: 'b', title: overlay('조 편성') }, '제목 고침'],
   [{ type: 'tidyBlock', blockId: 'p' }, '빈틈 정리함'],
   [{ type: 'reorderPhoto', blockId: 'p', itemId: 'i', to: 1 }, '사진 순서 바꿈'],
   [{ type: 'swapPhotos', blockId: 'p', a: 'i', b: 'j' }, '사진 자리 맞바꿈'],

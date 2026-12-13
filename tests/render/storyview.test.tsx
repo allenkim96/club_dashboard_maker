@@ -577,3 +577,49 @@ describe('looks: face cards and framed photos', () => {
     }
   });
 });
+
+describe('빈 자리', () => {
+  const title = { text: 'Theo : ✍ 한 줄 평', color: 'auto', size: 34 };
+  const text = (el: Element | null) => el?.textContent ?? null;
+
+  test('BlankView: 점선 칸, 안내·"사진을 끌어 놓으세요"·배치 이름이 보인다', () => {
+    const story = storyOf([
+      { id: 'x', type: 'blank', want: 'photos', layout: 'circles', hint: '조 편성' },
+      { id: 'y', type: 'blank', want: 'photos', layout: 'grid3', hint: '', title: { ...title, text: '✍ 제목' } },
+    ]);
+    const d = view(story, ctxOf([]));
+    const x = d.querySelector('section[data-block-id="x"]') as HTMLElement;
+    expect(x.getAttribute('data-block-type')).toBe('blank');
+    expect(x.className).toBe('blank');
+    expect((x.querySelector('.blank-box') as HTMLElement).style.height).toBe('360px');
+    expect(text(x.querySelector('.blank-hint'))).toBe('조 편성');
+    expect(text(x.querySelector('.blank-do'))).toBe('사진을 끌어 놓으세요');
+    expect(text(x.querySelector('.blank-layout'))).toBe('동그라미 얼굴');
+    expect(x.querySelector('.blank-title')).toBeNull();
+    expect(x.querySelector('figure, img')).toBeNull();
+    // 안내가 없으면 배치 이름이 안내 자리에 온다(두 번 쓰지 않는다). 제목이 있으면 보인다
+    const y = d.querySelector('section[data-block-id="y"]') as HTMLElement;
+    expect(text(y.querySelector('.blank-hint'))).toBe('3열 격자');
+    expect(y.querySelector('.blank-layout')).toBeNull();
+    expect(text(y.querySelector('.blank-title'))).toBe('✍ 제목');
+  });
+
+  test('BlankView: 연속 컷 자리는 안내·제목 글·"눌러서 영상을 고르세요", 높이는 폭에 비례', () => {
+    const story = storyOf([
+      { id: 's', type: 'blank', want: 'sequence', hint: '회원별 스윙', title },
+      { id: 'z', type: 'blank', want: 'sequence', hint: '' },
+      { id: 'p', type: 'blank', want: 'photos', layout: 'row', hint: '' },
+    ], 600);
+    const d = view(story, ctxOf([]));
+    const s = d.querySelector('section[data-block-id="s"]') as HTMLElement;
+    expect((s.querySelector('.blank-box') as HTMLElement).style.height).toBe('120px'); // 240 × 600 / 1200
+    expect(text(s.querySelector('.blank-hint'))).toBe('회원별 스윙');
+    expect(text(s.querySelector('.blank-title'))).toBe('Theo : ✍ 한 줄 평');
+    expect(text(s.querySelector('.blank-do'))).toBe('눌러서 영상을 고르세요');
+    expect(s.querySelector('.blank-layout')).toBeNull();
+    const z = d.querySelector('section[data-block-id="z"]') as HTMLElement;
+    expect(text(z.querySelector('.blank-hint'))).toBe('연속 컷');
+    expect(z.querySelector('.blank-title')).toBeNull();
+    expect((d.querySelector('section[data-block-id="p"] .blank-box') as HTMLElement).style.height).toBe('180px');
+  });
+});

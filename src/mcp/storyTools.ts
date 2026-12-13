@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { BATCH_LIMIT, BatchCommandSchema } from '../core/batch';
+import { LAYOUT_NAMES } from '../core/layout';
 import { isFree } from '../core/place';
 import { placeholderSentence, type Placeholder } from '../core/placeholders';
 import { PREVIEW } from '../core/sheet';
@@ -19,7 +20,7 @@ export const undone = (rev: number): string => `되돌렸습니다. 새 판(rev)
 /** 화면의 저장 창(ExportDialog)의 기본값과 같다. */
 const SAVE = { format: 'png', maxHeight: 10000 } as const;
 
-const KIND: Record<Block['type'], string> = { text: '글', photos: '사진 묶음', sequence: '연속 컷', gif: '움짤', logo: '로고' };
+const KIND: Record<Block['type'], string> = { text: '글', photos: '사진 묶음', sequence: '연속 컷', gif: '움짤', logo: '로고', blank: '빈 자리' };
 const enc = encodeURIComponent;
 // 글은 줄바꿈과 앞뒤 공백이 보이게 따옴표로 감싼다.
 const quote = (s: string) => JSON.stringify(s);
@@ -45,6 +46,8 @@ function blockLines(b: Block, i: number): string[] {
       return [`${head} · 영상 ${b.video.path} · 프레임 ${b.from}~${b.to}`];
     case 'logo':
       return [head];
+    case 'blank':
+      return [`${head} · ${b.want === 'photos' ? `사진 · ${LAYOUT_NAMES[b.layout]}` : '연속 컷'} · 안내 ${quote(b.hint)}${titled('제목', b.title)}`];
   }
 }
 

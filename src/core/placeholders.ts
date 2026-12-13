@@ -32,8 +32,8 @@ export function findPlaceholders(story: Story): Placeholder[] {
         check(`${i}번째 블록 ${j}번째 사진 제목`, item.title?.text);
         for (const label of item.labels) check(`${i}번째 블록 ${j}번째 사진 위 글자`, label.text);
       });
-    } else if (block.type === 'sequence') {
-      check(`${i}번째 블록 제목`, block.title?.text);
+    } else if (block.type === 'sequence' || block.type === 'blank') {
+      check(`${i}번째 블록 제목`, block.title?.text); // 빈 자리는 제목만 본다(안내 hint는 ✍ 안내가 아니다)
     }
   });
   return found;
@@ -42,4 +42,17 @@ export function findPlaceholders(story: Story): Placeholder[] {
 /** 저장 창과 MCP가 같은 문장을 쓴다. */
 export function placeholderSentence(n: number): string {
   return `아직 채우지 않은 안내 ${n}곳이 있습니다`;
+}
+
+/** where: 사람이 찾아갈 자리("3번째 블록"), hint: 그 빈 자리의 안내(빈 글이면 화면이 배치 이름이나 "연속 컷"을 보인다). */
+export type Blank = { where: string; hint: string };
+
+/** 이야기에서 아직 채우지 않은 빈 자리(설계 6.7)를 문서 순서로 찾는다. 번호는 1부터 센다. */
+export function findBlanks(story: Story): Blank[] {
+  return story.blocks.flatMap((b, bi) => (b.type === 'blank' ? [{ where: `${bi + 1}번째 블록`, hint: b.hint }] : []));
+}
+
+/** 저장할 때 빠지는 빈 자리의 알림. 저장 창과 MCP가 같은 문장을 쓴다. */
+export function blankSentence(n: number): string {
+  return `채우지 않은 자리 ${n}곳은 저장할 때 빠집니다`;
 }

@@ -67,6 +67,21 @@ test.each([
   expect(StorySchema.safeParse(story).success).toBe(true);
 });
 
+test('빈 자리가 있으면 docVersion 3', () => {
+  const blank = (b: object): Story => ({ version: 1, rev: 0, title: 't', width: 1200, exports: [], blocks: [{ id: 'x', ...b }] }) as unknown as Story;
+  const photosSpot = blank({ type: 'blank', want: 'photos', layout: 'row', hint: '조 편성', title: { text: '✍ 제목', color: 'auto', size: 34 } });
+  const seqSpot = blank({ type: 'blank', want: 'sequence', hint: '' });
+  expect(docVersion(photosSpot)).toBe(3); // 옛 배치여도
+  expect(docVersion(seqSpot)).toBe(3);
+  expect(StorySchema.parse(photosSpot)).toEqual(photosSpot);
+  expect(StorySchema.parse(seqSpot)).toEqual(seqSpot);
+  // 회원마다는 틀에만 있다: 문서로 읽으면 버린다. 사진 자리는 배치가 있어야 하고 14종 가운데 하나다
+  expect(StorySchema.parse(blank({ type: 'blank', want: 'sequence', hint: '', perMember: true })).blocks[0]).toEqual({ id: 'x', type: 'blank', want: 'sequence', hint: '' });
+  expect(StorySchema.safeParse(blank({ type: 'blank', want: 'photos', hint: '' })).success).toBe(false);
+  expect(StorySchema.safeParse(blank({ type: 'blank', want: 'photos', layout: 'stack', hint: '' })).success).toBe(false);
+  expect(StorySchema.safeParse(blank({ type: 'blank', want: 'video', hint: '' })).success).toBe(false);
+});
+
 test('docVersion 3: every new layout, even with one photo', () => {
   for (const kind of NEW_LAYOUTS) expect(docVersion(bundleOf(kind, 1)), kind).toBe(3);
   expect(NEW_LAYOUTS.size).toBe(8);

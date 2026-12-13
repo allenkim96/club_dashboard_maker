@@ -2,9 +2,10 @@ import { z } from 'zod';
 import { groupPhotos, type PhotoInput } from './arrange';
 import { effectiveKind } from './layout';
 import { faceCard, floatingOf, looksOf } from './looks';
+import { expandTemplate, TemplateBlocksSchema, type TemplateBlock } from './templates';
 import { bundleBottom, bundleBoxes, cleanZoom, fitBox, heightLimit, hits, isFree, orderAfter, placeBelow, readingOrder, repairBoxes, round4, safeAspect, sameBox, swapChangesOrder, tidyBoxes, turnedAspect, turnedBox } from './place';
 import {
-  docVersion, LAYOUT_KINDS, type AssetRef, type Block, type Box, type GifBlock, type Label, type LayoutKind, type Overlay, type PhotoItem, type PhotosBlock,
+  docVersion, hintFits, LAYOUT_KINDS, type AssetRef, type BlankBlock, type Block, type Box, type GifBlock, type Label, type LayoutKind, type Overlay, type PhotoItem, type PhotosBlock,
   type SequenceBlock, type SequenceCut, type Story, type TextBlock,
 } from './types';
 
@@ -61,7 +62,11 @@ export type Command =
   /** 시계 방향으로 90도. 보이는 부분도 함께 돈다. 직접 놓은 묶음은 들어갈 때만 칸이 폭과 높이를 맞바꾼다. */
   | { type: 'turnPhoto'; blockId: string; itemId: string }
   /** 블록을 깊게 복사해 바로 아래에 넣는다. 블록·사진·글자·컷의 id는 모두 새것이다. 로고 블록은 거절. */
-  | { type: 'duplicateBlock'; blockId: string };
+  | { type: 'duplicateBlock'; blockId: string }
+  /** 틀의 블록을 at 자리에 새 id로 펼쳐 넣는다(설계 6.3, templates.ts의 expandTemplate). members: 회원마다 자리에 들어갈 이름. */
+  | { type: 'applyTemplate'; at: number; blocks: TemplateBlock[]; members: string[] }
+  /** 빈 자리를 채운다: 사진 자리는 photos, 연속 컷 자리는 sequence(정확히 하나). 채운 블록은 자리의 id·제목(사진은 배치도)을 이어받는다. */
+  | { type: 'fillBlank'; blockId: string; photos?: PhotoInput[]; sequence?: { video: AssetRef; cuts: CutInput[] } };
 
 const AssetRefSchema = z.object({ root: z.enum(['activity', 'club']), path: z.string() });
 const PhotoInputSchema = z.object({
@@ -138,6 +143,11 @@ export const CommandSchema: z.ZodType<Command> = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('turnPhoto'), blockId: id, itemId: id }),
   z.object({ type: z.literal('duplicateBlock'), blockId: id }),
+  z.object({ type: z.literal('applyTemplate'), at: z.number(), blocks: TemplateBlocksSchema, members: z.array(z.string()) }),
+  z.object({
+    type: z.literal('fillBlank'), blockId: id, photos: z.array(PhotoInputSchema).optional(),
+    sequence: z.object({ video: AssetRefSchema, cuts: z.array(CutInputSchema) }).optional(),
+  }),
 ]);
 
 /** 사용자에게 그대로 보여 주는 짧은 한국어 메시지를 담는다. */
@@ -152,6 +162,11 @@ export class CommandError extends Error {
 export const MAX_PER_BLOCK = 12;
 /** tidyBlock이 동그라미 얼굴 묶음을 거절하는 문장(설계 5.4): 당겨 붙이면 칸 사이와 가운데 정렬이 없어진다. */
 export const TIDY_CIRCLES = '동그라미 얼굴 묶음은 빈틈 정리를 하지 않습니다. 배치를 다시 고르세요';
+/** fillBlank의 거절 문장(설계 6.3). */
+export const NOT_BLANK = '빈 자리가 아닙니다';
+export const WRONG_FILL = '사진 자리에는 사진을, 연속 컷 자리에는 영상을 넣으세요';
+/** applyTemplate이 펼칠 블록이 없을 때. */
+export const EMPTY_TEMPLATE = '틀에 블록이 없습니다';
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const clampInt = (v: number, lo: number, hi: number) => clamp(Math.trunc(v), lo, hi);
@@ -180,11 +195,11 @@ function gifBlock(story: Story, blockId: string): GifBlock {
   return b;
 }
 
-/** 블록 제목을 얹을 수 있는 블록: 사진 묶음과 연속 컷. */
-function titledBlock(story: Story, blockId: string): PhotosBlock | SequenceBlock {
+/** 블록 제목을 얹을 수 있는 블록: 사진 묶음과 연속 컷. withBlank면 빈 자리도(setTitle만 받는다, 설계 6.3). */
+function titledBlock(story: Story, blockId: string, withBlank = false): PhotosBlock | SequenceBlock | BlankBlock {
   const b = story.blocks[blockIndex(story, blockId)]!;
-  if (b.type !== 'photos' && b.type !== 'sequence') throw new CommandError('사진 블록이 아닙니다');
-  return b;
+  if (b.type === 'photos' || b.type === 'sequence' || (withBlank && b.type === 'blank')) return b;
+  throw new CommandError('사진 블록이 아닙니다');
 }
 
 function textBlock(story: Story, blockId: string): TextBlock {
@@ -331,7 +346,7 @@ function normalizeBundle(block: PhotosBlock, width: number): void {
 /**
  * 명령으로는 만들어지지 않는 문서인가(밖에서 온 작업 파일을 검사한다). 고쳐 맞추지 않고 알리기만 한다:
  * 겹치는 id(블록, 사진·컷, 사진 위 글자), MAX_PER_BLOCK장보다 많거나 빈 사진 묶음, 0~1 밖의 보이는 부분·글자 자리,
- * ±45도 밖의 기울기, 글자 크기 범위 밖의 제목·글자, 4~6개가 아닌 컷, 맞지 않는 움짤, 빈 글 블록, 끝이 아닌 로고나 두 개의 로고,
+ * ±45도 밖의 기울기, 글자 크기 범위 밖의 제목·글자, 4~6개가 아닌 컷, 맞지 않는 움짤, 빈 글 블록, 끝이 아닌 로고나 두 개의 로고, HINT_MAX자를 넘는 빈 자리 안내,
  * 일부 사진에만 box가 있는 묶음, repairBoxes가 바꾸는 칸들(겹침, 폭 밖, 소수, 0 크기. 떠 있는 칸의 겹침은 바르다).
  * 묶음 높이는 보지 않는다(얼린 템플릿은 20000을 넘을 수 있다).
  */
@@ -384,6 +399,10 @@ export function storyFault(story: Story): string | null {
       case 'logo':
         if (i !== story.blocks.length - 1) return '로고 자리';
         break;
+      case 'blank':
+        if (!hintFits(b.hint)) return '빈 자리 안내';
+        if (!sizeOk(b.title)) return '제목 크기';
+        break;
     }
   }
   return null;
@@ -423,6 +442,7 @@ function touchedBundles(before: Story, cmd: Command): string[] {
     }
     case 'insertPhotos': case 'insertSequence': case 'setSequenceCuts': case 'insertGif': case 'setGifRange':
     case 'insertText': case 'updateText': case 'removeBlock': case 'moveBlock': case 'addLogo': case 'setTitleText':
+    case 'applyTemplate': case 'fillBlank': // fillBlank의 묶음은 새로 만든 템플릿 묶음이다(칸 없음)
       return []; // 그 묶음에 쓰지 않는 명령
     case 'duplicateBlock':
       // 다듬을 것은 복사본이고(설계 6.10), 복사본은 명령 앞의 문서에 없어서 아래 끝의 되풀이가 직접 놓은 묶음이던 것으로 보지 않고
@@ -519,6 +539,11 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       break;
     }
     case 'setLayout': {
+      const spot = blocks[blockIndex(s, cmd.blockId)]!;
+      if (spot.type === 'blank' && spot.want === 'photos') { // 빈 사진 자리는 배치만 바꾼다(설계 6.3)
+        spot.layout = cmd.layout;
+        break;
+      }
       const block = photosBlock(s, cmd.blockId);
       if (isFree(block)) {
         // 사용자가 끌어서 바꾼 순서를 템플릿이 그대로 따른다: 보이는 순서(떠 있는 칸은 겹친 그 자리)로 다시 늘어놓는다
@@ -538,7 +563,7 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
     case 'setTitle': {
       // 연속 컷은 블록 제목만 있다: itemId가 있으면 photoItem이 '사진 블록이 아닙니다'로 거절한다.
       const target = cmd.itemId === undefined
-        ? titledBlock(s, cmd.blockId)
+        ? titledBlock(s, cmd.blockId, true)
         : photoItem(s, cmd.blockId, cmd.itemId);
       applyOverlay(target, cmd.title);
       break;
@@ -731,6 +756,30 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
         for (const c of copy.cuts) c.id = newId();
       }
       blocks.splice(i + 1, 0, copy);
+      break;
+    }
+    case 'applyTemplate': {
+      const added = expandTemplate(cmd.blocks, cmd.members, newId);
+      if (added.length === 0) throw new CommandError(EMPTY_TEMPLATE);
+      for (const b of added) if (b.type === 'blank') applyOverlay(b, b.title ?? null); // 제목 크기는 setTitle과 같은 범위로
+      blocks.splice(clampInt(cmd.at, 0, insertLimit(blocks)), 0, ...added);
+      break;
+    }
+    case 'fillBlank': {
+      const i = blockIndex(s, cmd.blockId);
+      const spot = blocks[i]!;
+      if (spot.type !== 'blank') throw new CommandError(NOT_BLANK);
+      const title = spot.title === undefined ? {} : { title: spot.title };
+      if (spot.want === 'photos' && cmd.photos && !cmd.sequence) {
+        // 앞의 MAX_PER_BLOCK장은 자리의 묶음으로, 나머지는 바로 아래 새 묶음으로(자동 묶기)
+        requirePhotos(cmd.photos);
+        const items = cmd.photos.slice(0, MAX_PER_BLOCK).map((p) => toItem(p, newId));
+        blocks.splice(i, 1, { id: spot.id, type: 'photos', layout: spot.layout, items, ...title }, ...toBlocks(cmd.photos.slice(MAX_PER_BLOCK), newId));
+      } else if (spot.want === 'sequence' && cmd.sequence && !cmd.photos) {
+        blocks[i] = { id: spot.id, type: 'sequence', video: cmd.sequence.video, cuts: toCuts(cmd.sequence.cuts, newId), ...title };
+      } else {
+        throw new CommandError(WRONG_FILL);
+      }
       break;
     }
     case 'turnPhoto': {

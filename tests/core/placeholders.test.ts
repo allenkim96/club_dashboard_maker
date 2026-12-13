@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findPlaceholders, placeholderSentence } from '../../src/core/placeholders';
+import { blankSentence, findBlanks, findPlaceholders, placeholderSentence } from '../../src/core/placeholders';
 import type { Story } from '../../src/core/types';
 
 const ref = { root: 'activity' as const, path: 'a.jpg' };
@@ -35,5 +35,28 @@ describe('findPlaceholders', () => {
   it('trims surrounding spaces and words the sentence', () => {
     expect(findPlaceholders(story('  ✍ 제목  ', []))[0]!.text).toBe('✍ 제목');
     expect(placeholderSentence(3)).toBe('아직 채우지 않은 안내 3곳이 있습니다');
+  });
+});
+
+describe('빈 자리', () => {
+  const blanks = [
+    { id: 't', type: 'text', paragraphs: ['글'] },
+    { id: 'x', type: 'blank', want: 'photos', layout: 'circles', hint: '조 편성' },
+    { id: 'p', type: 'photos', layout: 'auto', items: [item('p1')] },
+    { id: 's', type: 'blank', want: 'sequence', hint: '', title: overlay('Theo : ✍ 한 줄 평') },
+  ];
+
+  it('findBlanks와 blankSentence', () => {
+    expect(findBlanks(story('제목', blanks))).toEqual([{ where: '2번째 블록', hint: '조 편성' }, { where: '4번째 블록', hint: '' }]);
+    expect(findBlanks(story('제목', blanks.slice(0, 1)))).toEqual([]);
+    expect(blankSentence(2)).toBe('채우지 않은 자리 2곳은 저장할 때 빠집니다');
+  });
+
+  it('빈 자리 제목의 ✍도 안내로 찾는다', () => {
+    const s = story('제목', [...blanks, { id: 'y', type: 'blank', want: 'photos', layout: 'row', hint: '✍ 안내는 찾지 않는다', title: overlay('✍ 제목') }]);
+    expect(findPlaceholders(s)).toEqual([
+      { where: '4번째 블록 제목', text: 'Theo : ✍ 한 줄 평' },
+      { where: '5번째 블록 제목', text: '✍ 제목' },
+    ]);
   });
 });

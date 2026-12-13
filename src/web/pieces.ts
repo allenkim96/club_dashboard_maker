@@ -40,11 +40,11 @@ export function piecesOf(blocks: Block[], unsaved: (b: Block) => boolean = () =>
 }
 
 /**
- * 저장되지 않는 블록: 동호회에 로고 그림이 없을 때의 로고 블록(그리지 않는다), 파일이 자료 목록에 없는 움짤(내보내기가 건너뛴다).
- * 자료 목록은 내보내기가 복사하는 움짤 파일과 같은 것만 싣는다(library.ts의 listGifs).
+ * 저장되지 않는 블록: 동호회에 로고 그림이 없을 때의 로고 블록(그리지 않는다), 파일이 자료 목록에 없는 움짤(내보내기가 건너뛴다),
+ * 빈 자리(저장할 때 빠진다, 설계 6.3). 자료 목록은 내보내기가 복사하는 움짤 파일과 같은 것만 싣는다(library.ts의 listGifs).
  */
 export function unsavedIn(ctx: RenderCtx): (b: Block) => boolean {
-  return (b) => (b.type === 'logo' && ctx.logoUrl === null) || (b.type === 'gif' && !ctx.assets.has(assetKey(b.src)));
+  return (b) => b.type === 'blank' || (b.type === 'logo' && ctx.logoUrl === null) || (b.type === 'gif' && !ctx.assets.has(assetKey(b.src)));
 }
 
 /** 머리줄의 저장 단추와 저장 대화 상자의 이름: 움짤이 없으면 지금처럼, 있으면 저장될 파일 수. */

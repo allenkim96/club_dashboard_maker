@@ -1,12 +1,17 @@
 import { describe, expect, test, vi } from 'vitest';
-import { applyCommand, CommandError, CommandSchema, MAX_PER_BLOCK, moveRefusal, storyFault, TIDY_CIRCLES, type Command } from '../../src/core/commands';
+import {
+  applyCommand, CommandError, CommandSchema, EMPTY_TEMPLATE, MAX_PER_BLOCK, moveRefusal, NOT_BLANK, storyFault, TIDY_CIRCLES, WRONG_FILL, type Command,
+} from '../../src/core/commands';
 import { computeLayout, effectiveKind } from '../../src/core/layout';
 import { looksOf } from '../../src/core/looks';
 import { bundleGeometry } from '../../src/core/place';
+import { StoryStore } from '../../src/core/store';
+import { GOLF_ROUND } from '../../src/core/templates';
 import {
-  emptyStory, LAYOUT_KINDS, StorySchema, type Box, type GifBlock, type LayoutKind, type PhotoItem, type PhotosBlock, type SequenceBlock, type Story, type TextBlock,
+  emptyStory, LAYOUT_KINDS, StorySchema, type BlankBlock, type Box, type GifBlock, type LayoutKind, type PhotoItem, type PhotosBlock, type SequenceBlock, type Story, type TextBlock,
 } from '../../src/core/types';
 import { B, boxesOf, freeBundle, freeLayoutBundle, layoutBundle, storyOf } from '../helpers/bundles';
+import { makeClub } from '../helpers/fixtures';
 
 const ids = () => { let n = 0; return () => `id${++n}`; };
 const ph = (n: number) => ({ src: { root: 'activity', path: `p${n}.jpg` } as const, takenAt: n * 1000, aspect: 1.5 });
@@ -695,5 +700,166 @@ describe('looks, floating photos and 12 photos per bundle (설계 5.2, 5.4)', ()
     const boxes = { p1: BASE, p2: RIGHT, p3: LEFT };
     expect(storyFault(storyOf(freeBundle('p', boxes, 'inset')))).toBeNull();
     expect(storyFault(storyOf(freeBundle('p', boxes, 'row')))).toBe('사진 자리');
+  });
+});
+
+describe('틀과 빈 자리', () => {
+  const spot = (id: string, layout: LayoutKind = 'circles', extra: Partial<BlankBlock> = {}): BlankBlock =>
+    ({ id, type: 'blank', want: 'photos', layout, hint: '조 편성', ...extra }) as BlankBlock;
+  const seqSpot = (id: string, extra: Partial<BlankBlock> = {}): BlankBlock =>
+    ({ id, type: 'blank', want: 'sequence', hint: '회원별 스윙', ...extra }) as BlankBlock;
+  const cuts = (...ts: number[]) => ts.map((t) => ({ src: { root: 'activity' as const, path: `등록/_도구/컷/c${t}.jpg` }, t }));
+  const video = { root: 'activity' as const, path: '스윙.mp4' };
+  const memberTitle = { text: 'Theo : ✍ 한 줄 평', color: 'auto', size: 34 };
+  const fails = (s: Story, cmd: Command, message: string) => expect(() => applyCommand(s, cmd, ids())).toThrow(new CommandError(message));
+
+  test('applyTemplate은 at 자리에 펼치고 되돌리기 한 단계', async () => {
+    const base = story(text('a', '1'), text('b', '2'));
+    const s = applyCommand(base, { type: 'applyTemplate', at: 1, blocks: GOLF_ROUND.blocks, members: [' Theo ', 'Teddy', 'Theo', ''] }, ids());
+    expect(s.blocks.map((b) => b.id)).toEqual(['a', 'id1', 'id2', 'id3', 'id4', 'id5', 'id6', 'id7', 'id8', 'b']);
+    expect(s.blocks.filter((b) => b.type === 'blank' && b.want === 'sequence').map((b) => (b as BlankBlock).title?.text))
+      .toEqual(['Theo : ✍ 한 줄 평', 'Teddy : ✍ 한 줄 평']);
+    expect(s.version).toBe(3);
+    expect(storyFault(s)).toBeNull();
+    expect(StorySchema.parse(s)).toEqual(s);
+    // 다른 넣기 명령처럼 [0, 로고 앞]으로 자른다
+    const withLogo = story(text('a', '1'), { id: 'logo', type: 'logo' });
+    const end = applyCommand(withLogo, { type: 'applyTemplate', at: 99, blocks: GOLF_ROUND.blocks, members: [] }, ids());
+    expect(end.blocks.map((b) => b.type)).toEqual(['text', 'text', 'blank', 'blank', 'blank', 'blank', 'blank', 'text', 'logo']);
+    expect(applyCommand(withLogo, { type: 'applyTemplate', at: -3, blocks: GOLF_ROUND.blocks, members: [] }, ids()).blocks[0]!.id).toBe('id1');
+    // 작업 기록 한 단계: 한 번 되돌리면 빈 이야기
+    const { roots, cleanup } = await makeClub();
+    try {
+      const store = new StoryStore(roots);
+      const before = await store.load();
+      const applied = await store.apply({ type: 'applyTemplate', at: 0, blocks: GOLF_ROUND.blocks, members: ['Theo', 'Teddy', 'Stella'] });
+      expect(applied.blocks).toHaveLength(9);
+      expect((await store.undo())!.blocks).toEqual(before.blocks);
+      expect(await store.undo()).toBeNull();
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test('applyTemplate 빈 틀은 EMPTY_TEMPLATE', () => {
+    expect(EMPTY_TEMPLATE).toBe('틀에 블록이 없습니다');
+    fails(empty, { type: 'applyTemplate', at: 0, blocks: [], members: ['Theo'] }, EMPTY_TEMPLATE);
+  });
+
+  test('applyTemplate은 제목 크기를 범위 안으로 자르고 빈 제목을 버린다', () => {
+    const s = applyCommand(empty, {
+      type: 'applyTemplate', at: 0, members: [],
+      blocks: [
+        { type: 'blank', want: 'photos', layout: 'row', hint: '', title: { text: '큰 제목', color: 'auto', size: 999 } },
+        { type: 'blank', want: 'sequence', hint: '', title: { text: '  ', color: 'auto', size: 34 } },
+      ],
+    }, ids());
+    expect(s.blocks).toEqual([
+      { id: 'id1', type: 'blank', want: 'photos', layout: 'row', hint: '', title: { text: '큰 제목', color: 'auto', size: 200 } },
+      { id: 'id2', type: 'blank', want: 'sequence', hint: '' },
+    ]);
+    expect(storyFault(s)).toBeNull();
+  });
+
+  test('fillBlank 사진: 같은 id의 사진 묶음, layout·title은 자리의 것, 14장이면 12장 + 아래 새 묶음', () => {
+    const base = story(spot('x', 'circles', { title: overlay }), text('t1', '끝'));
+    const fourteen = Array.from({ length: 14 }, (_, i) => ph(i + 1));
+    const s = applyCommand(base, { type: 'fillBlank', blockId: 'x', photos: fourteen }, ids());
+    expect(s.blocks.map((b) => b.type)).toEqual(['photos', 'photos', 'text']);
+    expect(pb(s, 0)).toMatchObject({ id: 'x', type: 'photos', layout: 'circles', title: overlay });
+    expect(pb(s, 0).items.map((i) => i.src.path)).toEqual(fourteen.slice(0, 12).map((p) => p.src.path));
+    expect(pb(s, 0).items[0]).toEqual({ id: 'id1', src: ph(1).src, focus: { x: 0.5, y: 0.5 }, labels: [] });
+    expect(pb(s, 1)).toMatchObject({ layout: 'auto' });
+    expect(pb(s, 1).items.map((i) => i.src.path)).toEqual(['p13.jpg', 'p14.jpg']);
+    expect(pb(s, 1)).not.toHaveProperty('title');
+    expect(storyFault(s)).toBeNull();
+    // 제목이 없는 자리는 제목 없는 묶음
+    const plain = applyCommand(story(spot('y', 'row')), { type: 'fillBlank', blockId: 'y', photos: [ph(1)] }, ids());
+    expect(plain.blocks).toEqual([{ id: 'y', type: 'photos', layout: 'row', items: [{ id: 'id1', src: ph(1).src, focus: { x: 0.5, y: 0.5 }, labels: [] }] }]);
+    expect(plain.version).toBe(1);
+    fails(base, { type: 'fillBlank', blockId: 'x', photos: [] }, '넣을 사진이 없습니다');
+  });
+
+  test('fillBlank 연속 컷: 같은 id, title 유지, 컷 4~6 규칙', () => {
+    const base = story(seqSpot('s', { title: memberTitle }));
+    const s = applyCommand(base, { type: 'fillBlank', blockId: 's', sequence: { video, cuts: cuts(3, 1, 2, 4) } }, ids());
+    expect(s.blocks).toEqual([{
+      id: 's', type: 'sequence', video, title: memberTitle,
+      cuts: [1, 2, 3, 4].map((t, k) => ({ id: `id${k + 1}`, src: cuts(t)[0]!.src, t })),
+    }]);
+    expect(s.version).toBe(1);
+    expect(storyFault(s)).toBeNull();
+    fails(base, { type: 'fillBlank', blockId: 's', sequence: { video, cuts: cuts(1, 2, 3) } }, '연속 컷은 4~6컷이어야 합니다.');
+    fails(base, { type: 'fillBlank', blockId: 's', sequence: { video, cuts: cuts(1, 2, 3, 4, 5, 6, 7) } }, '연속 컷은 4~6컷이어야 합니다.');
+    expect(applyCommand(story(seqSpot('s')), { type: 'fillBlank', blockId: 's', sequence: { video, cuts: cuts(1, 2, 3, 4, 5, 6) } }, ids()).blocks[0])
+      .not.toHaveProperty('title');
+  });
+
+  test('fillBlank 종류가 다르면 WRONG_FILL, 빈 자리가 아니면 NOT_BLANK', () => {
+    expect(NOT_BLANK).toBe('빈 자리가 아닙니다');
+    expect(WRONG_FILL).toBe('사진 자리에는 사진을, 연속 컷 자리에는 영상을 넣으세요');
+    const base = story(spot('x'), seqSpot('s'), text('t1', '글'), photos('b1', 1));
+    const seq = { video, cuts: cuts(1, 2, 3, 4) };
+    fails(base, { type: 'fillBlank', blockId: 'x', sequence: seq }, WRONG_FILL);
+    fails(base, { type: 'fillBlank', blockId: 's', photos: [ph(1)] }, WRONG_FILL);
+    fails(base, { type: 'fillBlank', blockId: 'x', photos: [ph(1)], sequence: seq }, WRONG_FILL);
+    fails(base, { type: 'fillBlank', blockId: 's', photos: [ph(1)], sequence: seq }, WRONG_FILL);
+    fails(base, { type: 'fillBlank', blockId: 'x' }, WRONG_FILL);
+    fails(base, { type: 'fillBlank', blockId: 't1', photos: [ph(1)] }, NOT_BLANK);
+    fails(base, { type: 'fillBlank', blockId: 'b1', photos: [ph(1)] }, NOT_BLANK);
+    fails(base, { type: 'fillBlank', blockId: 'nope', photos: [ph(1)] }, '블록을 찾을 수 없습니다');
+  });
+
+  test('setLayout은 빈 사진 자리의 layout을 바꾸고, setTitle은 빈 자리 제목을 바꾼다', () => {
+    const base = story(spot('x', 'row'), seqSpot('s'));
+    const laid = applyCommand(base, { type: 'setLayout', blockId: 'x', layout: 'masonry' }, ids());
+    expect(laid.blocks[0]).toEqual({ ...spot('x', 'masonry') });
+    expect(laid.version).toBe(3);
+    fails(base, { type: 'setLayout', blockId: 's', layout: 'row' }, '사진 블록이 아닙니다');
+    for (const id of ['x', 's']) {
+      const titled = applyCommand(base, { type: 'setTitle', blockId: id, title: { ...overlay, size: 500 } }, ids());
+      expect((titled.blocks.find((b) => b.id === id) as BlankBlock).title).toEqual({ ...overlay, size: 200 });
+      const cleared = applyCommand(titled, { type: 'setTitle', blockId: id, title: { ...overlay, text: ' ' } }, ids());
+      expect(cleared.blocks.find((b) => b.id === id)).not.toHaveProperty('title');
+      fails(base, { type: 'setTitle', blockId: id, itemId: 'i', title: overlay }, '사진 블록이 아닙니다');
+    }
+  });
+
+  test('removeBlock·moveBlock·duplicateBlock이 빈 자리에서 된다', () => {
+    const base = story(spot('x', 'grid3', { title: overlay }), text('t1', '글'), seqSpot('s'));
+    expect(applyCommand(base, { type: 'removeBlock', blockId: 'x' }, ids()).blocks.map((b) => b.id)).toEqual(['t1', 's']);
+    expect(applyCommand(base, { type: 'moveBlock', blockId: 's', to: 0 }, ids()).blocks.map((b) => b.id)).toEqual(['s', 'x', 't1']);
+    const dup = applyCommand(base, { type: 'duplicateBlock', blockId: 'x' }, ids());
+    expect(dup.blocks.map((b) => b.id)).toEqual(['x', 'id1', 't1', 's']);
+    expect(dup.blocks[1]).toEqual({ ...base.blocks[0], id: 'id1' });
+    expect(storyFault(dup)).toBeNull();
+  });
+
+  test('그 밖의 사진 명령은 빈 자리를 거절한다', () => {
+    const base = story(photos('b1', 1), spot('x'), seqSpot('s'), text('t1', '글'));
+    fails(base, { type: 'addPhotosToBlock', blockId: 'x', photos: [ph(1)] }, '사진 블록이 아닙니다');
+    fails(base, { type: 'tidyBlock', blockId: 'x' }, '사진 블록이 아닙니다');
+    fails(base, { type: 'titleToText', blockId: 'x' }, '사진 블록이 아닙니다');
+    fails(base, { type: 'movePhoto', blockId: 'b1', itemId: 'b1-i1', to: { blockId: 'x' }, aspect: 1 }, '사진 블록이 아닙니다');
+    fails(base, { type: 'setSequenceCuts', blockId: 's', cuts: cuts(1, 2, 3, 4) }, '연속 컷 블록이 아닙니다');
+    fails(story(seqSpot('s'), text('t1', '글')), { type: 'textToTitle', blockId: 't1' }, '바로 앞에 사진 블록이 없습니다');
+  });
+
+  test('storyFault: hint 41자는 거절', () => {
+    expect(storyFault(story(spot('x', 'row', { hint: 'ㄱ'.repeat(40) })))).toBeNull();
+    expect(storyFault(story(spot('x', 'row', { hint: 'ㄱ'.repeat(41) })))).toBe('빈 자리 안내');
+    expect(storyFault(story(seqSpot('s', { hint: 'ㄱ'.repeat(41) })))).toBe('빈 자리 안내');
+    expect(storyFault(story(seqSpot('s', { title: { ...overlay, size: 300 } })))).toBe('제목 크기');
+    expect(storyFault(story(spot('x'), spot('x')))).toBe('블록 id가 겹칩니다: x');
+  });
+
+  test('CommandSchema가 두 명령을 읽고, 틀의 안내 41자는 거절한다', () => {
+    const apply = { type: 'applyTemplate', at: 0, blocks: GOLF_ROUND.blocks, members: ['Theo'] };
+    expect(CommandSchema.parse(apply)).toEqual(apply);
+    const long = { ...apply, blocks: [{ type: 'blank', want: 'photos', layout: 'row', hint: 'ㄱ'.repeat(41) }] };
+    expect(CommandSchema.safeParse(long).success).toBe(false);
+    const fill = { type: 'fillBlank', blockId: 'x', sequence: { video, cuts: cuts(1, 2, 3, 4) } };
+    expect(CommandSchema.parse(fill)).toEqual(fill);
+    expect(CommandSchema.parse({ type: 'fillBlank', blockId: 'x', photos: [ph(1)] })).toEqual({ type: 'fillBlank', blockId: 'x', photos: [ph(1)] });
   });
 });

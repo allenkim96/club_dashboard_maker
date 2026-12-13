@@ -33,8 +33,20 @@ export type GifBlock = {
   src: AssetRef; width: number; height: number; bytes: number;
 };
 export type LogoBlock = { id: string; type: 'logo' };
-export type Block = TextBlock | PhotosBlock | SequenceBlock | GifBlock | LogoBlock;
+/**
+ * 빈 자리(설계 6.3): 틀이 남긴, 아직 채우지 않은 사진 묶음(want 'photos') 또는 연속 컷(want 'sequence')의 자리.
+ * 채우면 같은 id의 사진 묶음·연속 컷 블록이 된다. hint는 HINT_MAX자까지의 안내(빈 글이면 화면이 배치 이름이나 "연속 컷"을 보인다).
+ */
+export type BlankBlock =
+  | { id: string; type: 'blank'; want: 'photos'; layout: LayoutKind; hint: string; title?: Overlay }
+  | { id: string; type: 'blank'; want: 'sequence'; hint: string; title?: Overlay };
+export type Block = TextBlock | PhotosBlock | SequenceBlock | GifBlock | LogoBlock | BlankBlock;
 export type Story = { version: 1 | 2 | 3; rev: number; title: string; width: number; blocks: Block[]; exports: string[] };
+
+/** 빈 자리 안내(hint)의 글자 수 한도. */
+export const HINT_MAX = 40;
+/** 안내가 HINT_MAX자 안인가(글자는 코드 포인트로 센다). */
+export const hintFits = (hint: string): boolean => [...hint].length <= HINT_MAX;
 
 const AssetRefSchema = z.object({ root: z.enum(['activity', 'club']), path: z.string() });
 const OverlaySchema = z.object({ text: z.string(), color: z.string(), size: z.number() });
@@ -82,6 +94,13 @@ const BlockSchema = z.discriminatedUnion('type', [
     bytes: z.number(),
   }),
   z.object({ id: z.string(), type: z.literal('logo') }),
+  // 안내 글자 수와 제목 크기는 결과 검사(storyFault)가 본다
+  z.discriminatedUnion('want', [
+    z.object({
+      id: z.string(), type: z.literal('blank'), want: z.literal('photos'), layout: z.enum(LAYOUT_KINDS), hint: z.string(), title: OverlaySchema.optional(),
+    }),
+    z.object({ id: z.string(), type: z.literal('blank'), want: z.literal('sequence'), hint: z.string(), title: OverlaySchema.optional() }),
+  ]),
 ]);
 
 export const StorySchema: z.ZodType<Story> = z.object({
@@ -94,10 +113,12 @@ export const StorySchema: z.ZodType<Story> = z.object({
 });
 
 /**
- * 문서 버전(설계 5.5): 사진이 5장 이상인 묶음이나 새 8종 배치(NEW_LAYOUTS)의 묶음이 있으면 3(4단계 전의 도구는 열지 않는다).
+ * 문서 버전(설계 5.5): 빈 자리, 사진이 5장 이상인 묶음, 새 8종 배치(NEW_LAYOUTS)의 묶음 가운데 하나라도 있으면 3
+ * (4단계 전의 도구는 열지 않는다. 새 8종 배치의 빈 자리도 빈 자리라서 3이다).
  * 그 밖에는 어느 사진 묶음의 어느 사진에든 box, zoom, turn 가운데 하나라도 있으면 2, 아니면 1
  */
 export function docVersion(story: Story): 1 | 2 | 3 {
+  if (story.blocks.some((b) => b.type === 'blank')) return 3;
   const photos = story.blocks.filter((b): b is PhotosBlock => b.type === 'photos');
   if (photos.some((b) => b.items.length >= 5 || NEW_LAYOUTS.has(b.layout))) return 3;
   const has = photos.some((b) => b.items.some((i) => i.box !== undefined || i.zoom !== undefined || i.turn !== undefined));

@@ -75,7 +75,7 @@ export class StoryVersionError extends Error {
 }
 
 const KNOWN_VERSION = 3;
-const KNOWN_BLOCK_TYPES = new Set(['text', 'photos', 'sequence', 'gif', 'logo']);
+const KNOWN_BLOCK_TYPES = new Set(['text', 'photos', 'sequence', 'gif', 'logo', 'blank']);
 const CORRUPT_PREFIX = 'story.corrupt-';
 const VERSION_NOT_FOUND = '버전을 찾을 수 없습니다';
 const HISTORY_UNREADABLE = '작업 기록을 읽지 못했습니다. 잠시 뒤 다시 시도하세요.';
