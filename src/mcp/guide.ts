@@ -3,13 +3,24 @@
  * 이 글이 초안의 품질을 정하므로 짧고 구체적으로, 할 일의 순서대로 쓴다.
  */
 
+import { LAYOUT_FIT, LAYOUT_NAMES } from '../core/layout';
+import { LAYOUT_KINDS } from '../core/types';
+
+/** 배치 14종을 `id 이름(잘 맞는 장수)` 꼴로 적는다. 표에서 만들어 어긋나지 않는다. */
+const LAYOUT_LINE = LAYOUT_KINDS.filter((k) => k !== 'auto')
+  .map((k) => {
+    const { min, max } = LAYOUT_FIT[k];
+    return `${k} ${LAYOUT_NAMES[k]}(${min === max ? min : `${min}~${max}`}장)`;
+  })
+  .join(', ');
+
 /** 초안을 만드는 순서. 안내와 바로가기가 함께 쓴다. */
 const STEPS = [
   '1. 폴더를 연다: 경로를 알면 open_folder(path), 이름만 알면 list_folders로 찾아 open_folder(id). 최근 목록에 없으면 browse_dirs로 찾는다. 이후 folder에는 그 폴더 id를 쓴다.',
   '2. list_assets로 자료 목록(번호, 경로, 찍은 시각, 가로×세로)과 회원 이름을 읽는다.',
   '3. look_at_photos로 사진을 12장씩 훑고, 표정·스윙처럼 자세히 볼 것만 look_at_photo로 크게 본다.',
   '4. 스윙 영상은 look_at_video로 후보 장면을 보고 make_cuts로 컷을 만든다.',
-  '5. read_story로 판(rev)과 지금 블록을 읽는다. 블록이 없으면 초안 전체를 한 번의 edit_story(continue: false)로 넣는다. 블록이 이미 있으면 새 초안을 위에 쌓지 말고, 있는 것을 고치거나 사용자에게 묻는다.',
+  '5. read_story로 판(rev)과 지금 블록을 읽는다. 블록이 없으면 초안 전체를 한 번의 edit_story(continue: false)로 넣는다. 블록이 이미 있으면 새 초안을 위에 쌓지 말고, 있는 것을 고치거나 사용자에게 묻는다. 빈 이야기이고 골프 라운드면 list_templates로 틀을 보고 applyTemplate으로 뼈대를 깐 뒤 fillBlank로 자리를 채운다. members는 list_assets가 알려 준 회원 가운데 사용자가 말한 참석자만 넣고, 모르면 빈 목록으로 둔다. 사진으로 얼굴을 짐작해 정하지 않는다. 못 채운 자리는 두면 저장할 때 빠진다.',
   '6. preview_story로 확인한다: 순서, 배치, 글과 사진이 맞는지, 회색 칸(읽지 못한 자료)이 없는지. 길면 from·to로 나눠 본다.',
   '7. 고칠 것은 continue: true로 고친다. 6~7을 되풀이한다.',
   '8. 사용자에게 보고한다: 넣은 것, 사진 몇 장 중 몇 장을 골랐는지, 채워야 할 ✍ 안내가 어디인지.',
@@ -31,13 +42,14 @@ export const INSTRUCTIONS = [
   '- 찍은 시간 순서로 놓는다.',
   '- list_assets에서 "시각 없음"인 자료는 파일 이름 순서나 사진에 보이는 장면으로 자리를 정해, 비슷한 장면 옆에 놓는다.',
   '- 찍은 시각이 가까운 사진 1~4장을 insertPhotos 하나로 묶는다. 4장이 넘거나 10분 넘게 떨어진 사진이 섞이면 도구가 묶음을 나누고, 그 명령은 #n으로 가리킬 수 없다.',
+  '- 한 묶음에는 12장까지(addPhotosToBlock·fillBlank) 넣을 수 있다.',
   '- 배치는 기존 자료의 모습을 따른다. 배치 auto가 대개 이렇게 놓는다.',
   '  - 가로 1장: 꽉 차게',
   '  - 세로 2장: 좌우로',
   '  - 가로가 섞인 3장: 큰 사진 1장 + 아래 2장(가로 사진이 위로 간다)',
   '  - 세로 3~4장: 가로 한 줄',
   '- 단체 사진은 1장짜리 묶음으로 혼자 크게 놓는다.',
-  '- 미리보기에서 어색하면 setLayout으로 바꾼다: row 한 줄, column 위아래로, bigTop 큰 사진 위 + 아래 한 줄, grid 2열, half 반 폭.',
+  `- 미리보기에서 어색하면 setLayout으로 바꾼다: ${LAYOUT_LINE}.`,
   '',
   '## 글',
   '- 첫 문단에는 장소, 날짜, 날씨, 분위기를 1~3줄로 쓴다. 장소·날짜는 폴더 이름, 찍은 시각, 사용자 말에서 가져온다.',

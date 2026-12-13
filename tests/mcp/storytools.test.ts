@@ -2,8 +2,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import { afterEach, expect, it } from 'vitest';
-import { pickLayout } from '../../src/core/layout';
-import { placeholderSentence } from '../../src/core/placeholders';
+import { LAYOUT_FIT, LAYOUT_NAMES, pickLayout } from '../../src/core/layout';
+import { LAYOUT_KINDS } from '../../src/core/types';
+import { blankSentence, placeholderSentence } from '../../src/core/placeholders';
 import { NOT_CLAUDE_STEP, NOTHING_TO_UNDO, STALE_STORY } from '../../src/core/store';
 import type { Story } from '../../src/core/types';
 import { ToolClient } from '../../src/mcp/client';
@@ -299,12 +300,13 @@ it('only the four looking tools return images', async () => {
   const read = await run('read_story', { folder: c.folder });
   expect(read.text).toContain('연속 컷 · 영상 스윙 영상.mp4 · 제목: "✍ 이름 : 한 줄 평을 적어 주세요"');
   expect(read.text).toContain(`\n  컷 ${seq.cuts[0]!.path}@${seq.cuts[0]!.t}`);
+  await run('list_templates', {});
   await run('preview_story', { folder: c.folder });
   await run('save_image', { folder: c.folder });
   await run('undo', { folder: c.folder });
 
   expect([...called].sort()).toEqual(tools.map((t) => t.name).sort());
-  expect(called).toHaveLength(13);
+  expect(called).toHaveLength(14);
   expect([...withImages].sort()).toEqual(['look_at_photo', 'look_at_photos', 'look_at_video', 'preview_story']);
   expect(Math.max(...longest)).toBeLessThanOrEqual(1568);
 });
@@ -348,4 +350,36 @@ it('the instructions do not stack a second draft and match the auto layout', () 
   expect([pickLayout([P, P, P]), pickLayout([P, P, P, P])]).toEqual(['row', 'row']);
   expect(INSTRUCTIONS).toContain('  - 세로 2장: 좌우로');
   expect(pickLayout([P, P])).toBe('row');
+});
+
+const golf = async (c: Ctx) => call(c, 'edit_story', {
+  folder: c.folder, label: '틀', rev: await readRev(c), continue: false,
+  commands: [{ type: 'applyTemplate', at: 0, template: 'golf-round', members: ['Theo'] }],
+});
+
+it('read_story shows a blank place in one line', async () => {
+  const c = await up();
+  const r = await golf(c);
+  expect(r.isError, r.text).toBe(false);
+  const read = (await call(c, 'read_story', { folder: c.folder })).text;
+  expect(read).toMatch(/\n\[\d+\] \S+ 빈 자리 · (사진 · .+|연속 컷) · 안내 "/);
+});
+
+it('save_image reports blanks that are left out', async () => {
+  const c = await up();
+  await golf(c);
+  const story = await getStory(c);
+  const blanks = story.blocks.filter((b) => b.type === 'blank');
+  expect(blanks.length).toBeGreaterThan(0);
+  const r = await call(c, 'save_image', { folder: c.folder });
+  expect(r.isError, r.text).toBe(false);
+  expect(r.text).toContain(blankSentence(blanks.length));
+  for (const b of blanks) if (b.type === 'blank') expect(r.text).toContain(`: ${b.hint}`);
+});
+
+it('the guide has the template flow and all layouts with fits', () => {
+  for (const k of LAYOUT_KINDS) if (k !== 'auto') {
+    expect(INSTRUCTIONS).toContain(`${k} ${LAYOUT_NAMES[k]}(${LAYOUT_FIT[k].min === LAYOUT_FIT[k].max ? LAYOUT_FIT[k].min : `${LAYOUT_FIT[k].min}~${LAYOUT_FIT[k].max}`}장)`);
+  }
+  for (const w of ['list_templates', 'applyTemplate', 'fillBlank', '12장까지', '사진으로 얼굴을 짐작해 정하지 않는다']) expect(INSTRUCTIONS).toContain(w);
 });
