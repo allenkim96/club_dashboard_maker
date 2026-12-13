@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import crypto from 'node:crypto';
 import {
-  compose, composeParts, EXPORT_TIMEOUT_MS, ExportError, imageLimits, planPages, saveExport, shootBlocks, shootStory, staleExports, type ExportFile, type ExportOptions, type Shot,
+  compose, composeParts, EXPORT_TIMEOUT_MS, ExportError, imageLimits, planPages, saveExport, shootBlocks, shootStory, shotBlocks, staleExports, type ExportFile, type ExportOptions, type Shot,
 } from '../../src/core/export';
 import { computeLayout } from '../../src/core/layout';
 import { listAssets } from '../../src/core/library';
@@ -320,6 +320,33 @@ describe('shootBlocks', () => {
     } finally {
       reads.mockRestore();
     }
+  }, 60_000);
+
+  test('shotBlocks는 움짤과 빈 자리를 뺀다', () => {
+    const gif = { id: 'g1', type: 'gif', src: { root: 'activity', path: 'a.gif' }, width: 10, height: 10 } as unknown as Block;
+    const blank: Block = { id: 'b1', type: 'blank', want: 'photos', layout: 'row', hint: '' };
+    const blankSeq: Block = { id: 'b2', type: 'blank', want: 'sequence', hint: '' };
+    const blocks = [textBlock('t1'), gif, blank, blankSeq, { id: 'p1', type: 'photos', layout: 'auto', items: [item('i1', 'a.jpg')] } as Block];
+    expect(shotBlocks(blocks).map((b) => b.id)).toEqual(['t1', 'p1']);
+  });
+
+  test('빈 자리는 찍지 않고 짝도 어긋나지 않는다: 두 사진 묶음 사이의 빈 자리', async () => {
+    const c = await club({ photos: [{ name: 'a.jpg', width: 400, height: 300, color: '#ff0000' }] });
+    const s = story([
+      { id: 'p1', type: 'photos', layout: 'auto', items: [item('i1', 'a.jpg')] },
+      { id: 'b1', type: 'blank', want: 'photos', layout: 'row', hint: '나중에' },
+      { id: 'b2', type: 'blank', want: 'sequence', hint: '' },
+      { id: 'p2', type: 'photos', layout: 'auto', items: [item('i2', 'a.jpg')] },
+    ]);
+    const { shots, missing, parts } = await shootStory(s, c.roots);
+    expect(shots.map((x) => x.blockId)).toEqual(['p1', 'p2']);
+    expect(missing).toEqual([]);
+    expect(parts).toHaveLength(1);
+    expect(parts[0]!.kind === 'image' && parts[0]!.shots.map((x) => x.blockId)).toEqual(['p1', 'p2']);
+    const noBlanks = await shootStory(story([s.blocks[0]!, s.blocks[3]!]), c.roots);
+    expect(shots.map((x) => x.height)).toEqual(noBlanks.shots.map((x) => x.height)); // 점선 칸이 높이에도 남지 않는다
+    const files = await composeParts(parts, 1200, 'x', { format: 'png', maxHeight: null });
+    expect(files).toHaveLength(1);
   }, 60_000);
 
   test('shootStory reports nothing missing when every photo is there', async () => {

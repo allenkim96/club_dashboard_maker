@@ -495,6 +495,19 @@ describe('events cleanup', () => {
 });
 
 describe('export', () => {
+  test('/export/prepare는 blanks를 돌려준다', async () => {
+    const { app, base } = await setup({ photos: [{ name: '빨강.jpg', width: 800, height: 600, color: '#ff0000' }] });
+    const post = (url: string, payload: unknown) => app.inject({ method: 'POST', url: `${base}${url}`, payload: payload as object });
+    await post('/commands', { type: 'insertPhotos', at: 0, photos: [{ src: { root: 'activity', path: '빨강.jpg' }, takenAt: 1, aspect: 4 / 3 }] });
+    const none = (await post('/export/prepare', undefined)).json();
+    expect(none.blanks).toEqual([]);
+    await post('/commands', { type: 'applyTemplate', at: 1, members: [], blocks: [{ type: 'blank', want: 'photos', layout: 'row', hint: '식사' }] });
+    const prep = await post('/export/prepare', undefined);
+    expect(prep.statusCode).toBe(200);
+    expect(prep.json().blanks).toEqual([{ where: '2번째 블록', hint: '식사' }]);
+    expect(prep.json().parts).toHaveLength(1);
+  }, 60_000);
+
   test('export prepare/commit writes file into 등록', async () => {
     const { c, app, base } = await setup({ photos: [{ name: '빨강.jpg', width: 1600, height: 1200, color: '#ff0000' }] });
     const post = (url: string, payload: unknown) => app.inject({ method: 'POST', url: `${base}${url}`, payload: payload as object });

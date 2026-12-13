@@ -3,6 +3,7 @@ import { indexAssets } from '../../src/core/assetIndex';
 import { BatchCommandSchema, BatchError, LABEL_DEFAULTS, TITLE_DEFAULTS, runBatch, type BatchCommand } from '../../src/core/batch';
 import { applyCommand, CommandError, type Command } from '../../src/core/commands';
 import type { AssetInfo } from '../../src/core/library';
+import { GOLF_ROUND, type Template } from '../../src/core/templates';
 import type { Story } from '../../src/core/types';
 
 const MIN = 60_000;
@@ -265,6 +266,38 @@ describe('runBatch', () => {
     expect(BatchCommandSchema.safeParse({ type: 'insertPhotos', at: 0, photos: [A] }).success).toBe(true);
     expect(BatchCommandSchema.safeParse({ type: 'insertPhotos', at: 0, photos: [] }).success).toBe(false);
     expect(BatchCommandSchema.safeParse({ type: 'setTitle', blockId: 'x', title: null }).success).toBe(true);
+  });
+
+  it('runBatch applyTemplate: 틀 표에서 블록을 채우고, 없는 id는 그 명령 번호로 거절', () => {
+    const templates = new Map<string, Template>([[GOLF_ROUND.id, GOLF_ROUND]]);
+    const cmd = (template: string): BatchCommand => ({ type: 'applyTemplate', at: 0, template, members: ['Theo', 'Teddy'] });
+    const r = runBatch(empty, [cmd('golf-round')], assets, ids(), templates);
+    expect(r.story).toEqual(applyCommand(empty, { type: 'applyTemplate', at: 0, blocks: GOLF_ROUND.blocks, members: ['Theo', 'Teddy'] }, ids()));
+    expect(r.created[0]!.length).toBeGreaterThan(3);
+    expect(() => runBatch(empty, [{ type: 'insertText', at: 0, text: '가' }, cmd('nope')], assets, ids(), templates)).toThrow(new BatchError(2, '없는 틀입니다: nope'));
+    expect(() => runBatch(empty, [cmd('golf-round')], assets, ids())).toThrow('1번째 명령: 없는 틀입니다: golf-round');
+  });
+
+  it('runBatch fillBlank: 경로를 자료 목록으로 풀고 비율·시각을 채운다', () => {
+    const templates = new Map<string, Template>([[GOLF_ROUND.id, GOLF_ROUND]]);
+    const applied = runBatch(empty, [{ type: 'applyTemplate', at: 0, template: 'golf-round', members: ['Theo'] }], assets, ids(), templates).story;
+    const photoBlank = applied.blocks.find((x) => x.type === 'blank' && x.want === 'photos')!;
+    const seqBlank = applied.blocks.find((x) => x.type === 'blank' && x.want === 'sequence')!;
+    const cutPaths = ['a', 'b', 'c', 'd'].map((n) => `등록/_도구/컷/${n}.jpg`);
+    const r = runBatch(applied, [
+      { type: 'fillBlank', blockId: photoBlank.id, photos: [A, B] },
+      { type: 'fillBlank', blockId: seqBlank.id, video: '스윙.mp4', cuts: cutPaths.map((path, i) => ({ path, t: i })) },
+    ], assets, ids());
+    const expectIds = ids();
+    expect(r.story).toEqual(applyCommand(applyCommand(applied, {
+      type: 'fillBlank', blockId: photoBlank.id,
+      photos: [{ src: ref(A), takenAt: 0, aspect: 4000 / 3000 }, { src: ref(B), takenAt: MIN, aspect: 3000 / 4000 }],
+    }, expectIds), {
+      type: 'fillBlank', blockId: seqBlank.id,
+      sequence: { video: ref('스윙.mp4'), cuts: cutPaths.map((path, i) => ({ src: ref(path), t: i })) },
+    }, expectIds));
+    expect(() => runBatch(applied, [{ type: 'fillBlank', blockId: photoBlank.id, photos: ['없는.jpg'] }], assets, ids())).toThrow('1번째 명령: 자료 목록에 없는 사진입니다: 없는.jpg');
+    expect(BatchCommandSchema.safeParse({ type: 'fillBlank', blockId: 'x', photos: [] }).success).toBe(false);
   });
 
   it('leaves the given story untouched', () => {

@@ -18,7 +18,8 @@ import { outputDir, PathError, resolveAsset, type Roots } from '../core/paths';
 import { HISTORY_LIMIT, StoryStore, StoryVersionError } from '../core/store';
 import { claudeRoutes } from './claude';
 import { claudeSetup, TOOL_ROOT } from './claudeSetup';
-import { findPlaceholders } from '../core/placeholders';
+import { findBlanks, findPlaceholders } from '../core/placeholders';
+import { templateRoutes } from './templates';
 import type { AssetRef, Story } from '../core/types';
 import { extractCuts, openVideo, previewFrame, videoPoster, videoSheet } from '../core/video';
 import { API_VERSION, APP_NAME } from './discovery';
@@ -221,6 +222,8 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   // 폴더별로 열려 있는 변경 알림(/events) 연결 수. 편집 화면이 열려 있는지 Claude 쪽이 알아볼 때 쓴다.
   const watching = new Map<string, number>();
   claudeRoutes(app, { activityRoots, storeFor, watchers: (roots) => watching.get(folderKey(roots)) ?? 0, listedVideo, videoWork });
+
+  templateRoutes(app, { activityRoots, storeFor });
 
   // 한 PC에 하나만 켜기 위한 신분 확인: 켜져 있는 도구가 이 도구이고 어느 판인지 알려 준다.
   app.get('/api/hello', async () => ({ app: APP_NAME, version: API_VERSION }));
@@ -569,6 +572,8 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
       missingGifs: missing.filter(isGif).map(fileName),
       // 아직 채우지 않은 ✍ 안내: 저장 창이 알리기만 하고 저장은 막지 않는다
       placeholders: findPlaceholders(story),
+      // 채우지 않은 빈 자리: 저장할 때 빠진다고 알리기만 한다
+      blanks: findBlanks(story),
       // 높이 제한 없이 저장할 때의 파일 조각(올릴 순서). 화면은 이것으로 조각 모양과 크기를 말한다.
       parts: parts.map((p) => (p.kind === 'image'
         ? { kind: 'image' as const, height: p.shots.reduce((n, s) => n + s.height, 0), blockIds: p.shots.map((s) => s.blockId) }

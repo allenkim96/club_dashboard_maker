@@ -173,6 +173,11 @@ export async function readGifFile(block: GifBlock, roots: Roots): Promise<Buffer
   }
 }
 
+/** 이미지로 찍는 블록: 움짤(자리에서 따로 나눈다)과 빈 자리(저장하지 않는다)는 뺀다. 찍는 쪽과 짝짓는 쪽이 같은 목록을 쓴다. */
+export function shotBlocks(blocks: Block[]): Block[] {
+  return blocks.filter((b) => b.type !== 'gif' && b.type !== 'blank');
+}
+
 /** 블록 순서대로 이미지 묶음과 움짤을 나눈다. 빈 이미지 묶음은 만들지 않는다. 읽지 못한 움짤은 건너뛰되 끊는 자리는 남긴다. */
 async function splitParts(blocks: Block[], shots: Shot[], roots: Roots): Promise<{ parts: ExportPart[]; unreadGifs: Set<string> }> {
   const byBlock = new Map(shots.map((x) => [x.blockId, x]));
@@ -184,6 +189,7 @@ async function splitParts(blocks: Block[], shots: Shot[], roots: Roots): Promise
     run = [];
   };
   for (const b of blocks) {
+    if (b.type === 'blank') continue; // 빈 자리는 찍지 않았고 끊는 자리도 아니다
     if (b.type !== 'gif') {
       const shot = byBlock.get(b.id);
       if (shot) run.push(shot);
@@ -211,8 +217,8 @@ export async function shootStory(story: Story, roots: Roots): Promise<{ shots: S
   let browser: Browser | undefined;
   try {
     const prepared = await renderContext(story, roots);
-    // 움짤 블록은 찍지 않는다: 그 자리에서 나눈다. 다른 블록은 저마다 따로 찍으므로 빼도 모습이 같다.
-    const html = renderStoryHtml({ ...prepared.story, blocks: prepared.story.blocks.filter((b) => b.type !== 'gif') }, prepared.ctx);
+    // 움짤 블록은 찍지 않는다: 그 자리에서 나눈다. 빈 자리도 찍지 않는다(점선 칸이 이미지에 남지 않게). 다른 블록은 저마다 따로 찍으므로 빼도 모습이 같다.
+    const html = renderStoryHtml({ ...prepared.story, blocks: shotBlocks(prepared.story.blocks) }, prepared.ctx);
     const failed = new Set<string>();
     browser = await launch();
     const context = await browser.newContext({ viewport: { width: story.width, height: VIEWPORT_HEIGHT }, deviceScaleFactor: 1 });
