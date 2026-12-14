@@ -3,6 +3,7 @@ import { groupPhotos, type PhotoInput } from './arrange';
 import { effectiveKind } from './layout';
 import { faceCard, floatingOf, looksOf } from './looks';
 import { fitNote, lineHeight, NO_NOTE, NOTE_MIN_W, NOTE_ONLY_PHOTOS, NOTE_SIZE, notesBottom, noteTextProblem } from './notes';
+import { scaleEdges, WIDTH_BAD, WIDTH_RANGE, WIDTH_SAME } from './width';
 import { expandTemplate, TemplateBlocksSchema, type TemplateBlock } from './templates';
 import { bundleBottom, bundleBoxes, cleanZoom, fitBox, heightLimit, hits, isFree, orderAfter, placeBelow, readingOrder, repairBoxes, round4, safeAspect, sameBox, swapChangesOrder, tidyBoxes, turnedAspect, turnedBox } from './place';
 import {
@@ -73,7 +74,8 @@ export type Command =
   /** 고칠 것만 바꾼다(box는 통째로). 그 뒤 addNote와 같이 검사하고 다듬는다: 글·크기·폭이 바뀌면 h도 다시 맞는다. */
   | { type: 'updateNote'; blockId: string; noteId: string; patch: Partial<Omit<Note, 'id'>> }
   /** 글 상자를 뺀다. 마지막 글 상자면 notes를 지운다. */
-  | { type: 'removeNote'; blockId: string; noteId: string };
+  | { type: 'removeNote'; blockId: string; noteId: string }
+  | { type: 'setWidth'; width: number };
 
 const AssetRefSchema = z.object({ root: z.enum(['activity', 'club']), path: z.string() });
 const PhotoInputSchema = z.object({
@@ -161,6 +163,7 @@ export const CommandSchema: z.ZodType<Command> = z.discriminatedUnion('type', [
   z.object({ type: z.literal('addNote'), blockId: id, note: z.object(NoteBodyShape) }),
   z.object({ type: z.literal('updateNote'), blockId: id, noteId: id, patch: z.object(NoteBodyShape).partial() }),
   z.object({ type: z.literal('removeNote'), blockId: id, noteId: id }),
+  z.object({ type: z.literal('setWidth'), width: z.number() }),
 ]);
 
 /** 사용자에게 그대로 보여 주는 짧은 한국어 메시지를 담는다. */
@@ -498,6 +501,8 @@ function touchedBundles(before: Story, cmd: Command): string[] {
     case 'insertText': case 'updateText': case 'removeBlock': case 'moveBlock': case 'addLogo': case 'setTitleText':
     case 'applyTemplate': case 'fillBlank': // fillBlank의 묶음은 새로 만든 템플릿 묶음이다(칸 없음)
       return []; // 그 묶음에 쓰지 않는 명령
+    case 'setWidth':
+      return []; // 새 폭으로 직접 놓은 묶음마다 명령 안에서 한 번 다듬는다(여기서 되풀이하지 않는다)
     case 'duplicateBlock':
       // 다듬을 것은 복사본이고(설계 6.10), 복사본은 명령 앞의 문서에 없어서 아래 끝의 되풀이가 직접 놓은 묶음이던 것으로 보지 않고
       // box를 지운다. 그래서 명령 안에서 복사본만 다듬고 여기서는 아무것도 돌려주지 않는다. 원본은 다듬지 않는다.
@@ -887,6 +892,22 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       const rest = block.notes!.filter(n => n.id !== cmd.noteId);
       if (rest.length === 0) delete block.notes;
       else block.notes = rest;
+      break;
+    }
+    case 'setWidth': {
+      const width = cmd.width;
+      if (!Number.isInteger(width) || width < WIDTH_RANGE.min || width > WIDTH_RANGE.max) throw new CommandError(WIDTH_BAD);
+      if (width === s.width) throw new CommandError(WIDTH_SAME);
+      const k = width / s.width;
+      for (const b of blocks) {
+        if (b.type !== 'photos') continue;
+        if (isFree(b)) {
+          for (const it of b.items) it.box = scaleEdges(it.box!, k);
+          normalizeBundle(b, width);
+        }
+        if (b.notes) b.notes = b.notes.map(n => ({ ...n, ...fitNote({ ...n, box: scaleEdges(n.box, k) }, width) }));
+      }
+      s.width = width;
       break;
     }
   }

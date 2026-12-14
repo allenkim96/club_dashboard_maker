@@ -100,6 +100,7 @@ const LABELS: Record<string, Namer> = {
   addNote: '글 상자 넣음',
   updateNote: '글 상자 고침',
   removeNote: '글 상자 지움',
+  setWidth: (cmd) => `폭을 ${cmd.width}px로 바꿈`,
 };
 
 export function commandLabel(before: Story, cmd: { type: string; [key: string]: unknown }): string {

@@ -83,6 +83,7 @@ test.each<[Command, string]>([
   [{ type: 'addNote', blockId: 'p', note: { text: '글', box: { x: 0, y: 0, w: 200, h: 48 }, size: 30, color: '#111111', align: 'left' } }, '글 상자 넣음'],
   [{ type: 'updateNote', blockId: 'p', noteId: 'n', patch: { text: '새 글' } }, '글 상자 고침'],
   [{ type: 'removeNote', blockId: 'p', noteId: 'n' }, '글 상자 지움'],
+  [{ type: 'setWidth', width: 800 }, '폭을 800px로 바꿈'],
 ])('%j → %s', (cmd, label) => {
   expect(commandLabel(story, cmd)).toBe(label);
 });
