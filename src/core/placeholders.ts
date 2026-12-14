@@ -33,6 +33,7 @@ export function findPlaceholders(story: Story): Placeholder[] {
         check(`${i}번째 블록 ${j}번째 사진 제목`, item.title?.text);
         for (const label of item.labels) check(`${i}번째 블록 ${j}번째 사진 위 글자`, label.text);
       });
+      for (const note of block.notes ?? []) check(`${i}번째 블록 글 상자`, note.text);
     } else if (block.type === 'sequence' || block.type === 'blank') {
       check(`${i}번째 블록 제목`, block.title?.text); // 빈 자리는 제목만 본다(안내 hint는 ✍ 안내가 아니다)
     }

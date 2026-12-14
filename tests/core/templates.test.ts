@@ -140,6 +140,16 @@ describe('templateFromStory', () => {
     ]);
   });
 
+  test('글 상자가 있는 묶음은 빈 사진 자리가 되고 글 상자는 남지 않는다', () => {
+    const p = freeBundle('p', { p1: B(0, 0, 800, 600) }, 'grid');
+    const s = storyOf({ ...p, notes: [{ id: 'n1', text: '✍ 맛 평', box: B(824, 24, 352, 552), size: 30, color: '#111111', align: 'left' }] });
+    for (const keepText of [false, true]) {
+      const tpl = templateFromStory(s, { keepText });
+      expect(tpl).toEqual([{ type: 'blank', want: 'photos', layout: 'grid', hint: '' }]);
+      expect(tpl[0]).not.toHaveProperty('notes');
+    }
+  });
+
   test('움짤과 로고만 있으면 빈 틀', () => {
     expect(templateFromStory(storyOf(gif, { id: 'logo', type: 'logo' }), { keepText: true })).toEqual([]);
   });

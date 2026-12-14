@@ -2,12 +2,12 @@ import { z } from 'zod';
 import { groupPhotos, type PhotoInput } from './arrange';
 import { effectiveKind } from './layout';
 import { faceCard, floatingOf, looksOf } from './looks';
-import { lineHeight, NOTE_MIN_W, NOTE_SIZE, noteTextProblem } from './notes';
+import { fitNote, lineHeight, NO_NOTE, NOTE_MIN_W, NOTE_ONLY_PHOTOS, NOTE_SIZE, notesBottom, noteTextProblem } from './notes';
 import { expandTemplate, TemplateBlocksSchema, type TemplateBlock } from './templates';
 import { bundleBottom, bundleBoxes, cleanZoom, fitBox, heightLimit, hits, isFree, orderAfter, placeBelow, readingOrder, repairBoxes, round4, safeAspect, sameBox, swapChangesOrder, tidyBoxes, turnedAspect, turnedBox } from './place';
 import {
-  docVersion, hintFits, LAYOUT_KINDS, type AssetRef, type BlankBlock, type Block, type Box, type GifBlock, type Label, type LayoutKind, type Overlay, type PhotoItem, type PhotosBlock,
-  type SequenceBlock, type SequenceCut, type Story, type TextBlock,
+  docVersion, hintFits, LAYOUT_KINDS, type AssetRef, type BlankBlock, type Block, type Box, type GifBlock, type Label, type LayoutKind, type Note, type Overlay, type PhotoItem,
+  type PhotosBlock, type SequenceBlock, type SequenceCut, type Story, type TextBlock,
 } from './types';
 
 /** 이미 만들어 둔 컷 파일과 그 시각. 명령은 파일을 만들거나 읽지 않는다. */
@@ -67,7 +67,13 @@ export type Command =
   /** 틀의 블록을 at 자리에 새 id로 펼쳐 넣는다(설계 6.3, templates.ts의 expandTemplate). members: 회원마다 자리에 들어갈 이름. */
   | { type: 'applyTemplate'; at: number; blocks: TemplateBlock[]; members: string[] }
   /** 빈 자리를 채운다: 사진 자리는 photos, 연속 컷 자리는 sequence(정확히 하나). 채운 블록은 자리의 id·제목(사진은 배치도)을 이어받는다. */
-  | { type: 'fillBlank'; blockId: string; photos?: PhotoInput[]; sequence?: { video: AssetRef; cuts: CutInput[] } };
+  | { type: 'fillBlank'; blockId: string; photos?: PhotoInput[]; sequence?: { video: AssetRef; cuts: CutInput[] } }
+  /** 사진 묶음에 글 상자를 새 id로 끝에 더한다(글 상자 설계 7장). 받기 전에 fitNote로 다듬는다. */
+  | { type: 'addNote'; blockId: string; note: Omit<Note, 'id'> }
+  /** 고칠 것만 바꾼다(box는 통째로). 그 뒤 addNote와 같이 검사하고 다듬는다: 글·크기·폭이 바뀌면 h도 다시 맞는다. */
+  | { type: 'updateNote'; blockId: string; noteId: string; patch: Partial<Omit<Note, 'id'>> }
+  /** 글 상자를 뺀다. 마지막 글 상자면 notes를 지운다. */
+  | { type: 'removeNote'; blockId: string; noteId: string };
 
 const AssetRefSchema = z.object({ root: z.enum(['activity', 'club']), path: z.string() });
 const PhotoInputSchema = z.object({
@@ -88,6 +94,9 @@ const GifInputSchema = z.object({
 });
 const id = z.string();
 const BoxSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
+const NoteBodyShape = {
+  text: z.string(), box: BoxSchema, size: z.number(), color: z.string(), align: z.enum(['left', 'center']),
+};
 
 export const CommandSchema: z.ZodType<Command> = z.discriminatedUnion('type', [
   z.object({ type: z.literal('insertPhotos'), at: z.number(), photos: z.array(PhotoInputSchema) }),
@@ -149,6 +158,9 @@ export const CommandSchema: z.ZodType<Command> = z.discriminatedUnion('type', [
     type: z.literal('fillBlank'), blockId: id, photos: z.array(PhotoInputSchema).optional(),
     sequence: z.object({ video: AssetRefSchema, cuts: z.array(CutInputSchema) }).optional(),
   }),
+  z.object({ type: z.literal('addNote'), blockId: id, note: z.object(NoteBodyShape) }),
+  z.object({ type: z.literal('updateNote'), blockId: id, noteId: id, patch: z.object(NoteBodyShape).partial() }),
+  z.object({ type: z.literal('removeNote'), blockId: id, noteId: id }),
 ]);
 
 /** 사용자에게 그대로 보여 주는 짧은 한국어 메시지를 담는다. */
@@ -168,6 +180,8 @@ export const NOT_BLANK = '빈 자리가 아닙니다';
 export const WRONG_FILL = '사진 자리에는 사진을, 연속 컷 자리에는 영상을 넣으세요';
 /** applyTemplate이 펼칠 블록이 없을 때. */
 export const EMPTY_TEMPLATE = '틀에 블록이 없습니다';
+/** 사진 칸이나 글 상자의 아래 끝이 heightLimit을 넘을 때(설계 7.4, 글 상자 설계 7장). */
+export const TOO_TALL = '묶음이 너무 길어집니다. 사진을 다른 묶음으로 나누세요';
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const clampInt = (v: number, lo: number, hi: number) => clamp(Math.trunc(v), lo, hi);
@@ -219,6 +233,33 @@ function findLabel(item: PhotoItem, labelId: string): Label {
   const label = item.labels.find(l => l.id === labelId);
   if (!label) throw new CommandError('라벨을 찾을 수 없습니다');
   return label;
+}
+
+/** 글 상자를 둘 블록: 사진 묶음만. 없는 블록은 다른 명령과 같은 문장이다. */
+function noteBundle(story: Story, blockId: string): PhotosBlock {
+  const b = story.blocks[blockIndex(story, blockId)]!;
+  if (b.type !== 'photos') throw new CommandError(NOTE_ONLY_PHOTOS);
+  return b;
+}
+
+function findNote(block: PhotosBlock, noteId: string): Note {
+  const note = block.notes?.find(n => n.id === noteId);
+  if (!note) throw new CommandError(NO_NOTE);
+  return note;
+}
+
+/**
+ * 받을 글 상자를 검사하고 다듬는다(글 상자 설계 7장): 글이 비었거나 길면 그 문장으로 거절, fitNote, 다듬은 아래 끝이
+ * heightLimit(지금 묶음 높이)을 넘으면 TOO_TALL. 지금 묶음 높이는 글 상자들의 아래 끝과, 직접 놓은 묶음이면 사진 칸의 아래 끝
+ * 가운데 큰 쪽이다(템플릿 묶음의 칸 높이는 비율 없이 모른다). block은 고치기 전의 묶음. 돌려주는 값은 글 상자의 필드만 가진다(id는 없다).
+ */
+function acceptNote(block: PhotosBlock, body: Omit<Note, 'id'>, width: number): Omit<Note, 'id'> {
+  const problem = noteTextProblem(body.text);
+  if (problem !== null) throw new CommandError(problem);
+  const { text, box, size, color, align } = fitNote(body, width);
+  const height = Math.max(notesBottom(block), isFree(block) ? bundleBottom(bundleBoxes(block, [], width)) : 0);
+  if (box.y + box.h > heightLimit(height)) throw new CommandError(TOO_TALL);
+  return { text, box, size, color, align };
 }
 
 /** 로고 블록이 있으면 항상 맨 끝이므로, 넣거나 옮길 수 있는 마지막 자리는 로고 앞이다. */
@@ -445,7 +486,7 @@ function touchedBundles(before: Story, cmd: Command): string[] {
   switch (cmd.type) {
     case 'setItemBox': case 'setLayout': case 'addPhotosToBlock': case 'removePhoto': case 'setFocus': case 'setTitle':
     case 'addLabel': case 'updateLabel': case 'removeLabel': case 'titleToText': case 'tidyBlock': case 'reorderPhoto':
-    case 'swapPhotos': case 'replacePhoto': case 'setZoom': case 'turnPhoto':
+    case 'swapPhotos': case 'replacePhoto': case 'setZoom': case 'turnPhoto': case 'addNote': case 'updateNote': case 'removeNote':
       return [cmd.blockId];
     case 'movePhoto': // 떠나는 묶음과 가는 묶음 둘 다(새 묶음이나 지워진 묶음은 끝에서 건너뛴다)
       return 'blockId' in cmd.to ? [cmd.blockId, cmd.to.blockId] : [cmd.blockId];
@@ -649,7 +690,7 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       if (sameBox(next, now)) throw new CommandError('사진의 자리가 그대로입니다');
       if (!clearOf(boxes, floating, index, next)) throw new CommandError('다른 사진과 겹쳐서 그 자리에 놓을 수 없습니다');
       const height = bundleBottom(boxes);
-      if (next.y + next.h > heightLimit(height)) throw new CommandError('묶음이 너무 길어집니다. 사진을 다른 묶음으로 나누세요');
+      if (next.y + next.h > heightLimit(height)) throw new CommandError(TOO_TALL);
       // 처음 얼릴 때는 실제로 그려진 배치를 적는다(설계 5.4): 얼린 순간 꾸밈이 생기거나 사라지지 않는다. auto는 그대로 auto
       if (!isFree(block) && block.layout !== 'auto') block.layout = effectiveKind(block.layout, block.items.length);
       block.items.forEach((it, i) => { it.box = i === index ? next : boxes[i]!; });
@@ -773,6 +814,7 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
           it.id = newId();
           for (const l of it.labels) l.id = newId();
         }
+        for (const n of copy.notes ?? []) n.id = newId();
         normalizeBundle(copy, s.width);
       } else if (copy.type === 'sequence') {
         for (const c of copy.cuts) c.id = newId();
@@ -824,6 +866,27 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
           && next.y + next.h <= heightLimit(height);
         if (fits) item.box = next;
       }
+      break;
+    }
+    case 'addNote': {
+      const block = noteBundle(s, cmd.blockId);
+      const body = acceptNote(block, cmd.note, s.width);
+      block.notes = [...(block.notes ?? []), { id: newId(), ...body }];
+      break;
+    }
+    case 'updateNote': {
+      const block = noteBundle(s, cmd.blockId);
+      const old = findNote(block, cmd.noteId);
+      const note: Note = { id: old.id, ...acceptNote(block, { ...old, ...cmd.patch }, s.width) };
+      block.notes = block.notes!.map(n => (n === old ? note : n));
+      break;
+    }
+    case 'removeNote': {
+      const block = noteBundle(s, cmd.blockId);
+      findNote(block, cmd.noteId);
+      const rest = block.notes!.filter(n => n.id !== cmd.noteId);
+      if (rest.length === 0) delete block.notes;
+      else block.notes = rest;
       break;
     }
   }

@@ -80,6 +80,9 @@ test.each<[Command, string]>([
   [{ type: 'swapPhotos', blockId: 'p', a: 'i', b: 'j' }, '사진 자리 맞바꿈'],
   [{ type: 'movePhoto', blockId: 'p', itemId: 'i', to: { blockId: 'q' }, aspect: 1 }, '사진을 다른 묶음으로 옮김'],
   [{ type: 'movePhoto', blockId: 'p', itemId: 'i', to: { at: 0 }, aspect: 1 }, '사진을 새 묶음으로 옮김'],
+  [{ type: 'addNote', blockId: 'p', note: { text: '글', box: { x: 0, y: 0, w: 200, h: 48 }, size: 30, color: '#111111', align: 'left' } }, '글 상자 넣음'],
+  [{ type: 'updateNote', blockId: 'p', noteId: 'n', patch: { text: '새 글' } }, '글 상자 고침'],
+  [{ type: 'removeNote', blockId: 'p', noteId: 'n' }, '글 상자 지움'],
 ])('%j → %s', (cmd, label) => {
   expect(commandLabel(story, cmd)).toBe(label);
 });

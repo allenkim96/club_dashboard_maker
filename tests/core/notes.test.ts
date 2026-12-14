@@ -1,8 +1,9 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import {
-  fitNote, lineHeight, NOTE_COLORS, NOTE_DEFAULTS, NOTE_EMPTY, NOTE_TOO_LONG, noteNeed, notesBottom, noteTextProblem,
+  bundleHeight, fitNote, lineHeight, NOTE_COLORS, NOTE_DEFAULTS, NOTE_EMPTY, NOTE_TOO_LONG, noteNeed, notesBottom, noteSpot, noteTextProblem,
 } from '../../src/core/notes';
-import { B, layoutBundle } from '../helpers/bundles';
+import type { Note } from '../../src/core/types';
+import { B, freeBundle, layoutBundle } from '../helpers/bundles';
 
 test('noteNeed: 한 줄, 띄어쓰기 없는 긴 한글, 섞인 글, 빈 줄', () => {
   expect(noteNeed('가나다', 30, 300)).toBe(48);
@@ -38,4 +39,40 @@ test('notesBottom, lineHeight, 상수', () => {
   expect(lineHeight(30)).toBe(48);
   expect(NOTE_COLORS.map((c) => c.value)).toEqual(['#111111', '#FFFFFF', '#F2792B']);
   expect(NOTE_DEFAULTS).toEqual({ size: 30, color: '#111111', align: 'left' });
+});
+
+const boxNote = (id: string, box: Note['box']): Note => ({ id, text: '글', box, size: 30, color: '#111111', align: 'left' });
+
+describe('noteSpot', () => {
+  // 첨부한 모양: 위 사진은 폭 전체, 아래 사진은 왼쪽 2/3
+  const shot = freeBundle('p', { a: B(0, 0, 1200, 900), b: B(0, 900, 800, 1067) });
+
+  test('가장 넓은 빈 곳의 안쪽 24px', () => {
+    expect(noteSpot(shot, [4 / 3, 0.75], 1200)).toEqual({ x: 824, y: 924, w: 352, h: 1019 });
+  });
+  test('빈 곳이 없으면(격자 4장, 칸 높이 400) 사진 아래', () => {
+    expect(noteSpot(layoutBundle('grid', 4), [1.5, 1.5, 1.5, 1.5], 1200)).toEqual({ x: 40, y: 824, w: 1120, h: 48 });
+  });
+  test('오른쪽 빈 곳이 폭 200뿐이면 너무 작아 건너뛰고 사진 아래', () => {
+    expect(noteSpot(freeBundle('p', { a: B(0, 0, 1000, 600) }), [1], 1200)).toEqual({ x: 40, y: 624, w: 1120, h: 48 });
+  });
+  test('이미 있는 글 상자도 막힌 곳: 오른쪽 아래를 채운 글 상자가 있으면 그 아래로', () => {
+    const filled = { ...shot, notes: [boxNote('n1', B(800, 900, 400, 1067))] };
+    expect(noteSpot(filled, [4 / 3, 0.75], 1200)).toEqual({ x: 40, y: 1991, w: 1120, h: 48 });
+  });
+  test('넓이가 같으면 위쪽, 그다음 왼쪽', () => {
+    expect(noteSpot(freeBundle('p', { a: B(0, 300, 1200, 300), b: B(0, 900, 1200, 300) }), [4, 4], 1200)).toEqual({ x: 24, y: 24, w: 1152, h: 252 });
+    expect(noteSpot(freeBundle('p', { a: B(400, 0, 400, 600) }), [2 / 3], 1200)).toEqual({ x: 24, y: 24, w: 352, h: 552 });
+  });
+  test('size를 주면 사진 아래 자리의 h는 그 한 줄 높이', () => {
+    expect(noteSpot(layoutBundle('grid', 4), [1.5, 1.5, 1.5, 1.5], 1200, 60)).toEqual({ x: 40, y: 824, w: 1120, h: lineHeight(60) });
+  });
+});
+
+test('bundleHeight: 사진 칸 높이와 글 상자 아래 끝 가운데 큰 쪽', () => {
+  const grid = layoutBundle('grid', 4);
+  const aspects = [1.5, 1.5, 1.5, 1.5];
+  expect(bundleHeight(grid, aspects, 1200)).toBe(800);
+  expect(bundleHeight({ ...grid, notes: [boxNote('n1', B(0, 100, 300, 48))] }, aspects, 1200)).toBe(800);
+  expect(bundleHeight({ ...grid, notes: [boxNote('n1', B(0, 900, 300, 48))] }, aspects, 1200)).toBe(948);
 });
