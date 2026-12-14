@@ -3,6 +3,7 @@ import type { PhotoInput } from './arrange';
 import { assetAspect, assetKey } from './assetIndex';
 import { applyCommand, CommandError, type Aspects, type Command, type CutInput } from './commands';
 import type { AssetInfo } from './library';
+import { NOTE_DEFAULTS, NOTE_MIN_W, noteSpot } from './notes';
 import { MISSING_ASPECT } from './place';
 import type { Template } from './templates';
 import { LAYOUT_KINDS, type AssetRef, type Block, type Story } from './types';
@@ -21,6 +22,10 @@ const path = z.string();
 const CutPathSchema = z.object({ path, t: z.number() });
 const LayoutSchema = z.enum(LAYOUT_KINDS);
 const BoxSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
+const AlignSchema = z.enum(['left', 'center']);
+const NoteShape = {
+  text: z.string(), box: BoxSchema, size: z.number(), color: z.string(), align: AlignSchema,
+};
 const XY = z.object({ x: z.number(), y: z.number() });
 const TitleSchema = z.object({ text: z.string(), color: z.string().optional(), size: z.number().optional() });
 const LabelShape = {
@@ -73,6 +78,16 @@ export const BatchCommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('turnPhoto'), blockId: blockRef, itemId: id }),
   z.object({ type: z.literal('duplicateBlock'), blockId: blockRef }),
   z.object({ type: z.literal('applyTemplate'), at: z.number(), template: id, members: z.array(z.string()) }),
+  z.object({
+    type: z.literal('addNote'), blockId: blockRef,
+    note: z.object({
+      text: z.string(), box: BoxSchema.optional(),
+      size: z.number().optional(), color: z.string().optional(), align: AlignSchema.optional(),
+    }),
+  }),
+  z.object({ type: z.literal('updateNote'), blockId: blockRef, noteId: id, patch: z.object(NoteShape).partial() }),
+  z.object({ type: z.literal('removeNote'), blockId: blockRef, noteId: id }),
+  z.object({ type: z.literal('setWidth'), width: z.number() }),
   z.object({
     type: z.literal('fillBlank'), blockId: blockRef,
     photos: z.array(path).min(1).optional(), video: path.optional(), cuts: z.array(CutPathSchema).optional(),
@@ -182,6 +197,17 @@ export function runBatch(
           const to = 'blockId' in cmd.to ? { blockId: block(cmd.to.blockId) } : cmd.to;
           return { type: 'movePhoto', blockId, itemId: cmd.itemId, to, aspect: item ? assetAspect(item.src, assets) : MISSING_ASPECT };
         }
+        case 'addNote': {
+          const blockId = block(cmd.blockId);
+          const n = cmd.note;
+          const size = n.size ?? NOTE_DEFAULTS.size;
+          const b = current.blocks.find((x) => x.id === blockId);
+          // 사진 묶음이 아니면 core가 NOTE_ONLY_PHOTOS로 거절한다.
+          const box = n.box ?? (b?.type === 'photos'
+            ? noteSpot(b, b.items.map((it) => assetAspect(it.src, assets)), current.width, size)
+            : { x: 0, y: 0, w: NOTE_MIN_W, h: 0 });
+          return { type: 'addNote', blockId, note: { text: n.text, box, size, color: n.color ?? NOTE_DEFAULTS.color, align: n.align ?? NOTE_DEFAULTS.align } };
+        }
         case 'applyTemplate': {
           const t = templates.get(cmd.template);
           if (!t) return fail(`없는 틀입니다: ${cmd.template}`);
@@ -197,7 +223,7 @@ export function runBatch(
         }
         case 'insertText': case 'updateText': case 'removeBlock': case 'moveBlock': case 'removePhoto': case 'setLayout':
         case 'setFocus': case 'textToTitle': case 'titleToText': case 'updateLabel': case 'removeLabel': case 'setTitleText':
-        case 'tidyBlock': case 'setZoom': case 'turnPhoto': case 'duplicateBlock':
+        case 'tidyBlock': case 'setZoom': case 'turnPhoto': case 'duplicateBlock': case 'updateNote': case 'removeNote': case 'setWidth':
           return 'blockId' in cmd ? { ...cmd, blockId: block(cmd.blockId) } : cmd;
         default: {
           const unreachable: never = cmd; // 새 명령은 여기서 풀지 정해야 한다

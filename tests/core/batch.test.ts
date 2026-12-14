@@ -3,6 +3,9 @@ import { indexAssets } from '../../src/core/assetIndex';
 import { BatchCommandSchema, BatchError, LABEL_DEFAULTS, TITLE_DEFAULTS, runBatch, type BatchCommand } from '../../src/core/batch';
 import { applyCommand, CommandError, type Command } from '../../src/core/commands';
 import type { AssetInfo } from '../../src/core/library';
+import { NOTE_DEFAULTS, NOTE_EMPTY, NOTE_ONLY_PHOTOS, NO_NOTE } from '../../src/core/notes';
+import { WIDTH_BAD, WIDTH_SAME } from '../../src/core/width';
+import { B as box, freeBundle, storyOf } from '../helpers/bundles';
 import { GOLF_ROUND, type Template } from '../../src/core/templates';
 import type { Story } from '../../src/core/types';
 
@@ -309,5 +312,80 @@ describe('runBatch', () => {
     ], assets, ids());
     expect(run).toThrow(BatchError);
     expect(base).toEqual(before);
+  });
+});
+
+describe('runBatch notes and width', () => {
+  const shapeAssets = indexAssets([info('a.jpg', 'photo', 4000, 3000, 0), info('b.jpg', 'photo', 3000, 4000, 0)]);
+  const attached = storyOf(freeBundle('p', { a: box(0, 0, 1200, 900), b: box(0, 900, 800, 1067) }));
+  const run = (s: Story, cmds: BatchCommand[]) => runBatch(s, cmds, shapeAssets, ids());
+  const spot = { x: 824, y: 924, w: 352, h: 1019 };
+
+  it('addNote without box finds the spot and fills the defaults', () => {
+    const r = run(attached, [{ type: 'addNote', blockId: 'p', note: { text: '설명' } }]);
+    const expected = applyCommand(attached, {
+      type: 'addNote', blockId: 'p', note: { text: '설명', box: spot, ...NOTE_DEFAULTS },
+    }, ids());
+    expect(r.story).toEqual(expected);
+    const p = r.story.blocks[0]!;
+    if (p.type !== 'photos') throw new Error('photos expected');
+    expect(p.notes).toHaveLength(1);
+    expect(p.notes![0]).toMatchObject({ text: '설명', size: 30, color: '#111111', align: 'left' });
+    expect(p.notes![0]!.box).toMatchObject({ x: 824, y: 924, w: 352 });
+  });
+
+  it('addNote keeps the given box and values', () => {
+    const note = { text: '가', box: { x: 10, y: 20, w: 300, h: 100 }, size: 40, color: '#FFFFFF', align: 'center' as const };
+    const r = run(attached, [{ type: 'addNote', blockId: 'p', note }]);
+    expect(r.story).toEqual(applyCommand(attached, { type: 'addNote', blockId: 'p', note }, ids()));
+  });
+
+  it('addNote works on a bundle made earlier in the batch with "#1"', () => {
+    const made = runBatch(storyOf(), [
+      { type: 'insertPhotos', at: 0, photos: ['a.jpg', 'b.jpg'] },
+      { type: 'addNote', blockId: '#1', note: { text: '설명' } },
+    ], shapeAssets, ids());
+    const b = made.story.blocks[0]!;
+    if (b.type !== 'photos') throw new Error('photos expected');
+    expect(b.notes).toHaveLength(1);
+    expect(made.story.version).toBe(4);
+  });
+
+  it('addNote on a text block is refused by the core', () => {
+    const s = run(attached, [{ type: 'insertText', at: 1, text: '글' }]).story;
+    const textId = s.blocks[1]!.id;
+    expect(() => run(s, [{ type: 'addNote', blockId: textId, note: { text: '설명' } }]))
+      .toThrow(`1번째 명령: ${NOTE_ONLY_PHOTOS}`);
+    expect(() => run(attached, [{ type: 'addNote', blockId: 'p', note: { text: '' } }]))
+      .toThrow(`1번째 명령: ${NOTE_EMPTY}`);
+  });
+
+  it('updateNote, removeNote and setWidth give the core result and the core refusals', () => {
+    const added = run(attached, [{ type: 'addNote', blockId: 'p', note: { text: '설명' } }]).story;
+    const p = added.blocks[0]!;
+    if (p.type !== 'photos') throw new Error('photos expected');
+    const noteId = p.notes![0]!.id;
+
+    const upd = run(added, [{ type: 'updateNote', blockId: 'p', noteId, patch: { text: '고침', size: 40 } }]);
+    expect(upd.story).toEqual(applyCommand(added, { type: 'updateNote', blockId: 'p', noteId, patch: { text: '고침', size: 40 } }, ids()));
+    const rem = run(added, [{ type: 'removeNote', blockId: 'p', noteId }]);
+    expect(rem.story).toEqual(applyCommand(added, { type: 'removeNote', blockId: 'p', noteId }, ids()));
+    expect(rem.story.version).toBe(attached.version);
+    const w = run(added, [{ type: 'setWidth', width: 800 }]);
+    expect(w.story).toEqual(applyCommand(added, { type: 'setWidth', width: 800 }, ids()));
+    expect(w.story.width).toBe(800);
+
+    expect(() => run(added, [{ type: 'updateNote', blockId: 'p', noteId: 'nope', patch: { text: 'x' } }]))
+      .toThrow(`1번째 명령: ${NO_NOTE}`);
+    expect(() => run(added, [{ type: 'removeNote', blockId: 'p', noteId: 'nope' }])).toThrow(`1번째 명령: ${NO_NOTE}`);
+    expect(() => run(added, [{ type: 'setWidth', width: 100 }])).toThrow(`1번째 명령: ${WIDTH_BAD}`);
+    expect(() => run(added, [{ type: 'setWidth', width: 1200 }])).toThrow(`1번째 명령: ${WIDTH_SAME}`);
+  });
+
+  it('schema accepts the new commands', () => {
+    expect(BatchCommandSchema.safeParse({ type: 'addNote', blockId: '#1', note: { text: 'a', align: 'center' } }).success).toBe(true);
+    expect(BatchCommandSchema.safeParse({ type: 'addNote', blockId: 'p', note: { text: 'a', align: 'right' } }).success).toBe(false);
+    expect(BatchCommandSchema.safeParse({ type: 'updateNote', blockId: 'p', noteId: 'n', patch: {} }).success).toBe(true);
+    expect(BatchCommandSchema.safeParse({ type: 'setWidth', width: 1000 }).success).toBe(true);
   });
 });

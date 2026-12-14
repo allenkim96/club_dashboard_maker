@@ -39,6 +39,7 @@ function blockLines(b: Block, i: number): string[] {
           `  사진 ${it.id}=${it.src.path}${titled('제목', it.title)}`,
           ...it.labels.map((l) => `    사진 위 글자 ${l.id}: ${quote(l.text)}`),
         ]),
+        ...(b.notes ?? []).map((n) => `  글 상자 ${n.id}: ${quote(n.text)}`),
       ];
     case 'sequence':
       return [`${head} · 영상 ${b.video.path}${titled('제목', b.title)}`, ...b.cuts.map((c) => `  컷 ${c.src.path}@${c.t}`)];
@@ -53,7 +54,7 @@ function blockLines(b: Block, i: number): string[] {
 
 export function storyText(story: Story): string {
   return [
-    `판(rev) ${story.rev} / 제목: ${story.title}`,
+    `판(rev) ${story.rev} / 폭 ${story.width}px / 제목: ${story.title}`,
     AT_RULE,
     `블록 ${story.blocks.length}개`,
     ...story.blocks.flatMap(blockLines),
