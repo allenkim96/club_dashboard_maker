@@ -886,3 +886,31 @@ describe('틀과 빈 자리', () => {
     expect(CommandSchema.parse({ type: 'fillBlank', blockId: 'x', photos: [ph(1)] })).toEqual({ type: 'fillBlank', blockId: 'x', photos: [ph(1)] });
   });
 });
+
+describe('storyFault: 글 상자', () => {
+  const note = (over: Record<string, unknown> = {}) => ({ id: 'n1', text: '글', box: B(0, 0, 300, 48), size: 30, color: '#111111', align: 'left', ...over });
+  const withNotes = (...notes: unknown[]) => {
+    const p = layoutBundle('auto', 1);
+    return storyOf({ ...p, notes } as PhotosBlock);
+  };
+  test('a right note is fine', () => expect(storyFault(withNotes(note()))).toBeNull());
+  test.each([
+    ['empty notes array', []],
+    ['duplicate ids', [note(), note()]],
+    ['blank text', [note({ text: ' \n' })]],
+    ['text too long', [note({ text: '가'.repeat(1001) })]],
+    ['size low', [note({ size: 19 })]],
+    ['size high', [note({ size: 81 })]],
+    ['fractional box', [note({ box: B(0.5, 0, 300, 48) })]],
+    ['narrow', [note({ box: B(0, 0, 119, 48) })]],
+    ['x < 0', [note({ box: B(-1, 0, 300, 48) })]],
+    ['past the right edge', [note({ box: B(1000, 0, 300, 48) })]],
+    ['y < 0', [note({ box: B(0, -1, 300, 48) })]],
+    ['too short', [note({ box: B(0, 0, 300, 47) })]],
+    ['bad align', [note({ align: 'right' })]],
+  ] as const)('%s is a fault', (_n, notes) => expect(storyFault(withNotes(...notes))).not.toBeNull());
+  test('a note id may equal a photo id', () => {
+    const p = layoutBundle('auto', 1);
+    expect(storyFault(storyOf({ ...p, notes: [note({ id: 'p1' })] } as PhotosBlock))).toBeNull();
+  });
+});

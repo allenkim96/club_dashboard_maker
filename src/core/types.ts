@@ -17,7 +17,10 @@ export const LAYOUT_KINDS = ['auto', 'row', 'column', 'bigTop', 'grid', 'half', 
 export type LayoutKind = (typeof LAYOUT_KINDS)[number];
 export const NEW_LAYOUTS: ReadonlySet<LayoutKind> = new Set<LayoutKind>(LAYOUT_KINDS.slice(6));
 export type TextBlock = { id: string; type: 'text'; paragraphs: string[] };
-export type PhotosBlock = { id: string; type: 'photos'; items: PhotoItem[]; layout: LayoutKind; title?: Overlay };
+export type NoteAlign = 'left' | 'center';
+/** 사진 묶음 안의 글 상자(여러 줄 설명). box는 묶음 폭 기준 px, size는 글자 크기(px). */
+export type Note = { id: string; text: string; box: Box; size: number; color: string; align: NoteAlign };
+export type PhotosBlock = { id: string; type: 'photos'; items: PhotoItem[]; layout: LayoutKind; title?: Overlay; notes?: Note[] };
 /** 영상에서 뽑은 컷 하나. src는 '등록/_도구/컷/<이름>', t는 영상 안의 시각(초, 소수 셋째 자리). */
 export type SequenceCut = { id: string; src: AssetRef; t: number };
 /** 한 영상의 컷 4~6개를 시각 순서로 틈 없이 한 줄에 놓는다. */
@@ -41,7 +44,7 @@ export type BlankBlock =
   | { id: string; type: 'blank'; want: 'photos'; layout: LayoutKind; hint: string; title?: Overlay }
   | { id: string; type: 'blank'; want: 'sequence'; hint: string; title?: Overlay };
 export type Block = TextBlock | PhotosBlock | SequenceBlock | GifBlock | LogoBlock | BlankBlock;
-export type Story = { version: 1 | 2 | 3; rev: number; title: string; width: number; blocks: Block[]; exports: string[] };
+export type Story = { version: 1 | 2 | 3 | 4; rev: number; title: string; width: number; blocks: Block[]; exports: string[] };
 
 /** 빈 자리 안내(hint)의 글자 수 한도. */
 export const HINT_MAX = 40;
@@ -55,6 +58,9 @@ const LabelSchema = z.object({
   rotate: z.number(), color: z.string(), size: z.number(),
 });
 const BoxSchema = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
+const NoteSchema = z.object({
+  id: z.string(), text: z.string(), box: BoxSchema, size: z.number(), color: z.string(), align: z.enum(['left', 'center']),
+});
 const PhotoItemSchema = z.object({
   id: z.string(),
   src: AssetRefSchema,
@@ -73,6 +79,7 @@ const BlockSchema = z.discriminatedUnion('type', [
     items: z.array(PhotoItemSchema),
     layout: z.enum(LAYOUT_KINDS),
     title: OverlaySchema.optional(),
+    notes: z.array(NoteSchema).optional(),
   }),
   z.object({
     id: z.string(),
@@ -104,7 +111,7 @@ const BlockSchema = z.discriminatedUnion('type', [
 ]);
 
 export const StorySchema: z.ZodType<Story> = z.object({
-  version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
   rev: z.number().int(),
   title: z.string(),
   width: z.number().positive(),
@@ -113,11 +120,12 @@ export const StorySchema: z.ZodType<Story> = z.object({
 });
 
 /**
- * 문서 버전(설계 5.5): 빈 자리, 사진이 5장 이상인 묶음, 새 8종 배치(NEW_LAYOUTS)의 묶음 가운데 하나라도 있으면 3
+ * 문서 버전(설계 5.5): 어느 사진 묶음에든 글 상자가 있으면 4(맨 먼저 본다). 그 밖에는 빈 자리, 사진이 5장 이상인 묶음, 새 8종 배치(NEW_LAYOUTS)의 묶음 가운데 하나라도 있으면 3
  * (4단계 전의 도구는 열지 않는다. 새 8종 배치의 빈 자리도 빈 자리라서 3이다).
  * 그 밖에는 어느 사진 묶음의 어느 사진에든 box, zoom, turn 가운데 하나라도 있으면 2, 아니면 1
  */
-export function docVersion(story: Story): 1 | 2 | 3 {
+export function docVersion(story: Story): 1 | 2 | 3 | 4 {
+  if (story.blocks.some((b) => b.type === 'photos' && b.notes !== undefined && b.notes.length > 0)) return 4;
   if (story.blocks.some((b) => b.type === 'blank')) return 3;
   const photos = story.blocks.filter((b): b is PhotosBlock => b.type === 'photos');
   if (photos.some((b) => b.items.length >= 5 || NEW_LAYOUTS.has(b.layout))) return 3;

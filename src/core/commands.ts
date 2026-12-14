@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { groupPhotos, type PhotoInput } from './arrange';
 import { effectiveKind } from './layout';
 import { faceCard, floatingOf, looksOf } from './looks';
+import { lineHeight, NOTE_MIN_W, NOTE_SIZE, noteTextProblem } from './notes';
 import { expandTemplate, TemplateBlocksSchema, type TemplateBlock } from './templates';
 import { bundleBottom, bundleBoxes, cleanZoom, fitBox, heightLimit, hits, isFree, orderAfter, placeBelow, readingOrder, repairBoxes, round4, safeAspect, sameBox, swapChangesOrder, tidyBoxes, turnedAspect, turnedBox } from './place';
 import {
@@ -351,7 +352,7 @@ function normalizeBundle(block: PhotosBlock, width: number): void {
  * 묶음 높이는 보지 않는다(얼린 템플릿은 20000을 넘을 수 있다).
  */
 export function storyFault(story: Story): string | null {
-  const ids = { block: new Set<string>(), item: new Set<string>(), label: new Set<string>() };
+  const ids = { block: new Set<string>(), item: new Set<string>(), label: new Set<string>(), note: new Set<string>() };
   const fresh = (kind: keyof typeof ids, id: string) => {
     if (ids[kind].has(id)) return false;
     ids[kind].add(id);
@@ -373,6 +374,18 @@ export function storyFault(story: Story): string | null {
           for (const l of it.labels) {
             if (!fresh('label', l.id)) return `글자 id가 겹칩니다: ${l.id}`;
             if (!inside(l.x, 0, 1) || !inside(l.y, 0, 1) || !inside(l.rotate, -45, 45) || !inside(l.size, MIN_SIZE, MAX_SIZE)) return '사진 위 글자';
+          }
+        }
+        if (b.notes !== undefined) {
+          if (b.notes.length === 0) return '글 상자';
+          for (const n of b.notes) {
+            if (!fresh('note', n.id)) return `글 상자 id가 겹칩니다: ${n.id}`;
+            if (noteTextProblem(n.text) !== null) return '글 상자 글';
+            if (!inside(n.size, NOTE_SIZE.min, NOTE_SIZE.max)) return '글 상자 크기';
+            if (n.align !== 'left' && n.align !== 'center') return '글 상자 정렬';
+            const { x, y, w, h } = n.box;
+            if (![x, y, w, h].every(Number.isInteger)) return '글 상자 자리';
+            if (w < NOTE_MIN_W || x < 0 || x + w > story.width || y < 0 || h < lineHeight(n.size)) return '글 상자 자리';
           }
         }
         if (b.items.some((it) => it.box !== undefined)) {

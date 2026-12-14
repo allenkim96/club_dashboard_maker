@@ -183,7 +183,7 @@ describe('activities', () => {
     const { c, app, base } = await setup();
     const file = path.join(c.roots.activityDir, '등록', '_도구', 'story.json');
     await fs.mkdir(path.dirname(file), { recursive: true });
-    const raw = JSON.stringify({ version: 4, rev: 9, title: 't', width: 1200, blocks: [], exports: [] });
+    const raw = JSON.stringify({ version: 5, rev: 9, title: 't', width: 1200, blocks: [], exports: [] });
     await fs.writeFile(file, raw);
     const sentence = '이 문서는 더 새로운 도구로 만든 것입니다. 도구를 업데이트한 뒤 다시 여세요.';
     const story = await app.inject({ url: `${base}/story` });

@@ -42,7 +42,7 @@ test('a photo may carry box, zoom and turn, and they survive parsing', () => {
   expect(bad({ turn: 45 })).toBe(false);
   expect(bad({ box: { x: 'a', y: 0, w: 1, h: 1 } })).toBe(false);
   expect(StorySchema.safeParse({ ...story, version: 3 }).success).toBe(true);
-  expect(StorySchema.safeParse({ ...story, version: 4 }).success).toBe(false);
+  expect(StorySchema.safeParse({ ...story, version: 5 }).success).toBe(false);
 });
 
 test('docVersion is 2 when any photo has box, zoom or turn, else 1', () => {
@@ -94,4 +94,20 @@ test('옛 문서는 1·2 그대로', () => {
       expect(docVersion(bundleOf(kind, n, { zoom: 2 })), `${kind} ${n} zoom`).toBe(2);
     }
   }
+});
+
+test('docVersion: a note box makes version 4, and removing it restores the old version', () => {
+  const note = { id: 'n1', text: '글', box: { x: 0, y: 0, w: 300, h: 48 }, size: 30, color: '#111111', align: 'left' as const };
+  const item = (id: string) => ({ id, src: { root: 'activity' as const, path: `${id}.jpg` }, focus: { x: 0.5, y: 0.5 }, labels: [] });
+  const withNote: Story = {
+    ...emptyStory('t'),
+    blocks: [
+      { id: 'b', type: 'blank', want: 'photos', layout: 'auto', hint: '' },
+      { id: 'p', type: 'photos', layout: 'auto', items: ['a', 'b', 'c', 'd', 'e'].map(item), notes: [note] },
+    ],
+  };
+  expect(docVersion(withNote)).toBe(4);
+  expect(StorySchema.parse({ ...withNote, version: 4 })).toBeTruthy();
+  const bare: Story = { ...withNote, blocks: [withNote.blocks[0]!, { ...(withNote.blocks[1] as object), notes: undefined } as Story['blocks'][number]] };
+  expect(docVersion(bare)).toBe(3);
 });
