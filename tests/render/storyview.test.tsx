@@ -636,4 +636,48 @@ describe('빈 자리', () => {
     expect(z.querySelector('.blank-title')).toBeNull();
     expect((d.querySelector('section[data-block-id="p"] .blank-box') as HTMLElement).style.height).toBe('180px');
   });
+
+  test('글 상자가 있는 묶음: has-notes, 받침 높이, 사진 뒤 제목 앞에 글 상자, 흰 글씨만 그림자', () => {
+    const infos = [info('a.jpg', 500, 1000)];
+    const notes = [
+      { id: 'n1', text: '첫째 글', box: { x: 10, y: 20, w: 300, h: 60 }, size: 30, color: '#111111', align: 'left' as const },
+      { id: 'n2', text: '둘째 글', box: { x: 40, y: 500, w: 400, h: 100 }, size: 40, color: '#ffffff', align: 'center' as const },
+    ];
+    const story = storyOf([{
+      id: 'b1', type: 'photos', layout: 'row', items: [item('i1', 'a.jpg')], notes,
+      title: { text: '제목', color: 'auto', size: 34 },
+    }]);
+    const d = view(story, ctxOf(infos));
+    const photos = d.querySelector('section[data-block-id="b1"] .photos') as HTMLElement;
+    expect(photos.className).toBe('photos has-notes');
+    expect(photos.style.width).toBe('1200px');
+    expect(photos.style.height).toBe('');
+    const kids = [...photos.children] as HTMLElement[];
+    expect(kids.map(k => k.tagName.toLowerCase() + '.' + k.className)).toEqual(['div.photos-base', 'figure.', 'div.note', 'div.note', 'div.title']);
+    expect(kids[0].style.height).toBe(`${computeLayout([0.5], 'row', 1200).height}px`);
+    const [n1, n2] = [kids[2], kids[3]];
+    expect([n1.getAttribute('data-note-id'), n2.getAttribute('data-note-id')]).toEqual(['n1', 'n2']);
+    expect(n1.textContent).toBe('첫째 글');
+    expect([n1.style.marginLeft, n1.style.marginTop, n1.style.width, n1.style.minHeight, n1.style.fontSize, n1.style.color, n1.style.textAlign])
+      .toEqual(['10px', '20px', '300px', '60px', '30px', 'rgb(17, 17, 17)', 'left']);
+    expect([n2.style.marginLeft, n2.style.marginTop, n2.style.width, n2.style.minHeight, n2.style.fontSize, n2.style.color, n2.style.textAlign])
+      .toEqual(['40px', '500px', '400px', '100px', '40px', 'rgb(255, 255, 255)', 'center']);
+    expect(n1.style.textShadow).toBe('');
+    expect(n2.style.textShadow).not.toBe('');
+  });
+
+  test('글 상자가 없는 묶음은 has-notes도 받침도 없고 높이는 그대로', () => {
+    const infos = [info('a.jpg', 500, 1000)];
+    const story = storyOf([
+      { id: 'b1', type: 'photos', layout: 'row', items: [item('i1', 'a.jpg')] },
+      { id: 'b2', type: 'photos', layout: 'row', items: [item('i1', 'a.jpg')], notes: [] },
+    ]);
+    const d = view(story, ctxOf(infos));
+    for (const id of ['b1', 'b2']) {
+      const photos = d.querySelector(`section[data-block-id="${id}"] .photos`) as HTMLElement;
+      expect(photos.className).toBe('photos');
+      expect(photos.querySelector('.photos-base')).toBeNull();
+      expect(photos.style.height).toBe(`${computeLayout([0.5], 'row', 1200).height}px`);
+    }
+  });
 });

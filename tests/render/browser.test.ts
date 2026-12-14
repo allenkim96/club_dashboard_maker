@@ -6,8 +6,9 @@ import { chromium, type Browser, type Page } from 'playwright-core';
 import sharp from 'sharp';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import type { AssetInfo } from '../../src/core/library';
-import type { Block, Box, Label, PhotoItem, Story } from '../../src/core/types';
+import type { Block, Box, Label, PhotoItem, PhotosBlock, Story } from '../../src/core/types';
 import { renderStoryHtml } from '../../src/render/html';
+import { noteNeed } from '../../src/core/notes';
 import { B, bundle, freeBundle, photoItem } from '../helpers/bundles';
 import { assetKey, type RenderCtx } from '../../src/render/StoryView';
 
@@ -210,4 +211,24 @@ test.each([90, 180, 270] as const)('a photo turned %i leaves no grey at the insi
     await page.close();
     page = shared;
   }
+}, 30_000);
+
+test('a long unbroken note grows its bundle and wraps inside the note box', async () => {
+  const text = '가'.repeat(60);
+  const block: PhotosBlock = {
+    ...freeBundle('p', { a: B(0, 0, 400, 400) }),
+    notes: [{ id: 'n1', text, box: { x: 0, y: 300, w: 300, h: 48 }, size: 30, color: '#111111', align: 'left' }],
+  };
+  await show([block]);
+  const got = await page.evaluate(() => {
+    const note = document.querySelector<HTMLElement>('.note[data-note-id="n1"]')!;
+    const photos = document.querySelector<HTMLElement>('.photos')!;
+    const base = document.querySelector<HTMLElement>('.photos-base')!;
+    return { h: note.offsetHeight, scrollW: note.scrollWidth, clientW: note.clientWidth, photosH: photos.offsetHeight, baseH: base.offsetHeight };
+  });
+  expect(got.baseH).toBe(400);
+  expect(got.h).toBeGreaterThanOrEqual(240);
+  expect(got.photosH).toBeGreaterThanOrEqual(300 + got.h);
+  expect(got.scrollW).toBeLessThanOrEqual(got.clientW);
+  expect(noteNeed(text, 30, 300)).toBeGreaterThanOrEqual(got.h);
 }, 30_000);

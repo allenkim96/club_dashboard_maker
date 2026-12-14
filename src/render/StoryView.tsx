@@ -6,7 +6,7 @@ import { blankName } from '../core/placeholders';
 import { scaled } from '../core/shapes';
 import { assetAspect, assetKey } from '../core/assetIndex';
 import type { AssetInfo } from '../core/library';
-import type { AssetRef, BlankBlock, Block, GifBlock, Label, Overlay, PhotoItem, PhotosBlock, SequenceBlock, Story, Turn } from '../core/types';
+import type { AssetRef, BlankBlock, Block, GifBlock, Label, Note, Overlay, PhotoItem, PhotosBlock, SequenceBlock, Story, Turn } from '../core/types';
 
 export type RenderCtx = {
   assets: Map<string, AssetInfo>; // key = `${root}:${path}`
@@ -179,6 +179,28 @@ function FigureView({ item, rect, look, width, ctx }: { item: PhotoItem; rect: R
   );
 }
 
+/** 글 상자(설계 6장): 받침과 같은 칸에 놓고 margin으로 자리를 잡아, 글이 길면 묶음이 늘어난다. */
+function NoteView({ note }: { note: Note }) {
+  return (
+    <div
+      className="note"
+      data-note-id={note.id}
+      style={{
+        marginLeft: px(note.box.x),
+        marginTop: px(note.box.y),
+        width: px(note.box.w),
+        minHeight: px(note.box.h),
+        fontSize: px(note.size),
+        color: note.color,
+        textAlign: note.align,
+        ...(note.color.toUpperCase() === LIGHT_TEXT ? { textShadow: DARK_SHADOW } : {}),
+      }}
+    >
+      {note.text}
+    </div>
+  );
+}
+
 function PhotosView({ block, width, ctx }: { block: PhotosBlock; width: number; ctx: RenderCtx }) {
   const layout = bundleGeometry(block, block.items.map((i) => assetAspect(i.src, ctx.assets)), width);
   const free = isFree(block);
@@ -194,10 +216,14 @@ function PhotosView({ block, width, ctx }: { block: PhotosBlock; width: number; 
   const floating = floatingOf(block);
   // 그리는 차례: 떠 있지 않은 사진 먼저, 떠 있는 사진 나중(둘 다 items 차례). 나중에 그린 사진이 위에 온다.
   const order = [...block.items.keys()].sort((a, b) => Number(floating[a]) - Number(floating[b]) || a - b);
+  const notes = block.notes ?? [];
+  const hasNotes = notes.length > 0;
   return (
     <section data-block-id={block.id} data-block-type="photos">
-      <div className="photos" style={{ width: px(width), height: px(layout.height) }}>
+      <div className={hasNotes ? 'photos has-notes' : 'photos'} style={hasNotes ? { width: px(width) } : { width: px(width), height: px(layout.height) }}>
+        {hasNotes && <div className="photos-base" style={{ height: px(layout.height) }} />}
         {order.map((i) => <FigureView key={block.items[i]!.id} item={block.items[i]!} rect={layout.rects[i]!} look={looks[i]!} width={width} ctx={ctx} />)}
+        {notes.map((n) => <NoteView key={n.id} note={n} />)}
         {title && (
           <div className="title" style={overlayStyle(title, resolveTitleColor(title.color, topLumas), width - 2 * TITLE_MARGIN)}>
             {title.text}
