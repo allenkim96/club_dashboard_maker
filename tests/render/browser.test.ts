@@ -232,3 +232,24 @@ test('a long unbroken note grows its bundle and wraps inside the note box', asyn
   expect(got.scrollW).toBeLessThanOrEqual(got.clientW);
   expect(noteNeed(text, 30, 300)).toBeGreaterThanOrEqual(got.h);
 }, 30_000);
+
+test('noteNeed is never below the drawn height of spaced Korean prose and capital Latin words, and at most two lines above', async () => {
+  // keep-all이라 한글도 띄어쓰기에서만 줄이 바뀌어 줄 끝이 빈다. 굵은 라틴 대문자는 0.6em보다 넓다(최종 검토, 2026-12-15)
+  const texts = {
+    ko: '오늘은 동아리 친구들과 함께 북한산에 올랐습니다. 날씨가 맑아서 멀리까지 잘 보였어요. 정상에서 먹은 김밥이 정말 맛있었습니다. 다음에도 꼭 다시 오고 싶어요.',
+    caps: 'THE BIG CLUB HIKE MOUNTAIN SUMMIT PHOTO DAY WITH FRIENDS AND WONDERFUL VIEWS',
+  };
+  const cases = Object.entries(texts).flatMap(([name, text]) =>
+    ([[30, 352], [30, 240], [40, 300], [30, 150]] as const).map(([size, w]) => ({ id: `${name}-${size}-${w}`, text, size, w })));
+  const block: PhotosBlock = {
+    ...freeBundle('p', { a: B(0, 0, 400, 400) }),
+    notes: cases.map((c) => ({ id: c.id, text: c.text, box: B(0, 0, c.w, 1), size: c.size, color: '#111111', align: 'left' })),
+  };
+  await show([block]);
+  const drawn = await page.evaluate((ids) => ids.map((id) => document.querySelector<HTMLElement>(`.note[data-note-id="${id}"]`)!.offsetHeight), cases.map((c) => c.id));
+  const got = cases.map((c, i) => ({ id: c.id, drawn: drawn[i]!, need: noteNeed(c.text, c.size, c.w), line: Math.ceil(c.size * 1.6) }));
+  for (const g of got) {
+    expect(g.need, JSON.stringify(g)).toBeGreaterThanOrEqual(g.drawn);
+    expect(g.need, JSON.stringify(g)).toBeLessThanOrEqual(g.drawn + 2 * g.line);
+  }
+}, 30_000);

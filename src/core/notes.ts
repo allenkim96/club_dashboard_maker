@@ -24,21 +24,59 @@ export const NOTE_SPOT_MIN = { w: 240, h: 120 } as const;
 /** 한 줄 높이(px). */
 export const lineHeight = (size: number): number => Math.ceil(size * NOTE_LINE);
 
-const WIDE = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\uFF00-\uFFEF\p{Extended_Pictographic}]/u;
+const PICTO = /\p{Extended_Pictographic}/u;
+const WIDE = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\uFF00-\uFFEF]/u;
 
-/** 한 글자의 폭(em): 한글·한자·전각·그림 문자 1.0, 띄어쓰기 0.35, 나머지 0.6. */
-const emOf = (ch: string): number => (ch === ' ' ? 0.35 : WIDE.test(ch) ? 1 : 0.6);
+/**
+ * 한 글자의 폭(em, 글 상자 설계 5장). 이야기 글꼴(굵게)을 Chrome에서 잰 폭보다 작지 않게 잡았다: 한글·한자·가나·전각 1.0(잰 값 1.0),
+ * 그림 문자 1.4(1.37), M W m w @ % &(0.79~1.01)와 그 밖의 ASCII 밖 글자(기호·따옴표, 대개 1.03 이하) 1.05, 라틴 대문자·숫자 0.75(0.31~0.96,
+ * 평균 0.64), 띄어쓰기 0.36(0.352), 나머지 ASCII 0.6(소문자 평균 0.54).
+ */
+function emOf(ch: string): number {
+  if (ch === ' ') return 0.36;
+  if (PICTO.test(ch)) return 1.4;
+  if (WIDE.test(ch)) return 1;
+  if (ch > '\u007F' || /[MWmw@%&]/.test(ch)) return 1.05;
+  if (/[A-Z0-9]/.test(ch)) return 0.75;
+  return 0.6;
+}
 
-/** 폭 w(px)인 상자에 글을 다 담는 데 드는 높이(px). 줄마다 폭을 어림해 w에서 줄이 바뀐다고 본다. */
+/**
+ * 폭 w(px)인 상자에 글을 다 담는 데 드는 높이(px, 글 상자 설계 5장). 그리기처럼(`word-break: keep-all`, `overflow-wrap: anywhere`)
+ * 줄(\n)마다 띄어쓰기로 나뉜 낱말을 앞에서부터 한 줄에 들어가는 만큼 채운다: 낱말 사이의 띄어쓰기도 폭을 차지하고, 들어가지 않는 낱말은
+ * 다음 줄에서 시작한다(줄 끝의 띄어쓰기는 매달려 줄을 늘리지 않는다). 한 줄보다 긴 낱말은 글자 단위로 끊는다. 빈 줄도 한 줄이다.
+ */
 export function noteNeed(text: string, size: number, w: number): number {
-  const lines = text.replace(/\r\n/g, '\n').split('\n');
-  let count = 0;
-  for (const line of lines) {
-    let em = 0;
-    for (const ch of line) em += emOf(ch);
-    count += Math.max(1, Math.ceil((em * size) / w));
+  const space = emOf(' ') * size;
+  let rows = 0;
+  for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
+    rows += 1;
+    let x = 0; // 지금 줄에 찬 폭(px)
+    for (const [i, word] of line.split(' ').entries()) {
+      const chars = [...word].map((ch) => emOf(ch) * size);
+      const ww = chars.reduce((a, b) => a + b, 0);
+      if (i > 0) {
+        if (x + space + ww <= w) {
+          x += space + ww;
+          continue;
+        }
+        if (ww === 0) {
+          x = w; // 겹친 띄어쓰기는 줄 끝에 매달리고, 다음 낱말은 다음 줄에서 시작한다
+          continue;
+        }
+        rows += 1;
+        x = 0;
+      }
+      for (const cw of chars) {
+        if (x > 0 && x + cw > w) {
+          rows += 1;
+          x = 0;
+        }
+        x += cw;
+      }
+    }
   }
-  return count * lineHeight(size);
+  return rows * lineHeight(size);
 }
 
 /** 글이 글 상자에 들어갈 수 없는 까닭(공백뿐이거나 너무 긴 글), 바르면 null. */

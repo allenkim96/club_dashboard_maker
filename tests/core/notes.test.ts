@@ -8,13 +8,31 @@ import { B, freeBundle, layoutBundle } from '../helpers/bundles';
 test('noteNeed: 한 줄, 띄어쓰기 없는 긴 한글, 섞인 글, 빈 줄', () => {
   expect(noteNeed('가나다', 30, 300)).toBe(48);
   expect(noteNeed('가'.repeat(40), 30, 300)).toBe(192); // 40em×30 = 1200px → 4줄
-  expect(noteNeed('a b', 30, 300)).toBe(48); // 0.6 + 0.35 + 0.6 em
+  expect(noteNeed('a b', 30, 300)).toBe(48); // 0.6 + 0.36 + 0.6 em
   expect(noteNeed('첫 줄\n\n셋째', 30, 300)).toBe(144); // 빈 줄도 한 줄
   expect(noteNeed('첫 줄\r\n둘째', 30, 300)).toBe(96);
 });
-test('noteNeed: 그림 문자와 전각은 한 글자 폭', () => {
-  expect(noteNeed('😀'.repeat(11), 30, 300)).toBe(96); // 330px → 2줄
+test('noteNeed: 전각은 한 글자 폭, 그림 문자는 1.4em', () => {
+  expect(noteNeed('😀'.repeat(11), 30, 300)).toBe(96); // 한 줄에 7개(294px) → 2줄
+  expect(noteNeed('😀'.repeat(8), 30, 300)).toBe(96); // 8 × 42 = 336px → 2줄
   expect(noteNeed('ＡＢ'.repeat(5), 30, 300)).toBe(48); // 300px → 1줄
+});
+test('noteNeed: 낱말(띄어쓰기로 나뉜 것) 단위로 줄을 채운다', () => {
+  // 세 글자 낱말(90px)은 폭 150에 하나씩 든다: 90 + 띄어쓰기 10.8 + 90 > 150
+  expect(noteNeed('가나다 라마바 사아자', 30, 150)).toBe(144);
+  expect(noteNeed('가나다 라마바 사아자', 30, 200)).toBe(96); // 90 + 10.8 + 90 = 190.8 ≤ 200
+  // 줄에 들어가지 않는 긴 낱말은 다음 줄에서 시작해 글자 단위로 끊긴다(가 / 나×10 / 나×2)
+  expect(noteNeed(`가 ${'나'.repeat(12)}`, 30, 300)).toBe(144);
+  // 줄 끝의 띄어쓰기는 줄을 늘리지 않고, 줄 앞의 띄어쓰기는 폭을 차지한다
+  expect(noteNeed(`${'가'.repeat(10)} `, 30, 300)).toBe(48);
+  expect(noteNeed(`   ${'가'.repeat(9)}`, 30, 300)).toBe(96); // 3 × 10.8 + 270 > 300
+});
+test('noteNeed: 라틴 대문자·숫자 0.75em, M W m w @ % &와 ASCII 밖의 기호 1.05em', () => {
+  expect(noteNeed('ABCDEFGHIJ', 30, 200)).toBe(96); // 10 × 22.5 = 225px → 2줄
+  expect(noteNeed('1234567890', 30, 200)).toBe(96);
+  expect(noteNeed('abcdefghij', 30, 200)).toBe(48); // 10 × 18 = 180px
+  expect(noteNeed('mmmmmmm', 30, 200)).toBe(96); // 7 × 31.5 = 220.5px
+  expect(noteNeed('★★★★★★★', 30, 200)).toBe(96);
 });
 test('fitNote: 크기·폭·자리를 다듬고 h는 글을 다 담는다', () => {
   const n = fitNote({ text: '가'.repeat(40), box: B(1150.4, -5, 50, 10), size: 99, color: '#111111', align: 'left' }, 1200);
