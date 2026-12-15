@@ -416,10 +416,24 @@ it('read_story lists text boxes after the photo lines and the guide mentions not
   const story = await getStory(c);
   const block = story.blocks[1]!;
   if (block.type !== 'photos') throw new Error('photos expected');
-  const noteId = block.notes![0]!.id;
+  const { id: noteId, box } = block.notes![0]!;
   const r = await call(c, 'read_story', { folder: c.folder });
   expect(r.text).toMatch(new RegExp(`/ 폭 ${story.width}px / 제목: `));
-  expect(r.text).toMatch(new RegExp(`IMG 0002\\.JPG\\n {2}글 상자 ${noteId}: "첫 줄\\\\n둘째 줄"(\\n|$)`));
+  // Claude가 글 상자를 옮기고 고칠 수 있게 자리·크기·글씨도 보인다(최종 검토)
+  const line = `  글 상자 ${noteId}: "첫 줄\\n둘째 줄" · 자리 ${box.x},${box.y} 크기 ${box.w}×${box.h} · 글자 30px 검정 왼쪽`;
+  expect(r.text.split('\n')).toContain(line);
+  expect(r.text).toContain(`IMG 0002.JPG\n${line}`);
+
+  const styled = await call(c, 'edit_story', {
+    folder: c.folder, label: '글 상자 글씨', rev: revIn(added.text), continue: true,
+    commands: [{ type: 'updateNote', blockId: photos, noteId, patch: { size: 44, color: '#123456', align: 'center' } }],
+  });
+  expect(styled.isError, styled.text).toBe(false);
+  const after = (await getStory(c)).blocks[1]!;
+  if (after.type !== 'photos') throw new Error('photos expected');
+  const b2 = after.notes![0]!.box;
+  const again = await call(c, 'read_story', { folder: c.folder });
+  expect(again.text.split('\n')).toContain(`  글 상자 ${noteId}: "첫 줄\\n둘째 줄" · 자리 ${b2.x},${b2.y} 크기 ${b2.w}×${b2.h} · 글자 44px #123456 가운데`);
   expect(INSTRUCTIONS).toContain('사진 옆 빈 곳의 설명은 글 상자로 둔다(addNote, box를 빼면 빈 곳을 찾아 놓는다). 묶음 위·아래의 긴 글은 글 블록(insertText).');
   expect(INSTRUCTIONS).toContain('폭은 바꾸지 않는다. 사용자가 원할 때만 setWidth(600~2000).');
 });

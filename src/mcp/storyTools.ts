@@ -2,10 +2,11 @@ import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { BATCH_LIMIT, BatchCommandSchema } from '../core/batch';
 import { LAYOUT_NAMES } from '../core/layout';
+import { NOTE_COLORS } from '../core/notes';
 import { isFree } from '../core/place';
 import { blankLine, blankSentence, placeholderSentence, type Blank, type Placeholder } from '../core/placeholders';
 import { PREVIEW } from '../core/sheet';
-import type { Block, Overlay, Story } from '../core/types';
+import type { Block, Note, Overlay, Story } from '../core/types';
 import { FolderId, text, type AssetToolDeps, type ToolResult } from './assetTools';
 
 export type StoryToolDeps = Pick<AssetToolDeps, 'tool' | 'guard'>;
@@ -26,6 +27,13 @@ const enc = encodeURIComponent;
 const quote = (s: string) => JSON.stringify(s);
 const titled = (label: string, t: Overlay | undefined) => (t ? ` · ${label}: ${quote(t.text)}` : '');
 
+/** 글 상자 한 줄: Claude가 옮기고 고칠 수 있게 자리·크기(묶음 안 px)와 글씨를 함께 보인다. 색은 화면의 이름(검정·흰색·주황), 그 밖은 값. */
+function noteLine(n: Note): string {
+  const color = NOTE_COLORS.find((c) => c.value === n.color.toUpperCase())?.name ?? n.color;
+  const { x, y, w, h } = n.box;
+  return `  글 상자 ${n.id}: ${quote(n.text)} · 자리 ${x},${y} 크기 ${w}×${h} · 글자 ${n.size}px ${color} ${n.align === 'center' ? '가운데' : '왼쪽'}`;
+}
+
 /** 블록 하나를 read_story의 줄들로 쓴다. 첫 줄은 `[i] id 종류`. */
 function blockLines(b: Block, i: number): string[] {
   const head = `[${i}] ${b.id} ${KIND[b.type]}`;
@@ -39,7 +47,7 @@ function blockLines(b: Block, i: number): string[] {
           `  사진 ${it.id}=${it.src.path}${titled('제목', it.title)}`,
           ...it.labels.map((l) => `    사진 위 글자 ${l.id}: ${quote(l.text)}`),
         ]),
-        ...(b.notes ?? []).map((n) => `  글 상자 ${n.id}: ${quote(n.text)}`),
+        ...(b.notes ?? []).map(noteLine),
       ];
     case 'sequence':
       return [`${head} · 영상 ${b.video.path}${titled('제목', b.title)}`, ...b.cuts.map((c) => `  컷 ${c.src.path}@${c.t}`)];
