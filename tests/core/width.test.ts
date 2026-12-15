@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { applyCommand, CommandError, CommandSchema } from '../../src/core/commands';
 import { commandLabel } from '../../src/core/labels';
-import { NOTE_MIN_W } from '../../src/core/notes';
+import { NOTE_MIN_W, noteNeed } from '../../src/core/notes';
 import { scaleEdges, WIDTH_BAD, WIDTH_CHOICES, WIDTH_RANGE, WIDTH_SAME } from '../../src/core/width';
 import type { Note, PhotosBlock, Story } from '../../src/core/types';
 import { B, bundle, boxesOf, freeBundle, ids, layoutBundle, photoItem, storyOf } from '../helpers/bundles';
@@ -37,10 +37,35 @@ describe('setWidth', () => {
     expect(s.width).toBe(1200);
   });
 
-  test('a note box is scaled then fitted at the new width', () => {
+  test('a note box is scaled; h is the text height at the new width plus the scaled slack', () => {
     const s = setWidth(storyOf(withNotes(freeBundle('p', { a: B(0, 0, 600, 400) }), note())), 600);
-    expect(notesOf(s)![0]!.box).toEqual({ x: 412, y: 462, w: 176, h: 510 });
+    // '맛있다'는 폭 352에서도 176에서도 한 줄(48). 남는 높이 1019 − 48 = 971의 반 485.5는 486, h = 48 + 486
+    expect(notesOf(s)![0]!.box).toEqual({ x: 412, y: 462, w: 176, h: 534 });
     expect(s.width).toBe(600);
+  });
+
+  test('a note keeps its height through width round trips (1200 -> 800 -> 1200, 1200 -> 600 -> 1200)', () => {
+    const text = '오늘은 동아리 친구들과 함께 북한산에 올랐습니다. 날씨가 맑아서 멀리까지 잘 보였어요. 정상에서 먹은 김밥이 정말 맛있었습니다. 다음에도 꼭 다시 오고 싶어요.';
+    const need352 = noteNeed(text, 30, 352);
+    for (const h of [need352, need352 + 216]) {
+      const start = storyOf(withNotes(freeBundle('p', { a: B(0, 0, 600, 400) }), note({ text, box: B(824, 924, 352, h) })));
+      const narrow = setWidth(start, 800);
+      const n800 = notesOf(narrow)![0]!.box;
+      expect(n800.h).toBe(noteNeed(text, 30, n800.w) + Math.round((h - need352) * (2 / 3)));
+      for (const back of [setWidth(narrow, 1200), setWidth(setWidth(start, 600), 1200)]) {
+        const box = notesOf(back)![0]!.box;
+        expect(box.w).toBe(352);
+        expect(Math.abs(box.h - h)).toBeLessThanOrEqual(2);
+      }
+    }
+  });
+
+  test('growing the width scales the slack up and lets the text take fewer rows', () => {
+    const text = '가나다 라마바 사아자 차카타 파하가 나다라 마바사'; // 폭 300에서 세 줄, 400에서 두 줄
+    const n = note({ text, box: B(120, 60, 300, noteNeed(text, 30, 300) + 90) });
+    const s = setWidth(storyOf(withNotes(freeBundle('p', { a: B(0, 0, 600, 400) }), n)), 1600);
+    expect(notesOf(s)![0]!.box).toEqual({ x: 160, y: 80, w: 400, h: noteNeed(text, 30, 400) + 120 });
+    expect(noteNeed(text, 30, 400)).toBeLessThan(noteNeed(text, 30, 300));
   });
 
   test('a note that gets too narrow widens to the minimum and stays inside', () => {

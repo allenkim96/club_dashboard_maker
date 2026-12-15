@@ -98,6 +98,18 @@ export function fitNote(note: Omit<Note, 'id'>, width: number): Omit<Note, 'id'>
   return { ...note, size, box: { x, y, w, h } };
 }
 
+/**
+ * 글이나 글씨나 폭이 바뀐 글 상자를 다시 맞춘다(글 상자 설계 7장, 부록 A2). next의 x·y·w·size는 fitNote처럼 다듬고(next.box.h는 보지 않는다),
+ * h는 새 글이 쓰는 높이(noteNeed)에 prev의 남는 높이(h − 그때 글이 쓰던 높이, 손으로 늘린 만큼)를 k배 해서 더한다. 그래서 글자 크기를
+ * 30→40→30으로 바꾸거나 폭을 줄였다가 되돌리면 h도 (반올림 안에서) 돌아온다. h를 통째로 k배 하면 좁아져 늘어난 글 높이까지 불어난다.
+ */
+export function refitNote(prev: Omit<Note, 'id'>, next: Omit<Note, 'id'>, width: number, k = 1): Omit<Note, 'id'> {
+  const fit = fitNote({ ...next, box: { ...next.box, h: 0 } }, width);
+  const slack = Math.max(0, prev.box.h - noteNeed(prev.text, prev.size, prev.box.w));
+  const h = Math.max(lineHeight(fit.size), noteNeed(fit.text, fit.size, fit.box.w) + Math.round(slack * k));
+  return { ...fit, box: { ...fit.box, h } };
+}
+
 /** 글 상자들의 y + h 가운데 가장 큰 값, 없으면 0. */
 export function notesBottom(block: PhotosBlock): number {
   return Math.max(0, ...(block.notes ?? []).map((n) => n.box.y + n.box.h));

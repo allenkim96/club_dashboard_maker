@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { groupPhotos, type PhotoInput } from './arrange';
 import { effectiveKind } from './layout';
 import { faceCard, floatingOf, looksOf } from './looks';
-import { fitNote, lineHeight, NO_NOTE, NOTE_MIN_W, NOTE_ONLY_PHOTOS, NOTE_SIZE, notesBottom, noteTextProblem } from './notes';
+import { fitNote, lineHeight, NO_NOTE, NOTE_MIN_W, NOTE_ONLY_PHOTOS, NOTE_SIZE, notesBottom, noteTextProblem, refitNote } from './notes';
 import { scaleEdges, WIDTH_BAD, WIDTH_RANGE, WIDTH_SAME } from './width';
 import { expandTemplate, TemplateBlocksSchema, type TemplateBlock } from './templates';
 import { bundleBottom, bundleBoxes, cleanZoom, fitBox, heightLimit, hits, isFree, orderAfter, placeBelow, readingOrder, repairBoxes, round4, safeAspect, sameBox, swapChangesOrder, tidyBoxes, turnedAspect, turnedBox } from './place';
@@ -71,7 +71,10 @@ export type Command =
   | { type: 'fillBlank'; blockId: string; photos?: PhotoInput[]; sequence?: { video: AssetRef; cuts: CutInput[] } }
   /** 사진 묶음에 글 상자를 새 id로 끝에 더한다(글 상자 설계 7장). 받기 전에 fitNote로 다듬는다. */
   | { type: 'addNote'; blockId: string; note: Omit<Note, 'id'> }
-  /** 고칠 것만 바꾼다(box는 통째로). 그 뒤 addNote와 같이 검사하고 다듬는다: 글·크기·폭이 바뀌면 h도 다시 맞는다. */
+  /**
+   * 고칠 것만 바꾼다(box는 통째로). 그 뒤 addNote와 같이 검사하고 다듬는다: box가 있으면 h는 max(받은 h, 최소 높이, 글 높이),
+   * 없으면(글·크기·색·정렬) 새 글 높이 + 지금의 남는 높이(refitNote).
+   */
   | { type: 'updateNote'; blockId: string; noteId: string; patch: Partial<Omit<Note, 'id'>> }
   /** 글 상자를 뺀다. 마지막 글 상자면 notes를 지운다. */
   | { type: 'removeNote'; blockId: string; noteId: string }
@@ -882,7 +885,9 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
     case 'updateNote': {
       const block = noteBundle(s, cmd.blockId);
       const old = findNote(block, cmd.noteId);
-      const note: Note = { id: old.id, ...acceptNote(block, { ...old, ...cmd.patch }, s.width) };
+      // box가 없는 고치기(글·크기·색·정렬)는 남는 높이를 지켜 h를 다시 맞춘다: 크기를 바꿨다 되돌리면 h도 돌아온다(글 상자 설계 7장)
+      const body = cmd.patch.box ? { ...old, ...cmd.patch } : refitNote(old, { ...old, ...cmd.patch }, s.width);
+      const note: Note = { id: old.id, ...acceptNote(block, body, s.width) };
       block.notes = block.notes!.map(n => (n === old ? note : n));
       break;
     }
@@ -905,7 +910,8 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
           for (const it of b.items) it.box = scaleEdges(it.box!, k);
           normalizeBundle(b, width);
         }
-        if (b.notes) b.notes = b.notes.map(n => ({ ...n, ...fitNote({ ...n, box: scaleEdges(n.box, k) }, width) }));
+        // 글 상자는 변을 k배 하고, h는 새 폭의 글 높이에 남는 높이의 k배를 더한다(부록 A2): 폭을 줄였다 되돌려도 h가 불어나지 않는다
+        if (b.notes) b.notes = b.notes.map(n => ({ id: n.id, ...refitNote(n, { ...n, box: scaleEdges(n.box, k) }, width, k) }));
       }
       s.width = width;
       break;

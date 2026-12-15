@@ -1003,6 +1003,35 @@ describe('글 상자', () => {
     fails(s, { type: 'updateNote', blockId: 'p', noteId: 'id1', patch: { text: '' } }, NOTE_EMPTY);
   });
 
+  test('box 없는 updateNote는 남는 높이(h − 글 높이)를 지켜 h를 다시 맞춘다: 크기 30→40→30이면 h가 돌아온다', () => {
+    const text20 = '가'.repeat(20);
+    const need = (size: number) => noteNeed(text20, size, 400);
+    const sized = (s: Story, size: number) => applyCommand(s, { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { size } }, ids());
+    // 남는 높이가 없는 글 상자: 커진 글 높이를 따라갔다가 그대로 돌아온다(전에는 h가 늘기만 했다)
+    const tight = storyOf(withNotes(layoutBundle('grid', 4), aNote('n1', B(40, 900, 400, need(30)), { text: text20 })));
+    const big = sized(tight, 40);
+    expect(notesOf(big)![0]!.box.h).toBe(need(40));
+    expect(notesOf(sized(big, 30))![0]!.box).toEqual(B(40, 900, 400, need(30)));
+    // 손으로 50px 늘린 글 상자: 그 50px이 따라다닌다
+    const roomy = storyOf(withNotes(layoutBundle('grid', 4), aNote('n1', B(40, 900, 400, need(30) + 50), { text: text20 })));
+    expect(notesOf(sized(roomy, 40))![0]!.box.h).toBe(need(40) + 50);
+    expect(notesOf(sized(sized(roomy, 40), 30))![0]!.box.h).toBe(need(30) + 50);
+    // 크기는 다듬은 값으로 잰다: 200은 80
+    expect(notesOf(sized(roomy, 200))![0]!).toMatchObject({ size: 80, box: B(40, 900, 400, noteNeed(text20, 80, 400) + 50) });
+  });
+
+  test('글만 고친 updateNote(Claude)가 글을 줄이면 h도 글 높이가 준 만큼 준다; box가 있으면 h는 지금처럼 받은 h 이상', () => {
+    const long = '가'.repeat(60);
+    const h = noteNeed(long, 30, 400) + 40;
+    const s = storyOf(withNotes(layoutBundle('grid', 4), aNote('n1', B(40, 900, 400, h), { text: long })));
+    const short = notesOf(applyCommand(s, { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { text: '가'.repeat(20) } }, ids()))![0]!;
+    expect(short.box.h).toBe(h - (noteNeed(long, 30, 400) - noteNeed('가'.repeat(20), 30, 400)));
+    expect(short.box.h).toBeLessThan(h);
+    // 화면의 글 고치기는 box를 함께 보낸다: 받은 h(지금 h)가 남는다
+    const withBox = notesOf(applyCommand(s, { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { text: '가'.repeat(20), box: B(40, 900, 400, h) } }, ids()))![0]!;
+    expect(withBox.box.h).toBe(h);
+  });
+
   test('아래 끝이 heightLimit을 넘으면 너무 긴 묶음', () => {
     expect(TOO_TALL).toBe('묶음이 너무 길어집니다. 사진을 다른 묶음으로 나누세요');
     const s = storyOf(withNotes(layoutBundle('grid', 4), aNote('n1', B(40, 824, 1120, 48))));
