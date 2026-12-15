@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { NOTE_TEXT_MAX } from '../../src/core/notes';
 import type { Note, Story } from '../../src/core/types';
 import { B, freeBundle, storyOf } from '../helpers/bundles';
 import { ctxOf, fakeLayout, photoAsset, renderPane } from '../helpers/weblayout';
@@ -74,6 +75,20 @@ describe('넣기', () => {
     ctrlEnter(entry);
     show(withNotes(note(), note({ id: 'n2', text: '둘째', box: B(40, 2015, 1120, 48) })));
     expect(onSelect.mock.calls).toEqual([[{ blockId: 'p', noteId: 'n2' }]]);
+  });
+
+  test('the note entry stops at NOTE_TEXT_MAX characters, so a refused addNote cannot throw the typed text away; the text block entry has no limit', () => {
+    renderPane(withNotes(note()), { blockId: 'p' }, ctx);
+    fireEvent.click(screen.getByRole('button', { name: '글 상자', hidden: true }));
+    expect((screen.getByRole('textbox', { name: '넣을 글' }) as HTMLTextAreaElement).maxLength).toBe(NOTE_TEXT_MAX);
+    fireEvent.keyDown(screen.getByRole('textbox', { name: '넣을 글' }), { key: 'Escape' });
+    fireEvent.doubleClick(noteEl());
+    expect((screen.getByRole('textbox', { name: '글 고치기' }) as HTMLTextAreaElement).maxLength).toBe(1000);
+    fireEvent.keyDown(screen.getByRole('textbox', { name: '글 고치기' }), { key: 'Escape' });
+    cleanup();
+    renderPane(storyOf(text), { blockId: 't1' }, ctx);
+    fireEvent.click(screen.getByRole('button', { name: '아래에 글 넣기', hidden: true }));
+    expect((screen.getByRole('textbox', { name: '넣을 글' }) as HTMLTextAreaElement).maxLength).toBe(-1);
   });
 
   test('only spaces, or Esc, send nothing', () => {

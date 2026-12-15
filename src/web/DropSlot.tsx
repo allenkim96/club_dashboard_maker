@@ -96,7 +96,8 @@ export type EntryLook = { size: number; align: NoteAlign; color: string };
  * 그 자리에서 여는 글 입력 칸. Enter는 줄바꿈, Ctrl+Enter나 바깥 누르기는 넣기, Escape는 취소.
  * 글씨는 저장될 이미지의 글 블록과 같은 모양을 축소 비율대로 쓴다. look이 있으면 저장될 글 상자와 같은 글씨다
  * (크기 × 축소 비율, 줄 높이 NOTE_LINE, 정렬, 색, 안쪽 여백 없음).
- * onCommit의 둘째 값은 입력 칸이 잰 글 높이(scrollHeight ÷ 축소 비율, 이야기 px)다.
+ * onCommit의 둘째 값은 입력 칸이 잰 글 높이(scrollHeight ÷ 축소 비율, 이야기 px)다. maxLength가 있으면 그보다 길게 쓸 수 없다
+ * (글 상자: 코어가 긴 글을 거절하면 쓴 글이 사라진다).
  */
 export function TextEntry(props: {
   initial: string;
@@ -104,6 +105,7 @@ export function TextEntry(props: {
   style?: CSSProperties;
   label: string;
   look?: EntryLook;
+  maxLength?: number;
   onCommit(text: string, contentHeight: number): void;
   onCancel(): void;
 }): React.JSX.Element {
@@ -162,6 +164,7 @@ export function TextEntry(props: {
       className={`entry${look ? ' is-note' : ''}${light ? ' is-light' : ''}`}
       aria-label={props.label}
       defaultValue={props.initial}
+      maxLength={props.maxLength}
       rows={1}
       style={{ ...lookStyle, ...props.style }}
       onInput={grow}

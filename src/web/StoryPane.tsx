@@ -5,7 +5,7 @@ import type { AssetInfo } from '../core/library';
 import { looksOf, pictureArea } from '../core/looks';
 import { bundleBottom, bundleBoxes, bundleGeometry, cleanZoom, cropNudge, cropZoom, guidesOn, heightLimit, isFree, moveStep, readingOrder, sameBox, snapMove, stuckReason, swapChangesOrder, zoomOf, type Guides } from '../core/place';
 import { pullEdges, resizeLead, resizeLimits, resizeStep, snapResize, type Handle } from '../core/place';
-import { bundleHeight, lineHeight, NOTE_DEFAULTS, notesBottom, noteSpot } from '../core/notes';
+import { bundleHeight, lineHeight, NOTE_DEFAULTS, NOTE_TEXT_MAX, notesBottom, noteSpot } from '../core/notes';
 import type { AssetRef, Block, GifBlock, Label, Note, PhotoItem, PhotosBlock, SequenceBlock, Story, Turn } from '../core/types';
 import { assetAspect, assetKey, StoryView, type RenderCtx } from '../render/StoryView';
 import { DRAG_TYPE, VIDEO_DRAG_TYPE } from './AssetPane';
@@ -2942,6 +2942,7 @@ export function StoryPane(props: {
               scale={s}
               label={noteEntry.note ? '글 고치기' : '넣을 글'}
               look={noteEntry.look}
+              maxLength={NOTE_TEXT_MAX}
               style={noteEntry.style}
               onCommit={(text, height) => commitNote(noteEntry.entry, text, height)}
               onCancel={() => setEntry(null)}
