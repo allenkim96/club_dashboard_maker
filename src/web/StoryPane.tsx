@@ -2505,11 +2505,14 @@ export function StoryPane(props: {
   const holder = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const [barAt, setBarAt] = useState<{ left: number; top: number; below: boolean } | null>(null);
+  /** 자리를 한 번이라도 잡아 준 띠 요소(.toolbar-anchor). 새로 나타난 띠는 다른 요소다 */
+  const placedBar = useRef<HTMLElement | null>(null);
   const anchor = barBox ? `${barBox.left},${barBox.top},${barBox.width},${barBox.height}` : '';
   const placeBar = useCallback(() => {
     const h = holder.current;
-    const el = bar.current?.querySelector<HTMLElement>('.toolbar');
-    if (!h || !el || anchor === '') return;
+    const box = bar.current;
+    const el = box?.querySelector<HTMLElement>('.toolbar');
+    if (!h || !box || !el || anchor === '') return;
     const [left, top, width, height] = anchor.split(',').map(Number) as [number, number, number, number];
     const stage = h.closest<HTMLElement>('.stage');
     const hr = h.getBoundingClientRect();
@@ -2523,6 +2526,17 @@ export function StoryPane(props: {
       { width: stage?.clientWidth || Infinity, scrollTop: stage?.scrollTop ?? 0, height: stage?.clientHeight ?? 0, scrollLeft: stage?.scrollLeft ?? 0 },
     );
     const next = { left: at.left - dx, top: at.top - dy, below: at.below };
+    if (placedBar.current !== box) {
+      // 새로 나타난 띠는 제 자리에서 6px 올라오며 나타난다(편집 화면 설계 6절). 숨겨 그린 자리(종이의 왼쪽 위나 지난 자리)는 위에서 재느라
+      // 브라우저가 이미 셈했다: 그대로 두면 left·top의 움직임(180ms)이 띠를 종이 위로 끌고 와 그동안 고른 사진과 그 손잡이를 덮는다.
+      // 첫 자리는 움직임 없이 놓고(셈하게 한 뒤 움직임을 되살린다), 고른 것이 바뀌어 옮길 때만 미끄러진다
+      placedBar.current = box;
+      box.style.transition = 'none';
+      box.style.left = `${next.left}px`;
+      box.style.top = `${next.top}px`;
+      void box.offsetWidth;
+      box.style.transition = '';
+    }
     setBarAt((p) => (p && p.left === next.left && p.top === next.top && p.below === next.below ? p : next));
   }, [anchor]);
   // 굴리는 동안에는 띠가 늦게 따라오지 않게 자리 옮김의 움직임을 끈다.
@@ -2592,9 +2606,9 @@ export function StoryPane(props: {
   }, [story]);
 
   // 띠의 자리는 띠의 폭으로 정한다: 사진 띠와 자르기 띠가 바뀌면 다시 잰다.
-  // 사진을 끄는 동안 숨었던 띠가 놓은 뒤 다시 나타날 때도 잰다.
-  const barHidden = moving !== null;
-  useLayoutEffect(placeBar, [placeBar, selKey, s, cropOn, barHidden]);
+  // 띠가 새로 나타날 때(사진을 끄는 동안이나 입력 칸이 열린 동안 숨었다가)도 잰다: 그 첫 자리는 미끄러지지 않는다(placeBar). 아래 띠의 조건과 같다
+  const barShown = selected !== null && entry === null && moving === null;
+  useLayoutEffect(placeBar, [placeBar, selKey, s, cropOn, barShown]);
 
   // 안내선(설계 9.4, 9.10): 바로 나타나고, 사라지거나 다른 선으로 옮겨 가면 옛 선이 120ms(움직임을 줄이면 80ms) 동안 흐려진다.
   const lines = moving ? guideLines(moving, story.width, s) : NO_LINES;
