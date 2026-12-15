@@ -5,7 +5,8 @@ import type { AssetInfo } from '../core/library';
 import { looksOf, pictureArea } from '../core/looks';
 import { bundleBottom, bundleBoxes, bundleGeometry, cleanZoom, cropNudge, cropZoom, guidesOn, isFree, moveStep, readingOrder, sameBox, snapMove, stuckReason, swapChangesOrder, zoomOf, type Guides } from '../core/place';
 import { pullEdges, resizeLead, resizeLimits, resizeStep, snapResize, type Handle } from '../core/place';
-import type { AssetRef, Block, GifBlock, Label, PhotoItem, PhotosBlock, SequenceBlock, Story, Turn } from '../core/types';
+import { NOTE_DEFAULTS, noteSpot } from '../core/notes';
+import type { AssetRef, Block, GifBlock, Label, Note, PhotoItem, PhotosBlock, SequenceBlock, Story, Turn } from '../core/types';
 import { assetAspect, assetKey, StoryView, type RenderCtx } from '../render/StoryView';
 import { DRAG_TYPE, VIDEO_DRAG_TYPE } from './AssetPane';
 import { BlockHandles, EDGE, SCROLL_STEP, type PieceTag } from './BlockHandles';
@@ -24,19 +25,25 @@ import { formatBytes, piecesOf, unsavedIn, type Piece } from './pieces';
 import { Toolbar } from './Toolbar';
 import { blankTakes, DRAG_PX, dragMaxY, dragZone, dropFor, nextPlace, sameDrop, SNAP_PX, swapMate, type Carried, type DropTarget, type MoveDrop, type MoveTarget } from './photoDrag';
 
-export type Selection = { blockId: string; itemId?: string; labelId?: string } | null;
+/** 고른 것: 블록, 그 사진, 사진 위의 글자, 또는 사진 묶음의 글 상자(noteId, 글 상자 설계 8장). */
+export type Selection = { blockId: string; itemId?: string; labelId?: string; noteId?: string } | null;
 
 /** 빈 자리를 채우는 단추와 놓을 곳의 글(설계 6.5): 필름 띠의 넣기, 자료 칸의 넣기, 끄는 동안 포인터 아래의 빈 자리. */
 export const FILL_HERE = '이 자리에 넣기';
 /** 빈 연속 컷 자리를 고른 동안 그 자리의 작은 띠가 알리는 글. */
 export const PICK_VIDEO = '왼쪽에서 영상을 누르면 이 자리에 넣을 컷을 고릅니다';
-export type Found = { block: Exclude<Block, { type: 'logo' }>; item?: PhotoItem; label?: Label };
+export type Found = { block: Exclude<Block, { type: 'logo' }>; item?: PhotoItem; label?: Label; note?: Note };
 
-/** 문서 안에서 고른 것을 찾는다. 블록·사진·글자 중 하나라도 없으면 null. */
+/** 문서 안에서 고른 것을 찾는다. 블록·사진·글자·글 상자 중 하나라도 없으면 null. */
 export function findSelection(story: Story, sel: Selection): Found | null {
   if (!sel) return null;
   const block = story.blocks.find((b) => b.id === sel.blockId);
   if (!block || block.type === 'logo') return null;
+  if (sel.noteId !== undefined) {
+    if (block.type !== 'photos' || sel.itemId !== undefined || sel.labelId !== undefined) return null;
+    const note = block.notes?.find((n) => n.id === sel.noteId);
+    return note ? { block, note } : null;
+  }
   if (sel.itemId === undefined) return sel.labelId === undefined ? { block } : null;
   if (block.type !== 'photos') return null;
   const item = block.items.find((i) => i.id === sel.itemId);
@@ -47,7 +54,7 @@ export function findSelection(story: Story, sel: Selection): Found | null {
 }
 
 const sameSelection = (a: Selection, b: Selection) =>
-  a === b || (a !== null && b !== null && a.blockId === b.blockId && a.itemId === b.itemId && a.labelId === b.labelId);
+  a === b || (a !== null && b !== null && a.blockId === b.blockId && a.itemId === b.itemId && a.labelId === b.labelId && a.noteId === b.noteId);
 
 /** 아직 서버에 보내지 않은(또는 답을 기다리는) 명령을 문서에 얹어 본 모습. 안 되면 문서 그대로. */
 export function withPreview(story: Story, cmd: Command | null | undefined): Story {
@@ -95,12 +102,24 @@ const SPLIT_MS = 280;
 const FREE_MARGIN = 16;
 
 type Box = { x: number; y: number; w: number; h: number };
-type Geometry = { blocks: Record<string, Box>; items: Record<string, Box>; labels: Record<string, { w: number; h: number }>; total: number };
+/**
+ * 잰 자리(이야기 px, .paper 기준). bundles는 묶음(.photos)의 왼쪽 위(글 상자 자리의 원점), notes는 글 상자의 그려진 칸
+ * (h는 최소 높이와 그려진 높이 가운데 큰 것).
+ */
+type Geometry = {
+  blocks: Record<string, Box>;
+  items: Record<string, Box>;
+  labels: Record<string, { w: number; h: number }>;
+  bundles: Record<string, { x: number; y: number }>;
+  notes: Record<string, Box>;
+  total: number;
+};
 /** 화면의 종이 조각 하나(이미지 px): 저장되는 파일(number) 또는 저장되지 않는 움짤(number null). */
 type Sheet = { key: string; kind: Piece['kind']; number: number | null; blockIds: string[]; box: Box };
 /** 미니맵에 알리는 조각의 자리(이미지 px). */
 export type PieceBox = Piece & { top: number; height: number };
-type Entry = { kind: 'insert'; at: number } | { kind: 'edit'; blockId: string };
+/** 열린 입력 칸: 글 블록 넣기·고치기, 또는 글 상자(noteId가 없으면 새 글 상자, box는 묶음 안 이야기 px). */
+type Entry = { kind: 'insert'; at: number } | { kind: 'edit'; blockId: string } | { kind: 'note'; blockId: string; noteId?: string; box: Box };
 type LabelMove = Extract<Command, { type: 'updateLabel' }>;
 
 /** 얼굴 카드 이름 자리(이야기 px) 안쪽의 점선 칸: 이름 자리 높이 84를 기준으로 옆 16, 위아래 12 안쪽, 글자 30(종이 배율 s를 따른다) */
@@ -301,7 +320,7 @@ function dropGhost(ghost: HTMLElement, back: HTMLElement | null) {
 }
 
 const NO_MEMBERS: string[] = [];
-const EMPTY_GEO: Geometry = { blocks: {}, items: {}, labels: {}, total: 0 };
+const EMPTY_GEO: Geometry = { blocks: {}, items: {}, labels: {}, bundles: {}, notes: {}, total: 0 };
 
 /** 글을 빈 줄에서 문단으로 나눈다. 한 줄 바꿈은 문단 안에 남는다. */
 export function splitParagraphs(text: string): string[] {
@@ -346,19 +365,33 @@ function measure(paper: HTMLElement): Geometry {
   const blocks: Record<string, Box> = {};
   const items: Record<string, Box> = {};
   const labels: Record<string, { w: number; h: number }> = {};
+  const bundles: Record<string, { x: number; y: number }> = {};
+  const notes: Record<string, Box> = {};
   // offset 값은 transform의 영향을 받지 않으므로 축소 전 이미지 px 그대로다(.paper가 기준 상자).
   for (const s of storyEl.querySelectorAll<HTMLElement>(':scope > section[data-block-id]')) {
     blocks[s.dataset.blockId!] = { x: s.offsetLeft, y: s.offsetTop, w: s.offsetWidth, h: s.offsetHeight };
     const photos = s.querySelector<HTMLElement>(':scope > .photos');
     if (!photos) continue;
+    const at = photosOffset(photos);
+    bundles[s.dataset.blockId!] = at;
     for (const f of photos.querySelectorAll<HTMLElement>(':scope > figure[data-item-id]')) {
       items[f.dataset.itemId!] = itemOffset(photos, f);
       for (const l of f.querySelectorAll<HTMLElement>(':scope > .label[data-label-id]')) {
         labels[l.dataset.labelId!] = { w: l.offsetWidth, h: l.offsetHeight };
       }
     }
+    // 글 상자는 grid 칸 안에 margin으로 놓인다(StoryView): 자리와 폭은 그 style, 높이는 그려진 높이(글이 길면 늘어난다)
+    for (const n of photos.querySelectorAll<HTMLElement>(':scope > .note[data-note-id]')) {
+      const px = (v: string) => parseFloat(v) || 0;
+      notes[n.dataset.noteId!] = {
+        x: at.x + px(n.style.marginLeft),
+        y: at.y + px(n.style.marginTop),
+        w: px(n.style.width),
+        h: Math.max(px(n.style.minHeight), n.offsetHeight),
+      };
+    }
   }
-  return { blocks, items, labels, total: storyEl.offsetHeight };
+  return { blocks, items, labels, bundles, notes, total: storyEl.offsetHeight };
 }
 
 /**
@@ -866,14 +899,33 @@ export function StoryPane(props: {
     if (cmd.type !== 'duplicateBlock') return send(cmd);
     const mine = { blockId: cmd.blockId, before: new Set(story.blocks.map((b) => b.id)), picked: props.selected };
     duplicated.current = mine;
+    return sendTracked(cmd, duplicated, mine);
+  }
+
+  /** cmd를 보내고, 실패하면(run이 false이거나 거절) 답을 기다리던 표시(slot의 mine)를 잊는다. */
+  function sendTracked<T>(cmd: Command, slot: { current: T | null }, mine: T): Promise<unknown> {
     return send(cmd).then((ok) => {
-      if (ok === false && duplicated.current === mine) duplicated.current = null;
+      if (ok === false && slot.current === mine) slot.current = null;
       return ok;
     }, (e: unknown) => {
-      if (duplicated.current === mine) duplicated.current = null;
+      if (slot.current === mine) slot.current = null;
       throw e;
     });
   }
+
+  // ---------- 넣은 글 상자(글 상자 설계 8장): 답으로 온 문서에서 넣기 전에 없던 글 상자를 고른다 ----------
+  // 복제와 같은 규칙: 보낼 때 고른 것이 그대로일 때만 고른다.
+  const addedNote = useRef<{ blockId: string; before: Set<string>; picked: Selection } | null>(null);
+  useLayoutEffect(() => {
+    const a = addedNote.current;
+    if (!a) return;
+    const block = story.blocks.find((b) => b.id === a.blockId);
+    const fresh = block?.type === 'photos' ? block.notes?.find((n) => !a.before.has(n.id)) : undefined;
+    if (!fresh) return; // 답이 아직 오지 않았다
+    addedNote.current = null;
+    if (sameSelection(props.selected, a.picked)) onSelect({ blockId: a.blockId, noteId: fresh.id });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [story]);
 
   /**
    * 사진 하나를 다른 사진 묶음(to.kind 'block') 또는 경계의 새 묶음('slot')으로 보낸다: movePhoto 하나(설계 6.6). aspect는 돌리기 전 비율
@@ -1008,7 +1060,7 @@ export function StoryPane(props: {
 
   // 다른 것을 고르거나 칸이 닫히면 기다리던 값을 바로 보낸다.
   // (고른 사진이 바뀔 때도: 키로 옮기던 값이 다른 사진의 키에 덮이지 않게)
-  useEffect(() => () => void flushPending().catch(() => {}), [selected?.blockId, selected?.itemId, selected?.labelId, flushPending]);
+  useEffect(() => () => void flushPending().catch(() => {}), [selected?.blockId, selected?.itemId, selected?.labelId, selected?.noteId, flushPending]);
 
   useEffect(() => () => clearTimeout(sayTimer.current), []); // 위의 flush가 만든 알림 타이머까지 거둔다(선언 차례가 뒤라 나중에 정리된다)
 
@@ -1226,6 +1278,43 @@ export function StoryPane(props: {
     else if (paragraphs.join('\n\n') !== block.paragraphs.join('\n\n')) void send({ type: 'updateText', blockId: e.blockId, paragraphs });
   }, [send, story.blocks]);
 
+  // ---------- 글 상자(글 상자 설계 8장): 넣기와 고치기는 그 자리의 입력 칸, 넣으면 명령 하나 ----------
+  /** 사진 묶음 띠의 `글 상자`: 새 글 상자 자리(noteSpot)에 입력 칸을 연다. */
+  function openNewNote(blockId: string) {
+    const block = story.blocks.find((b) => b.id === blockId);
+    if (block?.type !== 'photos') return;
+    setEntry({ kind: 'note', blockId, box: noteSpot(block, aspectList(block, ctx.assets), story.width) });
+  }
+
+  /** 글 상자를 두 번 누르거나 `글 고치기`: 그 글 상자의 자리에 입력 칸을 연다. */
+  function openNoteEdit(blockId: string, noteId: string) {
+    const note = findSelection(story, { blockId, noteId })?.note;
+    if (note) setEntry({ kind: 'note', blockId, noteId, box: note.box });
+  }
+
+  /**
+   * 글 상자 입력 칸을 넣었다. h는 입력 칸이 잰 글 높이(contentHeight)가 더 크면 그것(코어가 어림과 견주어 다시 맞춘다).
+   * 새 글 상자: 공백뿐이면 명령 없음, 아니면 addNote 하나(나머지는 NOTE_DEFAULTS)이고 답이 오면 그 글 상자를 고른다.
+   * 고치기: 글이 같으면 명령 없음, 공백뿐이면 removeNote, 아니면 updateNote 하나(글과 칸).
+   */
+  function commitNote(e: Extract<Entry, { kind: 'note' }>, text: string, contentHeight: number) {
+    setEntry(null);
+    const block = story.blocks.find((b) => b.id === e.blockId);
+    if (block?.type !== 'photos') return;
+    const grown = (box: Box): Box => ({ ...box, h: Math.max(box.h, Math.ceil(contentHeight)) });
+    if (e.noteId === undefined) {
+      if (text.trim() === '') return;
+      const mine = { blockId: block.id, before: new Set((block.notes ?? []).map((n) => n.id)), picked: props.selected };
+      addedNote.current = mine;
+      void sendTracked({ type: 'addNote', blockId: block.id, note: { text, box: grown(e.box), ...NOTE_DEFAULTS } }, addedNote, mine).catch(() => {});
+      return;
+    }
+    const note = block.notes?.find((n) => n.id === e.noteId);
+    if (!note) return;
+    if (text.trim() === '') void send({ type: 'removeNote', blockId: block.id, noteId: note.id });
+    else if (text !== note.text) void send({ type: 'updateNote', blockId: block.id, noteId: note.id, patch: { text, box: grown(note.box) } });
+  }
+
   // ---------- 아이콘 띠의 '글': 고른 블록 아래, 없으면 맨 끝에 쓴다 ----------
   const writeAt = useRef({ selectedIndex, count: editable.length });
   writeAt.current = { selectedIndex, count: editable.length };
@@ -1397,7 +1486,9 @@ export function StoryPane(props: {
       }
       if (e.key === 'Delete') {
         e.preventDefault();
-        if (sel.itemId && sel.labelId) void send({ type: 'removeLabel', blockId: sel.blockId, itemId: sel.itemId, labelId: sel.labelId });
+        // 고른 글 상자만 지운다(묶음은 그대로, 글 상자 설계 8장)
+        if (sel.noteId) void send({ type: 'removeNote', blockId: sel.blockId, noteId: sel.noteId });
+        else if (sel.itemId && sel.labelId) void send({ type: 'removeLabel', blockId: sel.blockId, itemId: sel.itemId, labelId: sel.labelId });
         else if (sel.itemId) void send({ type: 'removePhoto', blockId: sel.blockId, itemId: sel.itemId });
         else void send({ type: 'removeBlock', blockId: sel.blockId });
         return;
@@ -2105,6 +2196,12 @@ export function StoryPane(props: {
       onSelect(null);
       return;
     }
+    // 글 상자는 사진 위에 그려진다: 사진보다 먼저 본다. 묶음의 빈 곳(.photos-base)은 지금처럼 묶음이다
+    const noteId = (t.closest('.note[data-note-id]') as HTMLElement | null)?.dataset.noteId;
+    if (noteId) {
+      onSelect({ blockId, noteId });
+      return;
+    }
     const figure = t.closest('figure[data-item-id]') as HTMLElement | null;
     const labelEl = t.closest('.label[data-label-id]') as HTMLElement | null;
     if (figure && labelEl) onSelect({ blockId, itemId: figure.dataset.itemId!, labelId: labelEl.dataset.labelId! });
@@ -2113,6 +2210,13 @@ export function StoryPane(props: {
 
   function onPaperDoubleClick(e: MouseEvent) {
     const t = e.target as Element;
+    // 글 상자를 두 번 누르면 그 자리에서 글 고치기(글 상자는 사진 위에 그려진다: 사진보다 먼저 본다)
+    const noteEl = t.closest('section[data-block-type="photos"] > .photos > .note[data-note-id]') as HTMLElement | null;
+    const noteBlock = (noteEl?.closest('section[data-block-id]') as HTMLElement | null)?.dataset.blockId;
+    if (noteEl && noteBlock && editable.some((b) => b.id === noteBlock)) {
+      openNoteEdit(noteBlock, noteEl.dataset.noteId!);
+      return;
+    }
     // 사진을 두 번 누르면 자르기(고르지 않은 사진도). 사진 위의 자유 글자는 글자의 일이다.
     const figure = t.closest('section[data-block-type="photos"] > .photos > figure[data-item-id]') as HTMLElement | null;
     const photosId = (figure?.closest('section[data-block-id]') as HTMLElement | null)?.dataset.blockId;
@@ -2130,10 +2234,14 @@ export function StoryPane(props: {
   const paperW = story.width * s;
   const pendingCount = props.pendingAssets ? toPhotoInputs(props.pendingAssets, ctx.assets).length : 0;
   const outline = (b: Box | undefined) => b && { left: b.x * s, top: b.y * s, width: b.w * s, height: b.h * s };
-  const selBox = selected ? outline(selected.itemId ? geo.items[selected.itemId] : geo.blocks[selected.blockId]) : undefined;
+  /** 고른 것의 잰 칸: 글 상자, 사진(그 위의 글자를 골라도 사진), 블록 */
+  const selGeo = selected
+    ? (selected.noteId ? geo.notes[selected.noteId] : selected.itemId ? geo.items[selected.itemId] : geo.blocks[selected.blockId])
+    : undefined;
+  const selBox = outline(selGeo);
   // 도구 띠는 종이가 갈라진 틈을 덮지 않는다: 고른 것 바로 위·아래에 틈이 있으면 그 틈까지 고른 것으로 보고 자리를 잡는다.
   const barBox = (() => {
-    const b = selected ? (selected.itemId ? geo.items[selected.itemId] : geo.blocks[selected.blockId]) : undefined;
+    const b = selGeo;
     if (!b || gaps.length === 0) return selBox;
     const g = SPLIT_GAP / s;
     const above = gaps.some((x) => x.y < b.y && x.y > b.y - 1.5 * g);
@@ -2151,6 +2259,24 @@ export function StoryPane(props: {
   const fullBox = outDrop?.kind === 'full' ? outline(geo.blocks[outDrop.blockId]) : undefined;
   const moveLine = outDrop?.kind === 'slot' ? outDrop.index : null;
   const editBlock = entry?.kind === 'edit' ? story.blocks.find((b) => b.id === entry.blockId) : undefined;
+  // 글 상자 입력 칸: 묶음의 잰 원점 위 그 칸, 저장될 글 상자의 글씨(새 글 상자는 NOTE_DEFAULTS). 고치는 글 상자가 사라졌으면 없다
+  const noteEntry = (() => {
+    if (entry?.kind !== 'note') return null;
+    const at = geo.bundles[entry.blockId];
+    const note = entry.noteId === undefined ? undefined : findSelection(story, { blockId: entry.blockId, noteId: entry.noteId })?.note;
+    if (!at || (entry.noteId !== undefined && !note)) return null;
+    return {
+      entry,
+      note,
+      look: note ? { size: note.size, align: note.align, color: note.color } : NOTE_DEFAULTS,
+      style: {
+        left: `${(at.x + entry.box.x) * s}px`,
+        top: `${(at.y + entry.box.y) * s}px`,
+        width: `${entry.box.w * s}px`,
+        minHeight: `${entry.box.h * s}px`,
+      },
+    };
+  })();
   const isEmpty = editable.length === 0;
 
   // ---------- 도구 띠의 자리: 고른 것 위(자리가 없으면 아래), 작업 면 안 ----------
@@ -2186,7 +2312,7 @@ export function StoryPane(props: {
     placeBar();
   }, [placeBar]);
   useEffect(() => () => clearTimeout(scrollIdle.current), []);
-  const selKey = selected ? `${selected.blockId}/${selected.itemId ?? ''}/${selected.labelId ?? ''}` : '';
+  const selKey = selected ? `${selected.blockId}/${selected.itemId ?? ''}/${selected.labelId ?? ''}/${selected.noteId ?? ''}` : '';
   // 끄는 도중에 고른 것이 바뀌면(Esc, 지우기, 되돌리기) 손잡이가 사라져 놓는 일이 오지 않는다: 얹어 둔 값을 걷는다.
   const seenSel = useRef(selKey);
   useLayoutEffect(() => {
@@ -2385,7 +2511,7 @@ export function StoryPane(props: {
             </div>
           ))}
 
-          {selBox && <div key={`${selected!.blockId}/${selected!.itemId ?? ''}`} className="mark mark-selected" style={selBox} aria-hidden="true" />}
+          {selBox && <div key={`${selected!.blockId}/${selected!.itemId ?? ''}/${selected!.noteId ?? ''}`} className="mark mark-selected" style={selBox} aria-hidden="true" />}
           {dropBox && (
             <div className="mark mark-drop" style={dropBox} aria-hidden="true">
               <span className="mark-note">이 묶음에 더하기</span>
@@ -2561,8 +2687,20 @@ export function StoryPane(props: {
               onCancel={() => setEntry(null)}
             />
           )}
-          {/* ⊕는 블록을 골랐을 때만: 사진을 고르면 그 아래 변 손잡이를 덮지 않게(설계 9.3) */}
-          {selected && selected.itemId === undefined && selBox && entry === null && (
+          {noteEntry && (
+            <TextEntry
+              key={`note-${noteEntry.entry.blockId}/${noteEntry.entry.noteId ?? ''}`}
+              initial={noteEntry.note?.text ?? ''}
+              scale={s}
+              label={noteEntry.note ? '글 고치기' : '넣을 글'}
+              look={noteEntry.look}
+              style={noteEntry.style}
+              onCommit={(text, height) => commitNote(noteEntry.entry, text, height)}
+              onCancel={() => setEntry(null)}
+            />
+          )}
+          {/* ⊕는 블록을 골랐을 때만: 사진이나 글 상자를 고르면 그 아래 변 손잡이를 덮지 않게(설계 9.3) */}
+          {selected && selected.itemId === undefined && selected.noteId === undefined && selBox && entry === null && (
             <button
               type="button"
               className="add-below"
@@ -2621,6 +2759,8 @@ export function StoryPane(props: {
               assets={ctx.assets}
               urlFor={ctx.urlFor}
               onEditText={(blockId) => setEntry({ kind: 'edit', blockId })}
+              onAddNote={openNewNote}
+              onEditNote={openNoteEdit}
               onChangeCuts={props.onChangeCuts}
               onChangeGif={props.onChangeGif}
               onGifSpeed={props.onGifSpeed}

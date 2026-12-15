@@ -3,7 +3,7 @@ import type { Overlay } from '../core/types';
 import { clampSize, SIZE_STEPS, TITLE_COLORS, TITLE_SIZE, useDraft, withMember } from './fields';
 
 /** 색 견본. 칩은 이야기 속 글자 색 그대로 보여 준다. */
-export function Swatches(props: { label: string; options: { value: string; name: string }[]; value: string; onPick(v: string): void }): React.JSX.Element {
+export function Swatches(props: { label: string; options: readonly { value: string; name: string }[]; value: string; onPick(v: string): void }): React.JSX.Element {
   return (
     <div className="swatches" role="group" aria-label={props.label}>
       {props.options.map((o) => (
@@ -22,9 +22,16 @@ export function Swatches(props: { label: string; options: { value: string; name:
   );
 }
 
-/** 크기: 세 단계 단추와(with number) 숫자 칸. 범위 밖의 숫자는 범위 끝으로 맞춘다. */
-export function SizePicker(props: { label: string; value: number; range: { min: number; max: number }; number?: boolean; onPick(v: number): void }): React.JSX.Element {
-  const { value, range } = props;
+/** 크기: 세 단계 단추(steps, 기본 SIZE_STEPS)와(with number) 숫자 칸. 범위 밖의 숫자는 범위 끝으로 맞춘다. */
+export function SizePicker(props: {
+  label: string;
+  value: number;
+  range: { min: number; max: number };
+  number?: boolean;
+  steps?: readonly { name: string; value: number }[];
+  onPick(v: number): void;
+}): React.JSX.Element {
+  const { value, range, steps = SIZE_STEPS } = props;
   const num = useDraft(String(value), (t) => {
     const v = Number(t);
     if (t.trim() === '' || !Number.isFinite(v)) return false;
@@ -35,7 +42,7 @@ export function SizePicker(props: { label: string; value: number; range: { min: 
   return (
     <div className="size-picker" role="group" aria-label={props.label}>
       <div className="seg">
-        {SIZE_STEPS.map((s) => (
+        {steps.map((s) => (
           <button key={s.value} type="button" aria-pressed={value === s.value} onClick={() => value !== s.value && props.onPick(s.value)}>
             {s.name}
           </button>

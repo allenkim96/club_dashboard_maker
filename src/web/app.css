@@ -1671,6 +1671,15 @@ ol {
   outline: 3px solid var(--pick);
   outline-offset: -1px;
 }
+/* 글 상자 입력 칸: 자리·폭·글씨는 저장될 글 상자 그대로(인라인), 줄바꿈 규칙도 글 상자와 같다(story.css의 .note) */
+.entry.is-note {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+/* 흰 글씨 글 상자는 흰 칸에서 보이지 않는다: 쓰는 동안만 어두운 칸 */
+.entry.is-light {
+  background: var(--raise);
+}
 
 /* ---------- 고른 사진 위의 장치: 보이는 부분 끌기, 자유 글자 손잡이 ---------- */
 

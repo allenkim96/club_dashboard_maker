@@ -21,6 +21,12 @@ export const SIZE_STEPS = [
   { name: '보통', value: 34 },
   { name: '크게', value: 48 },
 ] as const;
+/** 글 상자 글자 크기 세 단계(이미지 px, 글 상자 설계 8장). 보통은 NOTE_SIZE.initial과 같다. */
+export const NOTE_SIZE_STEPS = [
+  { name: '작게', value: 24 },
+  { name: '보통', value: 30 },
+  { name: '크게', value: 40 },
+] as const;
 /** 새 자유 글자: types.ts의 Label 주석에 적힌 기본값, 사진 가운데 */
 export const NEW_LABEL: Omit<Label, 'id'> = { text: '글자', x: 0.5, y: 0.5, rotate: -12, color: '#F2792B', size: 34 };
 

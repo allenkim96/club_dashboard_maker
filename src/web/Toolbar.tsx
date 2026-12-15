@@ -2,11 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
 import { LAYOUT_NAMES } from '../core/layout';
-import type { AssetRef, BlankBlock, GifBlock, Label, LayoutKind, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
+import type { AssetRef, BlankBlock, GifBlock, Label, LayoutKind, Note, PhotoItem, PhotosBlock, SequenceBlock, Story } from '../core/types';
+import { NOTE_COLORS, NOTE_SIZE } from '../core/notes';
 import { isFree, safeAspect, turnedAspect } from '../core/place';
 import { assetKey } from '../render/StoryView';
 import { aspectList, bundleState, canTidy, orderStep } from './bundle';
-import { LABEL_COLORS, LABEL_SIZE, NEW_LABEL, useDraft } from './fields';
+import { LABEL_COLORS, LABEL_SIZE, NEW_LABEL, NOTE_SIZE_STEPS, useDraft } from './fields';
 import { Icon } from './Icon';
 import { LayoutPanel, portraitNote } from './LayoutPanel';
 import { findSelection, type Selection } from './StoryPane';
@@ -17,6 +18,7 @@ const NO_GIF_VIDEO = '이 움짤을 만든 영상을 찾을 수 없습니다.';
 const SPEEDS = [{ speed: 1, name: '보통 속도' }, { speed: 0.5, name: '느리게' }] as const;
 
 const NO_ASSETS = new Map<string, AssetInfo>();
+const ALIGNS = [{ value: 'left', name: '왼쪽' }, { value: 'center', name: '가운데' }] as const;
 /** 자리 다시 잡기 알림이 떠 있는 시간 */
 const AGAIN_MS = 4000;
 export const AGAIN = '자리를 다시 잡았습니다. 되돌리려면 Ctrl+Z';
@@ -178,6 +180,10 @@ export function Toolbar(props: {
   assets?: Map<string, AssetInfo>;
   /** 글 블록의 `글 고치기` */
   onEditText?(blockId: string): void;
+  /** 사진 묶음 띠의 `글 상자`: 그 묶음의 새 글 상자 자리에 입력 칸을 연다(명령은 넣을 때 간다) */
+  onAddNote?(blockId: string): void;
+  /** 글 상자 띠의 `글 고치기` */
+  onEditNote?(blockId: string, noteId: string): void;
   /** 연속 컷 블록의 `컷 바꾸기`: 그 블록과, 자료 목록에서 찾은 그 영상 */
   onChangeCuts?(block: SequenceBlock, video: AssetInfo): void;
   /** 움짤 블록의 `구간 바꾸기`: 그 블록과, 자료 목록에서 찾은 그 영상 */
@@ -225,7 +231,7 @@ export function Toolbar(props: {
     againTimer.current = setTimeout(() => setAgain(null), AGAIN_MS);
   };
   useEffect(() => () => clearTimeout(againTimer.current), []);
-  const key = selected ? `${selected.blockId}/${selected.itemId ?? ''}/${selected.labelId ?? ''}` : '';
+  const key = selected ? `${selected.blockId}/${selected.itemId ?? ''}/${selected.labelId ?? ''}/${selected.noteId ?? ''}` : '';
   const openTitle = selected !== null && selected.itemId === undefined && props.openTitleFor === selected.blockId;
   const openName = selected?.itemId !== undefined && selected.labelId === undefined && props.openNameFor === `${selected.blockId}/${selected.itemId}`;
 
@@ -254,7 +260,7 @@ export function Toolbar(props: {
 
   const found = findSelection(story, selected);
   if (!found || !selected) return null;
-  const { block, item, label } = found;
+  const { block, item, label, note } = found;
   // 빈 연속 컷 자리에는 띠가 없다: 옮기기·빼기는 블록 손잡이와 키(Alt+↑/↓, Delete)로, 채우기는 영상 고르기로 한다
   if (block.type === 'blank' && block.want === 'sequence') return null;
 
@@ -332,6 +338,37 @@ export function Toolbar(props: {
         )}
         {(props.onEditText || canRaise) && <Sep />}
         <Trash name="글 지우기" onClick={() => run({ type: 'removeBlock', blockId: block.id })} />
+      </>
+    );
+  } else if (note) {
+    // 글 상자(글 상자 설계 8장): 하나마다 명령 하나. 지금 값과 같은 것은 보내지 않는다(빈 되돌리기 단계가 생기지 않게)
+    const ids = { blockId: block.id, noteId: note.id };
+    const update = (patch: Partial<Omit<Note, 'id'>>) => run({ type: 'updateNote', ...ids, patch });
+    name = '글 상자 도구';
+    body = (
+      <>
+        {props.onEditNote && (
+          <>
+            <button type="button" className="bar-btn" title="글 고치기 (두 번 누르기)" onClick={() => props.onEditNote!(block.id, note.id)}>
+              <Icon name="type" size={16} />
+              글 고치기
+            </button>
+            <Sep />
+          </>
+        )}
+        <SizePicker label="글자 크기" number value={note.size} range={NOTE_SIZE} steps={NOTE_SIZE_STEPS} onPick={(size) => update({ size })} />
+        <Sep />
+        <Swatches label="글자 색" options={NOTE_COLORS} value={note.color.toUpperCase()} onPick={(color) => update({ color })} />
+        <Sep />
+        <div className="seg" role="group" aria-label="정렬">
+          {ALIGNS.map((a) => (
+            <button key={a.value} type="button" aria-pressed={note.align === a.value} onClick={() => note.align !== a.value && update({ align: a.value })}>
+              {a.name}
+            </button>
+          ))}
+        </div>
+        <Sep />
+        <Trash name="글 상자 지우기" onClick={() => run({ type: 'removeNote', ...ids })} />
       </>
     );
   } else if (label && item) {
@@ -655,6 +692,12 @@ export function Toolbar(props: {
         </button>
         <Sep />
         {titleButtons}
+        {props.onAddNote && (
+          <button type="button" className="bar-btn" title="이 묶음의 빈 곳에 여러 줄 설명을 넣습니다" onClick={() => props.onAddNote!(photos.id)}>
+            <Icon name="note" size={16} />
+            글 상자
+          </button>
+        )}
         <Sep />
         <Trash name="묶음 지우기" onClick={() => run({ type: 'removeBlock', blockId: photos.id })} />
         {again !== null && (
