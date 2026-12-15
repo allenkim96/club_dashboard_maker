@@ -838,6 +838,7 @@ export function Editor(props: {
               <StageMinimap
                 story={story} ctx={miniCtx} total={total} stage={stage} zoom={zoom.zoom} pad={STAGE_PAD} onJump={jumpTo}
                 pieces={pieceBoxes} gap={SPLIT_GAP / zoom.zoom}
+                onPickWidth={(width) => void run({ type: 'setWidth', width })}
               />
             )}
             {versionsOpen && story !== null && (

@@ -4399,3 +4399,46 @@ button:active:not(:disabled) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* 이야기 폭 단추: 미니맵 아래 크기 표시 옆. 판은 단추 위로, 왼쪽(작업 면 쪽)으로 열린다 */
+.width-control {
+  position: relative;
+  margin-top: 6px;
+}
+.width-button {
+  padding: 3px 8px;
+  border: 1px solid rgba(27, 35, 33, 0.18);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: var(--fs-11);
+  font-weight: 600;
+  cursor: pointer;
+}
+.width-button:hover,
+.width-button[aria-expanded='true'] {
+  background: rgba(255, 255, 255, 0.5);
+}
+.width-panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 8;
+  display: grid;
+  gap: 8px;
+  width: 232px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 6px 24px rgba(27, 35, 33, 0.3);
+  animation: panel-in var(--t-mid) var(--ease-out) both;
+}
+.width-panel .field {
+  width: 100%;
+}
+.width-bad {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--fs-12);
+}
