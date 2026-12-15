@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { groupPhotos, type PhotoInput } from './arrange';
 import { effectiveKind } from './layout';
 import { faceCard, floatingOf, looksOf } from './looks';
-import { fitNote, lineHeight, NO_NOTE, NOTE_MIN_W, NOTE_ONLY_PHOTOS, NOTE_SIZE, notesBottom, noteTextProblem, refitNote } from './notes';
+import { fitNote, lineHeight, NO_NOTE, NOTE_MIN_W, NOTE_ONLY_PHOTOS, NOTE_SAME, NOTE_SIZE, notesBottom, noteTextProblem, refitNote } from './notes';
 import { scaleEdges, WIDTH_BAD, WIDTH_RANGE, WIDTH_SAME } from './width';
 import { expandTemplate, TemplateBlocksSchema, type TemplateBlock } from './templates';
 import { bundleBottom, bundleBoxes, cleanZoom, fitBox, heightLimit, hits, isFree, orderAfter, placeBelow, readingOrder, repairBoxes, round4, safeAspect, sameBox, swapChangesOrder, tidyBoxes, turnedAspect, turnedBox } from './place';
@@ -73,7 +73,7 @@ export type Command =
   | { type: 'addNote'; blockId: string; note: Omit<Note, 'id'> }
   /**
    * 고칠 것만 바꾼다(box는 통째로). 그 뒤 addNote와 같이 검사하고 다듬는다: box가 있으면 h는 max(받은 h, 최소 높이, 글 높이),
-   * 없으면(글·크기·색·정렬) 새 글 높이 + 지금의 남는 높이(refitNote).
+   * 없으면(글·크기·색·정렬) 새 글 높이 + 지금의 남는 높이(refitNote). 다듬은 글 상자가 지금과 같으면 NOTE_SAME으로 거절한다.
    */
   | { type: 'updateNote'; blockId: string; noteId: string; patch: Partial<Omit<Note, 'id'>> }
   /** 글 상자를 뺀다. 마지막 글 상자면 notes를 지운다. */
@@ -888,6 +888,9 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       // box가 없는 고치기(글·크기·색·정렬)는 남는 높이를 지켜 h를 다시 맞춘다: 크기를 바꿨다 되돌리면 h도 돌아온다(글 상자 설계 7장)
       const body = cmd.patch.box ? { ...old, ...cmd.patch } : refitNote(old, { ...old, ...cmd.patch }, s.width);
       const note: Note = { id: old.id, ...acceptNote(block, body, s.width) };
+      // 다듬은 글 상자가 지금과 같으면 빈 되돌리기 단계가 생긴다(화면은 보내지 않지만 Claude는 보낼 수 있다)
+      const same = note.text === old.text && note.size === old.size && note.color === old.color && note.align === old.align && sameBox(note.box, old.box);
+      if (same) throw new CommandError(NOTE_SAME);
       block.notes = block.notes!.map(n => (n === old ? note : n));
       break;
     }

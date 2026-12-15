@@ -4,7 +4,7 @@ import {
 } from '../../src/core/commands';
 import { computeLayout, effectiveKind } from '../../src/core/layout';
 import { looksOf } from '../../src/core/looks';
-import { fitNote, NO_NOTE, NOTE_EMPTY, NOTE_ONLY_PHOTOS, NOTE_TOO_LONG, noteNeed } from '../../src/core/notes';
+import { fitNote, NO_NOTE, NOTE_EMPTY, NOTE_ONLY_PHOTOS, NOTE_SAME, NOTE_TOO_LONG, noteNeed } from '../../src/core/notes';
 import { bundleGeometry } from '../../src/core/place';
 import { StoryStore } from '../../src/core/store';
 import { GOLF_ROUND } from '../../src/core/templates';
@@ -1018,6 +1018,17 @@ describe('글 상자', () => {
     expect(notesOf(sized(sized(roomy, 40), 30))![0]!.box.h).toBe(need(30) + 50);
     // 크기는 다듬은 값으로 잰다: 200은 80
     expect(notesOf(sized(roomy, 200))![0]!).toMatchObject({ size: 80, box: B(40, 900, 400, noteNeed(text20, 80, 400) + 50) });
+  });
+
+  test('다듬은 글 상자가 지금과 같은 updateNote는 거절한다(빈 되돌리기 단계를 만들지 않는다)', () => {
+    expect(NOTE_SAME).toBe('글 상자가 그대로입니다');
+    const s = storyOf(withNotes(layoutBundle('grid', 4), aNote('n1', B(40, 824, 1120, 48))));
+    fails(s, { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: {} }, NOTE_SAME);
+    fails(s, { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { text: '설명', color: '#111111', align: 'left' } }, NOTE_SAME);
+    fails(s, { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { box: B(40.2, 824, 1120, 10) } }, NOTE_SAME); // 다듬으면 지금 칸
+    fails(s, { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { size: 30.2 } }, NOTE_SAME); // 다듬으면 30
+    expect(notesOf(applyCommand(s, { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { color: '#FFFFFF' } }, ids()))![0]!.color).toBe('#FFFFFF');
+    expect(notesOf(applyCommand(s, { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { box: B(40, 825, 1120, 48) } }, ids()))![0]!.box.y).toBe(825);
   });
 
   test('글만 고친 updateNote(Claude)가 글을 줄이면 h도 글 높이가 준 만큼 준다; box가 있으면 h는 지금처럼 받은 h 이상', () => {

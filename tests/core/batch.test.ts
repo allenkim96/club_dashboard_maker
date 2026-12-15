@@ -3,7 +3,7 @@ import { indexAssets } from '../../src/core/assetIndex';
 import { BatchCommandSchema, BatchError, LABEL_DEFAULTS, TITLE_DEFAULTS, runBatch, type BatchCommand } from '../../src/core/batch';
 import { applyCommand, CommandError, type Command } from '../../src/core/commands';
 import type { AssetInfo } from '../../src/core/library';
-import { NOTE_DEFAULTS, NOTE_EMPTY, NOTE_ONLY_PHOTOS, NO_NOTE } from '../../src/core/notes';
+import { lineHeight, NOTE_DEFAULTS, NOTE_EMPTY, NOTE_ONLY_PHOTOS, NOTE_SAME, NO_NOTE } from '../../src/core/notes';
 import { WIDTH_BAD, WIDTH_SAME } from '../../src/core/width';
 import { B as box, freeBundle, storyOf } from '../helpers/bundles';
 import { GOLF_ROUND, type Template } from '../../src/core/templates';
@@ -332,6 +332,24 @@ describe('runBatch notes and width', () => {
     expect(p.notes).toHaveLength(1);
     expect(p.notes![0]).toMatchObject({ text: '설명', size: 30, color: '#111111', align: 'left' });
     expect(p.notes![0]!.box).toMatchObject({ x: 824, y: 924, w: 352 });
+  });
+
+  it('addNote without box clamps the size before finding the spot (200 -> 80)', () => {
+    // 사진이 묶음을 다 덮어 빈 곳이 없다: 사진 아래 자리의 h는 다듬은 크기(80)의 한 줄 높이다
+    const full = storyOf(freeBundle('p', { a: box(0, 0, 1200, 900) }));
+    const r = run(full, [{ type: 'addNote', blockId: 'p', note: { text: '설명', size: 200 } }]);
+    const p = r.story.blocks[0]!;
+    if (p.type !== 'photos') throw new Error('photos expected');
+    expect(p.notes![0]).toMatchObject({ size: 80, box: { x: 40, y: 924, w: 1120, h: lineHeight(80) } });
+  });
+
+  it('updateNote that leaves the note as it is is refused by the core', () => {
+    const added = run(attached, [{ type: 'addNote', blockId: 'p', note: { text: '설명' } }]).story;
+    const p = added.blocks[0]!;
+    if (p.type !== 'photos') throw new Error('photos expected');
+    const noteId = p.notes![0]!.id;
+    expect(() => run(added, [{ type: 'updateNote', blockId: 'p', noteId, patch: { text: '설명', size: 30 } }]))
+      .toThrow(`1번째 명령: ${NOTE_SAME}`);
   });
 
   it('addNote keeps the given box and values', () => {

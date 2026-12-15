@@ -3,7 +3,7 @@ import type { PhotoInput } from './arrange';
 import { assetAspect, assetKey } from './assetIndex';
 import { applyCommand, CommandError, type Aspects, type Command, type CutInput } from './commands';
 import type { AssetInfo } from './library';
-import { NOTE_DEFAULTS, NOTE_MIN_W, noteSpot } from './notes';
+import { NOTE_DEFAULTS, NOTE_MIN_W, NOTE_SIZE, noteSpot } from './notes';
 import { MISSING_ASPECT } from './place';
 import type { Template } from './templates';
 import { LAYOUT_KINDS, type AssetRef, type Block, type Story } from './types';
@@ -200,7 +200,8 @@ export function runBatch(
         case 'addNote': {
           const blockId = block(cmd.blockId);
           const n = cmd.note;
-          const size = n.size ?? NOTE_DEFAULTS.size;
+          // core(fitNote)처럼 범위로 자른 크기로 자리를 찾는다: 자르기 전 값이면 사진 아래 자리의 한 줄 높이가 너무 크다
+          const size = Math.min(Math.max(Math.round(n.size ?? NOTE_DEFAULTS.size), NOTE_SIZE.min), NOTE_SIZE.max);
           const b = current.blocks.find((x) => x.id === blockId);
           // 사진 묶음이 아니면 core가 NOTE_ONLY_PHOTOS로 거절한다.
           const box = n.box ?? (b?.type === 'photos'

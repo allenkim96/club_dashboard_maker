@@ -5,6 +5,7 @@ export const NOTE_ONLY_PHOTOS = '글 상자는 사진 묶음에만 넣을 수 �
 export const NOTE_EMPTY = '글 상자에 넣을 글을 쓰세요';
 export const NOTE_TOO_LONG = '글 상자의 글은 1000자까지입니다';
 export const NO_NOTE = '글 상자를 찾을 수 없습니다';
+export const NOTE_SAME = '글 상자가 그대로입니다';
 
 /** 글 상자 글자 수 한도(코드 포인트). */
 export const NOTE_TEXT_MAX = 1000;
