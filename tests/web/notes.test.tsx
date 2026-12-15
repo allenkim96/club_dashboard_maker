@@ -106,7 +106,7 @@ describe('고르기와 띠', () => {
     expect(bars()).toEqual(['글 상자 도구']);
     const mark = document.querySelector('.mark-selected') as HTMLElement;
     expect([mark.style.left, mark.style.top, mark.style.width, mark.style.height]).toEqual(['412px', '462px', '176px', '100px']);
-    expect(document.querySelector('.photo-handle')).toBeNull(); // 손잡이는 아직 없다
+    expect(document.querySelectorAll('.photo-handle')).toHaveLength(8); // 크기 손잡이(Task 7, notedrag.test.tsx)
     expect(screen.queryByRole('button', { name: '아래에 글 넣기', hidden: true })).toBeNull();
   });
 

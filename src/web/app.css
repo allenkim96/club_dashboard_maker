@@ -1835,6 +1835,18 @@ ol {
 .paper figure.is-live {
   z-index: 1; /* 이웃 사진의 가장자리에 붙을 때 뒤에 그려진 이웃에 덮이지 않게 */
 }
+/*
+ * 글 상자도 사진처럼 끌어 옮긴다(글 상자 설계 8장). 종이의 글은 고르지 않는다: 끌기가 글 고르기로 시작되지 않게(고치기는 두 번 누르기의 입력 칸).
+ * 끄는 글 상자는 다른 글 상자 위에 그린다(story.css의 .note는 z-index 1, 묶음 제목은 2)
+ */
+:where(.paper-box:not(.is-cropping)) .paper :where(section[data-block-type='photos'] > .photos) > .note {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.paper .note.is-live {
+  z-index: 2;
+}
 .paper-box.is-moving,
 .paper-box.is-moving .mark-selected {
   transition: none;

@@ -3,9 +3,9 @@ import type { PhotoInput } from '../core/arrange';
 import { applyCommand, MAX_PER_BLOCK, type Aspects, type Command } from '../core/commands';
 import type { AssetInfo } from '../core/library';
 import { looksOf, pictureArea } from '../core/looks';
-import { bundleBottom, bundleBoxes, bundleGeometry, cleanZoom, cropNudge, cropZoom, guidesOn, isFree, moveStep, readingOrder, sameBox, snapMove, stuckReason, swapChangesOrder, zoomOf, type Guides } from '../core/place';
+import { bundleBottom, bundleBoxes, bundleGeometry, cleanZoom, cropNudge, cropZoom, guidesOn, heightLimit, isFree, moveStep, readingOrder, sameBox, snapMove, stuckReason, swapChangesOrder, zoomOf, type Guides } from '../core/place';
 import { pullEdges, resizeLead, resizeLimits, resizeStep, snapResize, type Handle } from '../core/place';
-import { NOTE_DEFAULTS, noteSpot } from '../core/notes';
+import { bundleHeight, fitNote, lineHeight, NOTE_DEFAULTS, notesBottom, noteSpot } from '../core/notes';
 import type { AssetRef, Block, GifBlock, Label, Note, PhotoItem, PhotosBlock, SequenceBlock, Story, Turn } from '../core/types';
 import { assetAspect, assetKey, StoryView, type RenderCtx } from '../render/StoryView';
 import { DRAG_TYPE, VIDEO_DRAG_TYPE } from './AssetPane';
@@ -24,6 +24,7 @@ import { faceCard } from '../core/looks';
 import { formatBytes, piecesOf, unsavedIn, type Piece } from './pieces';
 import { Toolbar } from './Toolbar';
 import { blankTakes, DRAG_PX, dragMaxY, dragZone, dropFor, nextPlace, sameDrop, SNAP_PX, swapMate, type Carried, type DropTarget, type MoveDrop, type MoveTarget } from './photoDrag';
+import { noteMoved, noteNudged, noteResized, type NoteKey } from './noteDrag';
 
 /** 고른 것: 블록, 그 사진, 사진 위의 글자, 또는 사진 묶음의 글 상자(noteId, 글 상자 설계 8장). */
 export type Selection = { blockId: string; itemId?: string; labelId?: string; noteId?: string } | null;
@@ -75,6 +76,8 @@ const NUDGE_BIG = 0.05;
 export const SAY_DELAY_MS = 40; // 알림 줄을 비운 뒤 다시 채우기까지
 const NUDGE_PX_BIG = 10; // 사진을 키로 옮길 때 Shift와 함께면 걸음(이야기 px)
 type PhotoKey = { move: [number, number] } | { edge: 'e' | 's'; by: number } | { ratio: number };
+/** 글 상자의 모서리 손잡이 이름: 비율을 지키는 Shift가 없다 */
+const NOTE_CORNER_TITLE = '끌어서 크기 바꾸기';
 const STUCK_SAYS = { neighbour: '옆 사진에 닿아 멈췄습니다.', edge: '묶음 가장자리입니다.', min: '더 줄일 수 없습니다.' } as const;
 const NUDGE_SETTLE_MS = 400; // 화살표를 이만큼 쉬면 한 번의 명령으로 보낸다
 const ZOOM_STEP = 0.1; // 자르기의 `+` `−`와 띠의 축소·확대 단추 한 번
@@ -134,9 +137,12 @@ function faceSlotStyle(at: Box, s: number): CSSProperties {
   };
 }
 
-/** 묶음 안에서 끄는 사진(자유 배치 설계 7.3, 9.1) 가운데 화면에 그릴 것: 끄는 사진, 묶음의 종이 위 자리(이야기 px)와 높이, 안내선. */
+/**
+ * 묶음 안에서 끄는 사진(자유 배치 설계 7.3, 9.1)이나 글 상자(noteId, 글 상자 설계 8장) 가운데 화면에 그릴 것: 끄는 것, 묶음의 종이 위
+ * 자리(이야기 px)와 높이, 안내선. 글 상자에는 맞바꿀 짝도 "밖"도 없다.
+ */
 type MoveView = {
-  blockId: string; itemId: string; origin: { x: number; y: number }; height: number; guides: Guides;
+  blockId: string; itemId?: string; noteId?: string; origin: { x: number; y: number }; height: number; guides: Guides;
   /** 맞바꿀 짝의 칸(묶음 안 이야기 px). 있으면 끄는 사진은 시작 자리로 돌아가 흐려지고 이 칸에 틀이 뜬다(설계 9.12) */
   mate: Box | null;
   /** 크기 손잡이로 끄는 중이면 그 손잡이(커서)와 지금 칸(묶음 안 이야기 px, 칸 아래에 크기를 적는다, 설계 9.3) */
@@ -158,6 +164,7 @@ type ResizeDrag = { handle: Handle; min: { w: number; h: number }; maxBottom: nu
  * 미리 셈한 값; 시작 때 칸들은 boxes), guides → 이 안에 두지 않고 화면에 그릴 MoveView.guides에 둔다.
  */
 type PhotoDrag = {
+  kind: 'photo';
   pointerId: number;
   blockId: string;
   itemId: string;
@@ -168,6 +175,11 @@ type PhotoDrag = {
   others: Box[];
   /** 끄는 사진이 부딪히는 칸(흰 테두리 사진은 빠진다: blockersFor). 묶음 높이는 others로 잰다 */
   blockers: Box[];
+  /**
+   * 시작할 때 글 상자들의 아래 끝(notesBottom, 없으면 0). 글 상자로 길어진 부분도 묶음 안이다(글 상자 설계 8장): 끌기 한도(maxY)와
+   * 안·밖 판정, 붙잡는 높이, 안내선의 길이는 사진 칸의 아래 끝과 이것 가운데 큰 쪽을 쓴다
+   */
+  notes: number;
   /** 크기를 바꿀 때 늘 비율을 지킨다(동그라미 얼굴 카드) */
   locked: boolean;
   maxY: number;
@@ -199,6 +211,43 @@ type PhotoDrag = {
   frame: number | null;
   stop(): void;
 };
+/**
+ * 누른 글 상자 하나의 끌기(글 상자 설계 8장): 옮기기 또는 크기 손잡이(resize). 값은 모두 이야기 px(묶음 안), down·last만 화면(client) px.
+ * 사진과 다른 글 상자는 막지 않고 맞춤선만 준다(others). 끄는 동안 사진은 움직이지 않는다. 듣기·붙잡기·그만두기는 사진 끌기와 같은 beginDrag다.
+ */
+type NoteDrag = {
+  kind: 'note';
+  pointerId: number;
+  blockId: string;
+  noteId: string;
+  /** 시작할 때 보이던 글 상자(답을 기다리는 값까지 얹은 것): 칸을 다듬는 글·크기와 보낼 것이 없는지 견줄 칸. 문서가 이 칸과 달라지면 끌기를 그만둔다 */
+  note: Note;
+  /** 시작 칸: note.box에 그려진 높이(글이 길어 늘어났으면 그 높이)를 얹은 것 */
+  start: Box;
+  /** 맞춤선을 주는 칸: 사진 칸과 다른 글 상자 */
+  others: Box[];
+  /** 끄는 글 상자를 빼고 그려지는 묶음의 높이(사진 칸, 다른 글 상자): 안내선의 길이는 이것과 끄는 글 상자의 아래 끝 가운데 큰 쪽 */
+  base: number;
+  /** 높이의 한계: 그 글 상자의 한 줄 높이(lineHeight) */
+  minH: number;
+  /** 아래 끝의 한계: heightLimit(시작할 때 묶음 높이) */
+  maxBottom: number;
+  width: number;
+  origin: { x: number; y: number };
+  down: { x: number; y: number };
+  p0: { x: number; y: number };
+  last: { x: number; y: number; alt: boolean; shift: boolean };
+  /** 크기 손잡이로 끄는 것이면 그 손잡이. 문턱이 없다 */
+  resize: Handle | null;
+  /** 얹어 둔 updateNote(보낼 것이 없으면 null). 글 상자에는 짝도 "밖"도 없어 미리 보기(shown)도 늘 이것이다 */
+  cmd: Command | null;
+  shown: Command | null;
+  moved: boolean;
+  frame: number | null;
+  stop(): void;
+};
+/** 끄는 것 하나: 사진 또는 글 상자 */
+type Drag = PhotoDrag | NoteDrag;
 /** 안내선 하나의 화면 자리(종이 상자 안 px). key가 같으면 같은 선이다. */
 type Line = { key: string; left: number; top: number; width: number; height: number };
 const NO_GUIDES: Guides = { x: null, y: null };
@@ -530,9 +579,9 @@ export function StoryPane(props: {
     setAnnounce('');
     sayTimer.current = setTimeout(() => setAnnounce(text), SAY_DELAY_MS);
   }, []);
-  /** 묶음 안에서 끄는 사진: 화면에 그릴 것(4px을 넘어 움직인 뒤에만)과 끌기의 값 */
+  /** 묶음 안에서 끄는 사진이나 글 상자: 화면에 그릴 것(4px을 넘어 움직인 뒤에만)과 끌기의 값 */
   const [moving, setMoving] = useState<MoveView | null>(null);
-  const photoDrag = useRef<PhotoDrag | null>(null);
+  const photoDrag = useRef<Drag | null>(null);
   /** Alt를 누른 채 끌기를 마쳤으면 그 Alt를 뗄 때까지 Alt의 기본 동작(브라우저 메뉴로 초점)을 막는다. 거두는 함수. */
   const altGuard = useRef<(() => void) | null>(null);
   /** 그만둔 끌기 뒤의 click 하나를 삼키는 듣기를 거두는 함수 */
@@ -607,6 +656,8 @@ export function StoryPane(props: {
   const docBlock = found?.block.type === 'photos' ? (found.block as PhotosBlock) : undefined;
   const shownItem = docItem ? findSelection(display, { blockId: selected!.blockId, itemId: docItem.id })?.item : undefined;
   const itemBox = docItem ? geo.items[docItem.id] : undefined;
+  /** 고른 글 상자의 잰 칸(종이 위 이야기 px, 그려진 높이): 손잡이 자리 */
+  const noteBox = found?.note ? geo.notes[found.note.id] : undefined;
   /** 사진을 그리는 자리: 얼굴 카드는 동그라미 정사각, 흰 테두리는 안쪽. 자르기 층과 자르기 셈이 이 자리를 쓴다. */
   const cropArea = docBlock && docItem && itemBox ? pictureArea(looksOf(docBlock)[docBlock.items.findIndex((i) => i.id === docItem.id)] ?? 'plain', itemBox, story.width) : undefined;
   /** 자르기 상태: 자르기로 들어간 사진이 (글자가 아니라) 사진째 골라져 있는 동안. */
@@ -1008,8 +1059,9 @@ export function StoryPane(props: {
     if (n) {
       nudge.current = null;
       clearTimeout(n.timer);
-      // 키로 옮긴 묶음은 보내는 이 순간(쉬었을 때, 되돌리기·다른 사진 고르기로 먼저 나갈 때) 한 번만 알린다
-      if (n.cmd.type === 'setItemBox') say(`왼쪽에서 ${n.cmd.box.x}, 위에서 ${n.cmd.box.y}. 폭 ${n.cmd.box.w}, 높이 ${n.cmd.box.h}.`);
+      // 키로 옮긴 묶음(사진, 글 상자)은 보내는 이 순간(쉬었을 때, 되돌리기·다른 것 고르기로 먼저 나갈 때) 한 번만 알린다
+      const box = n.cmd.type === 'setItemBox' ? n.cmd.box : n.cmd.type === 'updateNote' ? n.cmd.patch.box : undefined;
+      if (box) say(`왼쪽에서 ${box.x}, 위에서 ${box.y}. 폭 ${box.w}, 높이 ${box.h}.`);
       // 이미 가는 값이 있으면 그 뒤에(앞의 것이 실패해도 이 값은 따로 보낸다). 없으면 바로. 끄는 중인 미리 보기는 덮어쓰지 않는다.
       return enqueue(n.cmd, async () => {
         const ok = await Promise.resolve(runRef.current(n.cmd));
@@ -1430,6 +1482,42 @@ export function StoryPane(props: {
     });
   }
 
+  /**
+   * 고른 글 상자를 키로 옮기거나(move) 오른쪽·아래 변을 바꾼다(edge, 글 상자 설계 8장). 걸음은 noteNudged, 모으는 방식은 사진 키와 같다
+   * (holdPreview). 아래 끝의 한계는 문서의 묶음 높이로 정한다(코어가 같은 문서로 잰다). 칸이 그대로면(가장자리, 글 높이) 모으지 않고 까닭을
+   * 알린다. 키 묶음이 처음 칸으로 돌아오면 모은 것을 버린다.
+   */
+  function nudgeNote(sel: NonNullable<Selection>, k: NoteKey, repeat = false) {
+    const shownBlock = display.blocks.find((b) => b.id === sel.blockId);
+    const docBlk = story.blocks.find((b) => b.id === sel.blockId);
+    const shown = shownBlock?.type === 'photos' ? shownBlock.notes?.find((n) => n.id === sel.noteId) : undefined;
+    const doc = docBlk?.type === 'photos' ? docBlk.notes?.find((n) => n.id === sel.noteId) : undefined;
+    if (!shown || !doc || docBlk?.type !== 'photos') return;
+    const held = nudge.current?.cmd;
+    // 미리 보기가 아직 그려지지 않았어도 모아 둔 값에서 잇는다(사진 키와 같다)
+    const cur = held?.type === 'updateNote' && held.blockId === sel.blockId && held.noteId === doc.id && held.patch.box ? held.patch.box : shown.box;
+    const maxBottom = heightLimit(bundleHeight(docBlk, aspectList(docBlk, ctx.assets), story.width));
+    const { box: next, stuck } = noteNudged(shown, cur, k, story.width, maxBottom);
+    if (stuck) {
+      const why = STUCK_SAYS[stuck];
+      if (!(repeat && lastStop.current === why)) say(why);
+      lastStop.current = why;
+      return;
+    }
+    lastStop.current = null;
+    if (sameBox(next, doc.box) && !inflight.current) {
+      // 키 묶음이 처음 칸으로 돌아왔다: 보낼 것이 없다(빈 되돌리기 단계를 만들지 않는다)
+      const n = nudge.current;
+      if (n) {
+        clearTimeout(n.timer);
+        nudge.current = null;
+        setDragPreview((d) => (d === n.cmd ? null : d));
+      }
+      return;
+    }
+    holdPreview({ type: 'updateNote', blockId: sel.blockId, noteId: doc.id, patch: { box: next } });
+  }
+
   /** Alt+Shift+↑/↓(설계 9.8): 고른 사진을 그 방향의 다음 놓을 곳으로. 끌어 놓기와 같은 sendMove를 지나므로 고르기가 사진을 따라간다. 갈 곳이 없으면 아무 일도 없다. */
   function nextMove(blockId: string, itemId: string, dir: -1 | 1): void {
     const place = nextPlace(story, blockId, dir);
@@ -1441,15 +1529,15 @@ export function StoryPane(props: {
     });
   }
 
-  const keyState = useRef({ assets: ctx.assets, width: story.width, selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, nudgePhoto, crop: cropKeys, enterCrop, nextMove, replacing: props.replacing === true, cancelReplace: props.onCancelReplace });
-  keyState.current = { assets: ctx.assets, width: story.width, selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, nudgePhoto, crop: cropKeys, enterCrop, nextMove, replacing: props.replacing === true, cancelReplace: props.onCancelReplace };
+  const keyState = useRef({ assets: ctx.assets, width: story.width, selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, nudgePhoto, nudgeNote, crop: cropKeys, enterCrop, nextMove, replacing: props.replacing === true, cancelReplace: props.onCancelReplace });
+  keyState.current = { assets: ctx.assets, width: story.width, selected, found, selectedIndex, editable, run: send, onSelect, nudgeLabel, nudgePhoto, nudgeNote, crop: cropKeys, enterCrop, nextMove, replacing: props.replacing === true, cancelReplace: props.onCancelReplace };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isTextField(e.target)) return;
       // 자료 칸이나 설정 칸의 단추에 초점이 있으면 그쪽 일이다. 이야기 칸 안이거나 아무 데도 없을 때만.
       const active = document.activeElement;
       if (active && active !== document.body && !root.current?.contains(active)) return;
-      const { selected: sel, found: f, selectedIndex: idx, editable: list, run: send, onSelect: select, nudgeLabel: move, nudgePhoto: movePhoto, crop, enterCrop: enter, nextMove: moveNext, replacing, cancelReplace } = keyState.current;
+      const { selected: sel, found: f, selectedIndex: idx, editable: list, run: send, onSelect: select, nudgeLabel: move, nudgePhoto: movePhoto, nudgeNote: moveNote, crop, enterCrop: enter, nextMove: moveNext, replacing, cancelReplace } = keyState.current;
       if (e.key === 'Escape') {
         // 한 번에 한 단계, 설계 9.8의 차례: (열린 작은 판, 끌기는 앞에서 preventDefault로 받았다) → 바꿀 사진 고르는 중 → 자르기에서 나가기 → 고른 것 풀기
         if (replacing) {
@@ -1491,6 +1579,13 @@ export function StoryPane(props: {
         else if (sel.itemId && sel.labelId) void send({ type: 'removeLabel', blockId: sel.blockId, itemId: sel.itemId, labelId: sel.labelId });
         else if (sel.itemId) void send({ type: 'removePhoto', blockId: sel.blockId, itemId: sel.itemId });
         else void send({ type: 'removeBlock', blockId: sel.blockId });
+        return;
+      }
+      // 글 상자를 고른 때 Alt+←/→와 Alt+Shift+↑/↓(사진의 순서·사진 옮기기)는 아무 일도 하지 않는다(글 상자 설계 8장). 블록 옮기기로도,
+      // 브라우저의 뒤로·앞으로로도 가지 않게 막는다. Alt+↑/↓는 아래의 블록 옮기기로 간다
+      if (sel.noteId !== undefined && e.altKey && !e.ctrlKey && !e.metaKey
+        && (e.shiftKey ? e.key === 'ArrowUp' || e.key === 'ArrowDown' : e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault();
         return;
       }
       // Alt+Shift+↑/↓: 고른 사진을 그 방향의 다음 놓을 곳으로(밖으로 끌어 놓기와 같은 길). 사진을 고른 때만이다: 아니면 아래의 블록 옮기기로 간다
@@ -1538,6 +1633,17 @@ export function StoryPane(props: {
         move(sel, f.label, 0, 0, e.key === ']' ? 1 : -1);
         return;
       }
+      // 글 상자: 사진과 같이 화살표는 옮기고 Ctrl+화살표는 오른쪽·아래 변을 바꾼다(Shift면 10px). [ ]는 없다. 슬라이더·목록 위에서는 아니다
+      if (sel.noteId !== undefined) {
+        if (!dir || e.altKey || e.metaKey) return;
+        if (e.target instanceof Element && e.target.closest('input, select, textarea, [role="slider"], [role="listbox"], [role="menu"]')) return;
+        e.preventDefault();
+        const big = e.shiftKey ? NUDGE_PX_BIG : 1;
+        if (!e.ctrlKey) moveNote(sel, { move: [dir[0]! * big, dir[1]! * big] }, e.repeat);
+        else if (dir[0] !== 0) moveNote(sel, { edge: 'e', by: dir[0]! * big }, e.repeat);
+        else moveNote(sel, { edge: 's', by: dir[1]! * big }, e.repeat);
+        return;
+      }
       // 사진: 화살표는 옮기고, Ctrl+화살표는 오른쪽·아래 가장자리를, [ ]는 비율을 지키며 키운다(Shift면 10px). 자르는 동안과 슬라이더·목록 위에서는 아니다
       if (crop || !sel.itemId || sel.labelId !== undefined || f?.block.type !== 'photos' || e.altKey || e.metaKey) return;
       if (e.target instanceof Element && e.target.closest('input, select, textarea, [role="slider"], [role="listbox"], [role="menu"]')) return;
@@ -1567,17 +1673,30 @@ export function StoryPane(props: {
   }
 
   /**
+   * 포인터 걸음의 앞부분(사진·글 상자 끌기가 함께 쓴다): 마지막 포인터를 적는다. 옮기기는 4px 안쪽이 아직 누르기다(false). 크기 손잡이는
+   * 문턱이 없다. 끌기가 되는 순간 모아 둔 값(화살표·휠)이 있으면 먼저 보낸다: 끄는 미리 보기가 그것을 덮어 가리지 않게.
+   */
+  function pastThreshold(d: Drag, clientX: number, clientY: number, alt: boolean, shift: boolean): boolean {
+    d.last = { x: clientX, y: clientY, alt, shift };
+    if (d.moved) return true;
+    if (Math.hypot(clientX - d.down.x, clientY - d.down.y) <= (d.resize ? 0 : DRAG_PX)) return false;
+    d.moved = true;
+    if (nudge.current) void flushPending().catch(() => {});
+    return true;
+  }
+
+  /** 끄는 것의 한 걸음: 사진 또는 글 상자. */
+  function stepDrag(d: Drag, clientX: number, clientY: number, alt: boolean, shift: boolean) {
+    if (d.kind === 'note') stepNoteDrag(d, clientX, clientY, alt, shift);
+    else stepPhotoDrag(d, clientX, clientY, alt, shift);
+  }
+
+  /**
    * 포인터가 (clientX, clientY)에 있다: 바라는 자리 → 맞춤(Alt면 건너뛴다) → moveStep(크기 손잡이면 stepResize). 옮기기는 4px 안쪽이 아직
    * 누르기다. 크기 손잡이는 문턱이 없다.
    */
   function stepPhotoDrag(d: PhotoDrag, clientX: number, clientY: number, alt: boolean, shift: boolean) {
-    d.last = { x: clientX, y: clientY, alt, shift };
-    if (!d.moved) {
-      if (Math.hypot(clientX - d.down.x, clientY - d.down.y) <= (d.resize ? 0 : DRAG_PX)) return;
-      d.moved = true;
-      // 모아 둔 값(화살표·휠)이 있으면 먼저 보낸다: 끄는 미리 보기가 그것을 덮어 가리지 않게
-      if (nudge.current) void flushPending().catch(() => {});
-    }
+    if (!pastThreshold(d, clientX, clientY, alt, shift)) return;
     const p = storyPoint(clientX, clientY);
     const k = scaleNow.current > 0 ? scaleNow.current : 1;
     if (d.resize) {
@@ -1588,8 +1707,9 @@ export function StoryPane(props: {
     const snapped = alt ? { box: want, guides: NO_GUIDES } : snapMove(d.blockers, want, d.width, SNAP_PX / k);
     const next = moveStep(d.blockers, d.current, snapped.box, d.width, { maxY: d.maxY });
     // 안·밖(설계 9.2): 재는 곳은 지금 그려진 묶음(.photos)의 화면 위 끝과, 안이면 이 걸음이 그릴 높이, 밖이면 나간 순간의 높이로 셈한 아래 끝이다
-    // (틈을 벌리는 끌기에서 포인터는 이 걸음이 내린 사진 안에 있다: 한 프레임 늦게 그려진 높이로 재면 빠르게 끌 때 "밖"이 되어 버린다)
-    const inHeight = bundleBottom([...d.others, next]);
+    // (틈을 벌리는 끌기에서 포인터는 이 걸음이 내린 사진 안에 있다: 한 프레임 늦게 그려진 높이로 재면 빠르게 끌 때 "밖"이 되어 버린다).
+    // 글 상자로 길어진 부분도 묶음 안이다(글 상자 설계 8장)
+    const inHeight = Math.max(bundleBottom([...d.others, next]), d.notes);
     const top = bundleTop(d, clientY, p.y, k);
     if (dragZone(d.out ? 'out' : 'in', clientY, top, top + (d.out ? d.out.height : inHeight) * k) === 'out') {
       // 나가면 미리 보기를 걷어 사진이 시작 자리로 돌아간다: 붙잡는 높이는 그때 그려지는 높이(이 걸음의 높이와 시작 높이 가운데 큰 것)다
@@ -1624,7 +1744,7 @@ export function StoryPane(props: {
       setDragPreview(preview);
     }
     const guides = mateIndex === null ? guidesOn(next, snapped.guides, d.width) : NO_GUIDES;
-    const height = bundleBottom(mateIndex === null ? [...d.others, next] : d.boxes);
+    const height = Math.max(bundleBottom(mateIndex === null ? [...d.others, next] : d.boxes), d.notes);
     const mate = mateIndex === null ? null : d.boxes[mateIndex]!;
     setMoving((v) => (v && !v.out && v.guides.x === guides.x && v.guides.y === guides.y && v.height === height && v.mate === mate
       ? v
@@ -1697,14 +1817,48 @@ export function StoryPane(props: {
       setDragPreview(d.cmd);
     }
     const guides = guidesOn(next, snapped.guides, d.width);
-    const height = bundleBottom([...d.others, next]);
+    const height = Math.max(bundleBottom([...d.others, next]), d.notes);
     setMoving((v) => (v?.resize && v.guides.x === guides.x && v.guides.y === guides.y && v.height === height && sameBox(v.resize.box, next)
       ? v
       : { blockId: d.blockId, itemId: d.itemId, origin: d.origin, height, guides, mate: null, resize: { handle: r.handle, box: next }, out: null }));
   }
 
+  /**
+   * 글 상자 끌기의 한 걸음(글 상자 설계 8장): 시작 칸에서 포인터가 간 만큼(이야기 px) noteMoved(크기 손잡이면 noteResized). 맞춤은 사진 끌기와
+   * 같은 거리이고 Alt면 없다. 칸은 코어처럼 다듬어(fitNote: 글이 들어가는 높이) 얹는다: 미리 보기와 크기 글과 보낼 값이 코어가 받을 칸이다.
+   * 시작 칸 그대로면(다듬어도 보이던 칸 그대로면) 보낼 것이 없다.
+   */
+  function stepNoteDrag(d: NoteDrag, clientX: number, clientY: number, alt: boolean, shift: boolean) {
+    if (!pastThreshold(d, clientX, clientY, alt, shift)) return;
+    const p = storyPoint(clientX, clientY);
+    const k = scaleNow.current > 0 ? scaleNow.current : 1;
+    const tol = alt ? 0 : SNAP_PX / k;
+    const dx = p.x - d.p0.x;
+    const dy = p.y - d.p0.y;
+    const step = d.resize
+      ? noteResized(d.start, d.resize, dx, dy, d.others, d.width, d.minH, d.maxBottom, tol)
+      : noteMoved(d.start, dx, dy, d.others, d.width, d.maxBottom, tol);
+    const next = fitNote({ ...d.note, box: step.box }, d.width).box;
+    const was = d.cmd; // 같은 칸이면 그 객체를 그대로 둔다: 포인터가 움직일 때마다 미리 보기를 다시 얹지 않게
+    if (sameBox(step.box, d.start) || sameBox(next, d.note.box)) d.cmd = null;
+    else if (was?.type !== 'updateNote' || !was.patch.box || !sameBox(was.patch.box, next)) {
+      d.cmd = { type: 'updateNote', blockId: d.blockId, noteId: d.noteId, patch: { box: next } };
+    }
+    if (d.cmd !== d.shown) {
+      d.shown = d.cmd;
+      setDragPreview(d.cmd);
+    }
+    const guides = guidesOn(next, step.guides, d.width);
+    const height = Math.max(d.base, next.y + next.h);
+    const same = (v: MoveView | null) => v !== null && v.noteId === d.noteId && v.guides.x === guides.x && v.guides.y === guides.y
+      && v.height === height && (d.resize === null || (v.resize !== null && sameBox(v.resize.box, next)));
+    setMoving((v) => (same(v)
+      ? v
+      : { blockId: d.blockId, noteId: d.noteId, origin: d.origin, height, guides, mate: null, resize: d.resize ? { handle: d.resize, box: next } : null, out: null }));
+  }
+
   /** 작업 면의 위·아래 끝 가까이에 있으면 굴리며 따라간다(블록 손잡이와 같은 값). 끝에 닿아 더 굴러가지 않으면 멈춘다. */
-  function scrollNearEdge(d: PhotoDrag) {
+  function scrollNearEdge(d: Drag) {
     if (d.frame !== null || typeof requestAnimationFrame !== 'function') return;
     const tick = () => {
       d.frame = null;
@@ -1716,7 +1870,7 @@ export function StoryPane(props: {
       const before = stage.scrollTop;
       stage.scrollTop += step;
       if (stage.scrollTop === before) return;
-      stepPhotoDrag(d, d.last.x, d.last.y, d.last.alt, d.last.shift);
+      stepDrag(d, d.last.x, d.last.y, d.last.alt, d.last.shift);
       d.frame = requestAnimationFrame(tick);
     };
     d.frame = requestAnimationFrame(tick);
@@ -1775,20 +1929,20 @@ export function StoryPane(props: {
   }
 
   /**
-   * 끌기를 끝낸다. commit이면(놓기) 자리가 시작과 다를 때 setItemBox 하나를 보낸다: 답이 올 때까지 그 자리에 얹어 두고, 거절되면 걷는다.
-   * "밖"에서 놓으면 놓을 곳이 있을 때만 movePhoto 하나(설계 9.2): 작은 사진은 흐려지고, 답이 오면 옛 자리에서 새 자리로 날아온다(sendMove).
-   * 놓을 곳이 없거나(종이 밖, 꽉 찬 묶음, 옮겨도 같은 곳) 그만두면(Esc, 포인터를 잃음, 창을 떠남, 문서가 바뀜) 보내지 않고 얹어 둔 것을 걷고,
-   * 작은 사진은 제자리로 돌아간다. 그만두면 고른 것은 그대로다(뒤의 click을 삼킨다).
+   * 끌기를 끝낸다. commit이면(놓기) 자리가 시작과 다를 때 명령 하나(사진은 setItemBox, 글 상자는 updateNote)를 보낸다: 답이 올 때까지 그 자리에
+   * 얹어 두고, 거절되면 걷는다. 사진을 "밖"에서 놓으면 놓을 곳이 있을 때만 movePhoto 하나(설계 9.2): 작은 사진은 흐려지고, 답이 오면 옛 자리에서
+   * 새 자리로 날아온다(sendMove). 놓을 곳이 없거나(종이 밖, 꽉 찬 묶음, 옮겨도 같은 곳) 그만두면(Esc, 포인터를 잃음, 창을 떠남, 문서가 바뀜)
+   * 보내지 않고 얹어 둔 것을 걷고, 작은 사진은 제자리로 돌아간다. 그만두면 고른 것은 그대로다(뒤의 click을 삼킨다).
    */
-  function endPhotoDrag(d: PhotoDrag, commit: boolean) {
+  function endDrag(d: Drag, commit: boolean) {
     if (photoDrag.current !== d) return;
     photoDrag.current = null;
     d.stop();
     if (!d.moved) return;
     setMoving(null);
     if (d.last.alt) guardAlt();
-    const out = d.out;
-    if (out) {
+    const out = d.kind === 'photo' ? d.out : null;
+    if (d.kind === 'photo' && out) {
       d.out = null;
       const figure = figureOf(d);
       const to = commit && out.drop !== null && out.drop.kind !== 'full' ? out.drop : null;
@@ -1812,7 +1966,9 @@ export function StoryPane(props: {
     if (index < 0) return null;
     const boxes = bundleBoxes(shownBlock, aspectList(shownBlock, ctx.assets), story.width);
     const start = boxes[index]!;
+    const notes = notesBottom(shownBlock);
     return {
+      kind: 'photo',
       pointerId: e.pointerId,
       blockId,
       itemId,
@@ -1821,8 +1977,9 @@ export function StoryPane(props: {
       start,
       others: boxes.filter((_, i) => i !== index),
       blockers: blockersFor(shownBlock, boxes, index),
+      notes,
       locked: ratioLocked(shownBlock),
-      maxY: dragMaxY(bundleBottom(boxes), start.h),
+      maxY: dragMaxY(Math.max(bundleBottom(boxes), notes), start.h),
       width: story.width,
       aspects: aspectsOf(docBlock, ctx.assets),
       origin: photosOffset(photosEl), // 블록이 미끄러지거나 자리를 잡는 중에 시작해도 종이 기준(measure와 같은 셈)
@@ -1843,40 +2000,80 @@ export function StoryPane(props: {
     };
   }
 
-  /** 끌기를 건다: 누른 요소(el)가 포인터를 붙잡고 window가 듣는다. 놓기·그만두기는 endPhotoDrag가, 듣기와 붙잡기를 거두는 것은 d.stop이 한다. */
-  function beginDrag(d: PhotoDrag, el: Element) {
+  /**
+   * 글 상자 하나의 끌기 값(옮기기와 크기 손잡이가 함께 쓴다, 글 상자 설계 8장). 보이는 묶음(답을 기다리는 값까지 얹은 것)에서 시작하고, 칸의 높이는
+   * 화면이 잰 그려진 높이다. 맞춤선은 사진 칸과 다른 글 상자. 고칠 수 있는 사진 묶음의 글 상자가 아니면 null.
+   */
+  function prepareNoteDrag(blockId: string, noteId: string, photosEl: HTMLElement, e: PointerEvent<Element>): NoteDrag | null {
+    if (!editable.some((b) => b.id === blockId)) return null;
+    const shownBlock = display.blocks.find((b) => b.id === blockId);
+    const docBlock = story.blocks.find((b) => b.id === blockId);
+    const note = shownBlock?.type === 'photos' ? shownBlock.notes?.find((n) => n.id === noteId) : undefined;
+    if (shownBlock?.type !== 'photos' || !note || docBlock?.type !== 'photos' || !docBlock.notes?.some((n) => n.id === noteId)) return null;
+    const aspects = aspectList(shownBlock, ctx.assets);
+    const photos = bundleGeometry(shownBlock, aspects, story.width);
+    const drawn = (n: Note): Box => ({ ...n.box, h: Math.max(n.box.h, geo.notes[n.id]?.h ?? 0) });
+    const others = [...photos.rects, ...(shownBlock.notes ?? []).filter((n) => n.id !== noteId).map(drawn)];
+    const start = drawn(note);
+    return {
+      kind: 'note',
+      pointerId: e.pointerId,
+      blockId,
+      noteId,
+      note,
+      start,
+      others,
+      base: Math.max(photos.height, bundleBottom(others)),
+      minH: lineHeight(note.size),
+      maxBottom: heightLimit(bundleHeight(shownBlock, aspects, story.width)),
+      width: story.width,
+      origin: photosOffset(photosEl),
+      down: { x: e.clientX, y: e.clientY },
+      p0: storyPoint(e.clientX, e.clientY),
+      last: { x: e.clientX, y: e.clientY, alt: e.altKey, shift: e.shiftKey },
+      resize: null,
+      cmd: null,
+      shown: null,
+      moved: false,
+      frame: null,
+      stop: () => {},
+    };
+  }
+
+  /** 끌기를 건다: 누른 요소(el)가 포인터를 붙잡고 window가 듣는다. 놓기·그만두기는 endDrag가, 듣기와 붙잡기를 거두는 것은 d.stop이 한다. */
+  function beginDrag(d: Drag, el: Element) {
     const { pointerId } = d;
     const onMove = (ev: globalThis.PointerEvent) => {
       if (ev.pointerId !== pointerId || photoDrag.current !== d) return;
-      stepPhotoDrag(d, ev.clientX, ev.clientY, ev.altKey, ev.shiftKey);
+      stepDrag(d, ev.clientX, ev.clientY, ev.altKey, ev.shiftKey);
       if (d.moved) scrollNearEdge(d);
     };
     const onUp = (ev: globalThis.PointerEvent) => {
       if (ev.pointerId !== pointerId || photoDrag.current !== d) return;
-      stepPhotoDrag(d, ev.clientX, ev.clientY, ev.altKey, ev.shiftKey);
-      endPhotoDrag(d, true);
+      stepDrag(d, ev.clientX, ev.clientY, ev.altKey, ev.shiftKey);
+      endDrag(d, true);
     };
     const onLost = (ev: globalThis.PointerEvent) => {
-      if (ev.pointerId === pointerId) endPhotoDrag(d, false);
+      if (ev.pointerId === pointerId) endDrag(d, false);
     };
-    const onBlur = () => endPhotoDrag(d, false);
+    const onBlur = () => endDrag(d, false);
     const onKey = (k: KeyboardEvent) => {
       // Esc는 끌기만 그만둔다(고른 것 풀기보다 먼저, 설계 9.8의 차례). 아직 누르기면 평소의 Esc다
       if (k.key === 'Escape' && k.type === 'keydown' && d.moved) {
         k.preventDefault();
         k.stopPropagation();
-        endPhotoDrag(d, false);
+        endDrag(d, false);
         return;
       }
-      // 크기 손잡이를 끄는 동안 Shift를 누르고 떼면 포인터가 그대로여도 그 자리에서 비율을 지키고 놓는다
+      // 사진의 크기 손잡이를 끄는 동안 Shift를 누르고 떼면 포인터가 그대로여도 그 자리에서 비율을 지키고 놓는다(글 상자는 Shift를 보지 않는다)
       if (k.key === 'Shift') {
-        if (d.resize && d.moved) stepPhotoDrag(d, d.last.x, d.last.y, d.last.alt, k.type === 'keydown');
+        if (d.resize && d.moved) stepDrag(d, d.last.x, d.last.y, d.last.alt, k.type === 'keydown');
         return;
       }
       if (k.key !== 'Alt') return;
       // Windows의 Chrome에서 Alt를 떼면 초점이 브라우저 메뉴로 간다: 끄는 동안의 Alt는 맞춤 끄기로만 쓴다
       k.preventDefault();
-      if (d.moved) stepPhotoDrag(d, d.last.x, d.last.y, k.type === 'keydown', d.last.shift);
+      if (d.moved) stepDrag(d, d.last.x, d.last.y, k.type === 'keydown', d.last.shift);
     };
     try {
       el.setPointerCapture(pointerId);
@@ -1910,9 +2107,19 @@ export function StoryPane(props: {
     photoDrag.current = d;
   }
 
-  /** 사진 묶음의 사진(고르지 않은 것도, 그 위의 글자를 눌러도)을 누르면 끌기를 준비한다. 고르기는 지금처럼 click(onPaperClick)이 한다. */
+  /**
+   * 사진 묶음의 사진(고르지 않은 것도, 그 위의 글자를 눌러도)이나 글 상자를 누르면 끌기를 준비한다. 글 상자는 사진 위에 그려진다: 사진보다
+   * 먼저 본다(글 상자 설계 8장). 고르기는 지금처럼 click(onPaperClick)이 한다.
+   */
   function startPhotoDrag(e: PointerEvent<HTMLDivElement>) {
     if (e.button !== 0 || cropOn || photoDrag.current || !paper.current) return;
+    const noteEl = (e.target as Element).closest?.('section[data-block-type="photos"] > .photos > .note[data-note-id]') as HTMLElement | null;
+    if (noteEl) {
+      const blockId = (noteEl.closest('section[data-block-id]') as HTMLElement | null)?.dataset.blockId;
+      const d = blockId && noteEl.parentElement ? prepareNoteDrag(blockId, noteEl.dataset.noteId!, noteEl.parentElement, e) : null;
+      if (d) beginDrag(d, noteEl);
+      return;
+    }
     const figure = (e.target as Element).closest?.('section[data-block-type="photos"] > .photos > figure[data-item-id]') as HTMLElement | null;
     const photosEl = figure?.parentElement;
     const blockId = (figure?.closest('section[data-block-id]') as HTMLElement | null)?.dataset.blockId;
@@ -1922,30 +2129,43 @@ export function StoryPane(props: {
     if (d) beginDrag(d, figure);
   }
 
-  /** 고른 사진의 크기 손잡이를 누르면 크기 바꾸기를 건다(설계 9.3). 옮기기와 같은 뼈대이고 문턱이 없다. 자르는 동안에는 손잡이가 없다. */
+  /**
+   * 고른 사진(설계 9.3)이나 글 상자(글 상자 설계 8장)의 크기 손잡이를 누르면 크기 바꾸기를 건다. 옮기기와 같은 뼈대이고 문턱이 없다.
+   * 자르는 동안에는 손잡이가 없다.
+   */
   function startResize(handle: Handle, e: PointerEvent<Element>) {
     if (e.button !== 0) return;
     e.stopPropagation();
     const sel = selected;
-    if (cropOn || photoDrag.current || !paper.current || !sel?.itemId) return;
+    if (cropOn || photoDrag.current || !paper.current || !sel || (!sel.itemId && !sel.noteId)) return;
     const photosEl = paper.current.querySelector<HTMLElement>(`section[data-block-id="${CSS.escape(sel.blockId)}"] > .photos`);
-    const d = photosEl ? prepareDrag(sel.blockId, sel.itemId, photosEl, e) : null;
+    if (sel.noteId) {
+      const n = photosEl ? prepareNoteDrag(sel.blockId, sel.noteId, photosEl, e) : null;
+      if (!n) return;
+      n.resize = handle;
+      beginDrag(n, e.currentTarget);
+      return;
+    }
+    const d = photosEl && sel.itemId ? prepareDrag(sel.blockId, sel.itemId, photosEl, e) : null;
     if (!d) return;
     d.resize = { handle, ...resizeLimits(d.start, d.boxes), labels: d.block.items[d.index]!.labels, sizes: geo.labels };
     beginDrag(d, e.currentTarget);
   }
 
-  // 끄는 묶음이 문서에서 바뀌면(다른 창, 되돌리기, 지우기) 끌기를 그만둔다. 끄는 묶음과 상관없는 변경과,
+  // 끄는 묶음(글 상자면 그 글 상자의 칸)이 문서에서 바뀌면(다른 창, 되돌리기, 지우기) 끌기를 그만둔다. 끄는 묶음과 상관없는 변경과,
   // 보낸 값의 답(시작할 때 이미 얹혀 보이던 칸)은 끌기를 그만두지 않는다.
   useLayoutEffect(() => {
     const d = photoDrag.current;
     if (!d) return;
     const block = story.blocks.find((b) => b.id === d.blockId);
-    if (block?.type === 'photos' && block.items.length === d.ids.length && block.items.every((it, i) => it.id === d.ids[i])) {
+    if (d.kind === 'note') {
+      const note = block?.type === 'photos' ? block.notes?.find((n) => n.id === d.noteId) : undefined;
+      if (note && sameBox(note.box, d.note.box)) return;
+    } else if (block?.type === 'photos' && block.items.length === d.ids.length && block.items.every((it, i) => it.id === d.ids[i])) {
       const boxes = bundleBoxes(block, aspectList(block, ctx.assets), story.width);
       if (boxes.every((b, i) => sameBox(b, d.boxes[i]!))) return;
     }
-    endPhotoDrag(d, false);
+    endDrag(d, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [story, ctx.assets]);
 
@@ -1954,22 +2174,24 @@ export function StoryPane(props: {
     const d = photoDrag.current;
     photoDrag.current = null;
     d?.stop();
-    d?.out?.ghost?.remove();
+    if (d?.kind === 'photo') d.out?.ghost?.remove();
     altGuard.current?.();
     clickGuard.current?.();
   }, []);
 
-  // 끄는 사진은 is-live(바로 따라온다, 위에 그린다), 그 묶음은 data-dragging. 종이의 그림은 StoryView가 그리므로 거기에 단다.
-  const movingKey = moving ? `${moving.blockId}/${moving.itemId}` : '';
+  // 끄는 사진이나 글 상자는 is-live(바로 따라온다, 위에 그린다), 그 묶음은 data-dragging. 종이의 그림은 StoryView가 그리므로 거기에 단다.
+  const movingKey = moving ? `${moving.blockId}/${moving.itemId ?? ''}/${moving.noteId ?? ''}` : '';
   useLayoutEffect(() => {
     if (!moving) return;
     const section = paper.current?.querySelector<HTMLElement>(`section[data-block-id="${CSS.escape(moving.blockId)}"]`);
-    const figure = section?.querySelector<HTMLElement>(`:scope > .photos > figure[data-item-id="${CSS.escape(moving.itemId)}"]`);
+    const live = section?.querySelector<HTMLElement>(moving.noteId !== undefined
+      ? `:scope > .photos > .note[data-note-id="${CSS.escape(moving.noteId)}"]`
+      : `:scope > .photos > figure[data-item-id="${CSS.escape(moving.itemId ?? '')}"]`);
     section?.setAttribute('data-dragging', '');
-    figure?.classList.add('is-live');
+    live?.classList.add('is-live');
     return () => {
       section?.removeAttribute('data-dragging');
-      figure?.classList.remove('is-live');
+      live?.classList.remove('is-live');
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [movingKey]);
@@ -1979,7 +2201,7 @@ export function StoryPane(props: {
   useLayoutEffect(() => {
     if (!moving?.mate && !moving?.out) return;
     const figure = paper.current?.querySelector<HTMLElement>(
-      `section[data-block-id="${CSS.escape(moving.blockId)}"] > .photos > figure[data-item-id="${CSS.escape(moving.itemId)}"]`,
+      `section[data-block-id="${CSS.escape(moving.blockId)}"] > .photos > figure[data-item-id="${CSS.escape(moving.itemId ?? '')}"]`,
     );
     figure?.classList.add('is-leaving');
     return () => figure?.classList.remove('is-leaving');
@@ -2600,6 +2822,18 @@ export function StoryPane(props: {
               active={moving?.resize?.handle}
               onStart={startResize}
               {...(ratioLocked(docBlock) ? { cornersOnly: true, cornerTitle: FACE_CORNER_TITLE } : {})}
+            />
+          )}
+          {/* 고른 글 상자의 크기 손잡이(글 상자 설계 8장): 그려진 칸(잰 높이) 위에. 글을 고치는 동안에는 없다 */}
+          {found?.note && noteBox && entry === null && (
+            <PhotoHandles
+              key={`note-${found.note.id}`}
+              rect={noteBox}
+              scale={s}
+              blockId={found.block.id}
+              active={moving?.resize?.handle}
+              cornerTitle={NOTE_CORNER_TITLE}
+              onStart={startResize}
             />
           )}
           {/* 사진 고르기 단추: 묶음이나 그 안의 사진을 골랐을 때만. Tab으로 가고(보이는 순서), 마우스는 지나간다(초점 테두리만 보인다) */}
