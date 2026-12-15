@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { NOTE_MIN_W } from '../../src/core/notes';
+import { fitNote, NOTE_MIN_W } from '../../src/core/notes';
 import type { Note, Story } from '../../src/core/types';
-import { noteMoved, noteNudged, noteResized, type NoteKey } from '../../src/web/noteDrag';
+import { noteFitted, noteMoved, noteNudged, noteResized, type NoteKey } from '../../src/web/noteDrag';
 import { HANDLE_NAMES } from '../../src/web/PhotoHandles';
 import { B, freeBundle, storyOf } from '../helpers/bundles';
 import { ctxOf, fakeLayout, fig, photoAsset, pull, renderPane } from '../helpers/weblayout';
@@ -106,6 +106,32 @@ describe('noteResized', () => {
   });
 });
 
+describe('noteFitted', () => {
+  // 두 줄 글(줄바꿈): 글 높이 96(48 × 2). 9.7em × 30 = 291px인 글: 폭 290에서 두 줄
+  const two = note({ text: '맛있다\n또 먹자' });
+  const long = note({ text: '맛있는 점심을 먹었다' });
+
+  test('a top handle that leaves the box lower than its text keeps the bottom edge: the top stops at the text height', () => {
+    expect(noteFitted(two, B(600, 1152, 352, 48), 'n', 1200)).toEqual(B(600, 1104, 352, 96));
+    expect(noteFitted(two, B(650, 1152, 302, 48), 'nw', 1200)).toEqual(B(650, 1104, 302, 96));
+    expect(noteFitted(two, B(600, 1152, 300, 48), 'ne', 1200)).toEqual(B(600, 1104, 300, 96));
+    // 좁혀서 한 줄이 두 줄이 되어도 아래 변은 그대로
+    expect(noteFitted(long, B(670, 1152, 282, 48), 'nw', 1200)).toEqual(B(670, 1104, 282, 96));
+    expect(noteFitted(long, B(600, 1152, 282, 48), 'ne', 1200)).toEqual(B(600, 1104, 282, 96));
+    // 코어가 다시 다듬어도 그대로다(보낸 칸 = 받은 칸)
+    const sent = noteFitted(two, B(600, 1152, 352, 48), 'n', 1200);
+    expect(fitNote({ ...two, box: sent }, 1200).box).toEqual(sent);
+  });
+
+  test('other handles, moves and boxes tall enough keep fitNote as it is; the top edge 0 is the one place the bottom gives', () => {
+    expect(noteFitted(two, B(600, 1000, 352, 48), 's', 1200)).toEqual(B(600, 1000, 352, 96));
+    expect(noteFitted(long, B(600, 1000, 282, 48), 'w', 1200)).toEqual(B(600, 1000, 282, 96));
+    expect(noteFitted(two, B(600, 1000, 352, 48), null, 1200)).toEqual(B(600, 1000, 352, 96));
+    expect(noteFitted(two, B(600, 1000, 352, 120), 'n', 1200)).toEqual(B(600, 1000, 352, 120));
+    expect(noteFitted(two, B(600, 20, 352, 48), 'n', 1200)).toEqual(B(600, 0, 352, 96));
+  });
+});
+
 describe('noteNudged', () => {
   const n = note();
   const at = (box: ReturnType<typeof B>, key: NoteKey, of: Note = n) => noteNudged(of, box, key, 1200, 20000);
@@ -188,6 +214,26 @@ describe('resize handles on a selected note', () => {
     expect(document.querySelector('.resize-size')?.textContent).toBe('402 × 260');
     up(handle('se'), 1002, 1260);
     expect(run.mock.calls).toEqual([[moved(B(600, 1000, 402, 260))]]);
+    await settle();
+  });
+
+  test('the top handle dragged past a two-line text stops at the text height: the bottom edge stays, in the preview and the command', async () => {
+    const { run } = renderPane(withNotes(note({ text: '맛있다\n또 먹자' })), N1, ctx);
+    pull(handle('n'), [776, 1000], [[776, 1150]], { up: false });
+    expect(spot(noteEl())).toEqual(['600px', '1104px', '352px', '96px']);
+    expect(document.querySelector('.resize-size')?.textContent).toBe('352 × 96');
+    // 더 내려도 위 변은 글 높이에서 멈춘다(포인터를 따라 미끄러지지 않는다)
+    fireEvent.pointerMove(handle('n'), { pointerId: 1, button: -1, buttons: 1, clientX: 776, clientY: 1300 });
+    expect(spot(noteEl())).toEqual(['600px', '1104px', '352px', '96px']);
+    up(handle('n'), 776, 1300);
+    expect(run.mock.calls).toEqual([[moved(B(600, 1104, 352, 96))]]);
+    await settle();
+  });
+
+  test('the top-left handle narrowing a note onto two lines keeps its bottom edge', async () => {
+    const { run } = renderPane(withNotes(note({ text: '맛있는 점심을 먹었다' })), N1, ctx);
+    pull(handle('nw'), [600, 1000], [[670, 1180]]);
+    expect(run.mock.calls).toEqual([[moved(B(670, 1104, 282, 96))]]);
     await settle();
   });
 

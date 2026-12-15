@@ -5,7 +5,7 @@ import type { AssetInfo } from '../core/library';
 import { looksOf, pictureArea } from '../core/looks';
 import { bundleBottom, bundleBoxes, bundleGeometry, cleanZoom, cropNudge, cropZoom, guidesOn, heightLimit, isFree, moveStep, readingOrder, sameBox, snapMove, stuckReason, swapChangesOrder, zoomOf, type Guides } from '../core/place';
 import { pullEdges, resizeLead, resizeLimits, resizeStep, snapResize, type Handle } from '../core/place';
-import { bundleHeight, fitNote, lineHeight, NOTE_DEFAULTS, notesBottom, noteSpot } from '../core/notes';
+import { bundleHeight, lineHeight, NOTE_DEFAULTS, notesBottom, noteSpot } from '../core/notes';
 import type { AssetRef, Block, GifBlock, Label, Note, PhotoItem, PhotosBlock, SequenceBlock, Story, Turn } from '../core/types';
 import { assetAspect, assetKey, StoryView, type RenderCtx } from '../render/StoryView';
 import { DRAG_TYPE, VIDEO_DRAG_TYPE } from './AssetPane';
@@ -24,7 +24,7 @@ import { faceCard } from '../core/looks';
 import { formatBytes, piecesOf, unsavedIn, type Piece } from './pieces';
 import { Toolbar } from './Toolbar';
 import { blankTakes, DRAG_PX, dragMaxY, dragZone, dropFor, nextPlace, sameDrop, SNAP_PX, swapMate, type Carried, type DropTarget, type MoveDrop, type MoveTarget } from './photoDrag';
-import { noteMoved, noteNudged, noteResized, type NoteKey } from './noteDrag';
+import { noteFitted, noteMoved, noteNudged, noteResized, type NoteKey } from './noteDrag';
 
 /** 고른 것: 블록, 그 사진, 사진 위의 글자, 또는 사진 묶음의 글 상자(noteId, 글 상자 설계 8장). */
 export type Selection = { blockId: string; itemId?: string; labelId?: string; noteId?: string } | null;
@@ -1825,8 +1825,8 @@ export function StoryPane(props: {
 
   /**
    * 글 상자 끌기의 한 걸음(글 상자 설계 8장): 시작 칸에서 포인터가 간 만큼(이야기 px) noteMoved(크기 손잡이면 noteResized). 맞춤은 사진 끌기와
-   * 같은 거리이고 Alt면 없다. 칸은 코어처럼 다듬어(fitNote: 글이 들어가는 높이) 얹는다: 미리 보기와 크기 글과 보낼 값이 코어가 받을 칸이다.
-   * 시작 칸 그대로면(다듬어도 보이던 칸 그대로면) 보낼 것이 없다.
+   * 같은 거리이고 Alt면 없다. 칸은 코어처럼 다듬어(noteFitted: 글이 들어가는 높이, 위쪽 손잡이면 아래 변 고정) 얹는다: 미리 보기와 크기 글과
+   * 보낼 값이 코어가 받을 칸이다. 시작 칸 그대로면(다듬어도 보이던 칸 그대로면) 보낼 것이 없다.
    */
   function stepNoteDrag(d: NoteDrag, clientX: number, clientY: number, alt: boolean, shift: boolean) {
     if (!pastThreshold(d, clientX, clientY, alt, shift)) return;
@@ -1838,7 +1838,7 @@ export function StoryPane(props: {
     const step = d.resize
       ? noteResized(d.start, d.resize, dx, dy, d.others, d.width, d.minH, d.maxBottom, tol)
       : noteMoved(d.start, dx, dy, d.others, d.width, d.maxBottom, tol);
-    const next = fitNote({ ...d.note, box: step.box }, d.width).box;
+    const next = noteFitted(d.note, step.box, d.resize, d.width);
     const was = d.cmd; // 같은 칸이면 그 객체를 그대로 둔다: 포인터가 움직일 때마다 미리 보기를 다시 얹지 않게
     if (sameBox(step.box, d.start) || sameBox(next, d.note.box)) d.cmd = null;
     else if (was?.type !== 'updateNote' || !was.patch.box || !sameBox(was.patch.box, next)) {

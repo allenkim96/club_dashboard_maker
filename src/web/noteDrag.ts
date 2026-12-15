@@ -39,6 +39,17 @@ export function noteResized(
   return { box, guides: guidesOn(box, snapped.guides, width) };
 }
 
+/**
+ * 코어처럼 다듬은 칸(fitNote: h를 글이 들어가는 높이까지 올린다). 위쪽 손잡이(n, nw, ne)면 늘어난 높이를 위로 올려 아래 변을 그대로 둔다:
+ * 반대쪽 변은 고정이고, 글보다 낮게 줄이면 위 변이 글 높이에서 멈춘다(글 상자 설계 8장). 좁혀서 줄이 는 때도 같다. 위 끝(0)에 닿으면 그때만
+ * 아래로 는다. 돌려주는 칸은 코어가 다시 다듬어도 그대로다. handle이 null이면(옮기기) fitNote 그대로.
+ */
+export function noteFitted(note: Omit<Note, 'id'>, box: Box, handle: Handle | null, width: number): Box {
+  const fit = fitNote({ ...note, box }, width).box;
+  if (!handle?.includes('n') || fit.h <= box.h) return fit;
+  return { ...fit, y: Math.max(0, box.y + box.h - fit.h) };
+}
+
 /** 글 상자의 키(글 상자 설계 8장): 화살표는 옮기고 Ctrl+화살표는 오른쪽·아래 변을 바꾼다. 비율을 지키며 키우기([ ])는 없다. */
 export type NoteKey = { move: [number, number] } | { edge: 'e' | 's'; by: number };
 
