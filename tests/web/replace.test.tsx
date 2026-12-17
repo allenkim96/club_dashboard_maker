@@ -44,7 +44,7 @@ const header = () => document.querySelector('.save-state') as HTMLElement;
 async function show() {
   vi.spyOn(api, 'assets').mockResolvedValue(ASSETS);
   vi.spyOn(api, 'story').mockResolvedValue(story());
-  vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+  vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
   const command = vi.spyOn(api, 'command').mockResolvedValue(story(2));
   render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
   await waitFor(() => expect(figure('i1')).not.toBeNull());
@@ -217,7 +217,7 @@ describe('바꾸기 after a held nudge', () => {
     const doc = (rev: number): Story => ({ ...storyOf(freeBundle('p1', { i1: B(0, 0, 400, 300) })), rev });
     vi.spyOn(api, 'assets').mockResolvedValue(ASSETS);
     vi.spyOn(api, 'story').mockResolvedValue(doc(1));
-    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
     const command = vi.spyOn(api, 'command').mockResolvedValue(doc(2));
     render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await waitFor(() => expect(figure('i1')).not.toBeNull());
@@ -239,7 +239,7 @@ describe('바꾸기 after a held nudge', () => {
     const doc = (rev: number): Story => ({ ...storyOf(freeBundle('p1', { i1: B(0, 0, 400, 300) })), rev });
     vi.spyOn(api, 'assets').mockResolvedValue(ASSETS);
     vi.spyOn(api, 'story').mockResolvedValue(doc(1));
-    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
     const command = vi.spyOn(api, 'command').mockRejectedValue(new ApiError(500, '저장하지 못했습니다'));
     render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await waitFor(() => expect(figure('i1')).not.toBeNull());

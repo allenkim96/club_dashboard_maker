@@ -177,7 +177,7 @@ describe('Editor: 빈 자리 채우기', () => {
   function setup(start: Story) {
     vi.spyOn(api, 'assets').mockResolvedValue(ASSETS);
     vi.spyOn(api, 'story').mockResolvedValue(start);
-    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
     render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
   }
 

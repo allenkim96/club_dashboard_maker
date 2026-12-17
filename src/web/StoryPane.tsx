@@ -5,6 +5,7 @@ import type { AssetInfo } from '../core/library';
 import { looksOf, pictureArea } from '../core/looks';
 import { bundleBottom, bundleBoxes, bundleGeometry, cleanZoom, cropNudge, cropZoom, guidesOn, heightLimit, isFree, moveStep, readingOrder, sameBox, snapMove, stuckReason, swapChangesOrder, zoomOf, type Guides } from '../core/place';
 import { pullEdges, resizeLead, resizeLimits, resizeStep, snapResize, type Handle } from '../core/place';
+import { isMemeRow } from '../core/memeSpot';
 import { bundleHeight, lineHeight, NOTE_DEFAULTS, NOTE_TEXT_MAX, notesBottom, noteSpot } from '../core/notes';
 import type { AssetRef, Block, GifBlock, Label, Note, PhotoItem, PhotosBlock, SequenceBlock, Story, Turn } from '../core/types';
 import { assetAspect, assetKey, StoryView, type RenderCtx } from '../render/StoryView';
@@ -16,6 +17,7 @@ import { DropSlot, TextEntry } from './DropSlot';
 import { Icon } from './Icon';
 import { clampLabelCenter, LabelLayer } from './LabelLayer';
 import { barPosition, TILT } from './fields';
+import { MEME_DRAG_TYPE } from './MemePanel';
 import { EASE_OUT, flyPhoto, reducedMotion, slideFrom } from './motion';
 import { carriesOutside, outsideIsVideo, readOutside, type OutsideDrop } from './outsideDrop';
 import { HANDLE_CURSOR, PhotoHandles } from './PhotoHandles';
@@ -380,7 +382,7 @@ export function toPhotoInputs(refs: AssetRef[], assets: Map<string, AssetInfo>):
   const out: PhotoInput[] = [];
   for (const ref of refs) {
     const a = assets.get(assetKey(ref));
-    if (!a || a.kind !== 'photo' || a.width <= 0 || a.height <= 0) continue;
+    if (!a || (a.kind !== 'photo' && a.kind !== 'meme') || a.width <= 0 || a.height <= 0) continue;
     out.push({ src: a.ref, takenAt: a.takenAt, aspect: a.width / a.height });
   }
   return out;
@@ -401,6 +403,8 @@ function readRefs(e: DragEvent): AssetRef[] | null {
 const carriesAssets = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes(DRAG_TYPE) || carriesOutside(e);
 const carriesVideo = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes(VIDEO_DRAG_TYPE) || outsideIsVideo(e);
 const carriedBy = (e: DragEvent): Carried => (carriesVideo(e) ? 'video' : 'photos');
+/** 자료 칸의 최근 짤(값은 보관함 id). 사진 끌기나 밖의 파일과 따로 받는다: 편집 화면이 활동 폴더로 복사한 뒤 짤 자리 규칙으로 넣는다. */
+const carriesMeme = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes(MEME_DRAG_TYPE);
 
 export function isTextField(t: EventTarget | null): boolean {
   if (!(t instanceof HTMLElement)) return false;
@@ -530,6 +534,13 @@ export function StoryPane(props: {
   onReplace?(): void;
   /** 빈 이야기의 `틀로 시작하기` */
   onStartTemplate?(): void;
+  /** 넣기 단추가 드러난 사이 자리(index번째 블록 앞, insertPhotos의 at)가 바뀔 때마다 알린다. 없으면 null(짤의 "지금 자리"). */
+  onOpenSlot?(index: number | null): void;
+  /**
+   * 최근 짤(MEME_DRAG_TYPE, 값은 보관함 id)을 놓았을 때: 사이 자리면 slot(insertPhotos의 at), 짤만 든 한 줄 묶음이면 blockId(그 줄에 더한다).
+   * 없으면 짤 끌기를 받지 않는다.
+   */
+  onDropMeme?(id: string, where: { blockId: string | null; slot: number | null }): void;
 }): React.JSX.Element {
   const { story, ctx, run, onSelect } = props;
   const root = useRef<HTMLDivElement>(null);
@@ -542,6 +553,12 @@ export function StoryPane(props: {
   const [entry, setEntry] = useState<Entry | null>(null);
   const [railTarget, setRailTarget] = useState<number | null>(null);
   const [near, setNear] = useState<number | null>(null);
+  // 드러난 넣기 자리를 편집 화면에 알린다(짤이 들어갈 자리). 칸이 사라지면 없음으로 돌린다.
+  const onOpenSlot = props.onOpenSlot;
+  useEffect(() => {
+    onOpenSlot?.(near);
+    return () => onOpenSlot?.(null);
+  }, [near, onOpenSlot]);
   const [dragPreview, setDragPreview] = useState<Command | null>(null);
   const [live, setLiveState] = useState(false); // 손으로 끄는 중: 종이의 글자와 사진이 늦지 않고 바로 따라온다
   /** live를 바로 읽는 값(글자·자르기 끌기가 살아 있는가): 늦게 시작한 값(commitAfterPending)이 지금 끄는 것의 미리 보기를 덮지 않게 */
@@ -2249,7 +2266,18 @@ export function StoryPane(props: {
   // ---------- 끌어 놓기 ----------
   /** 종이 위의 어디에 놓이는지: 사진 묶음 가운데면 그 묶음, 가장자리나 글 블록이면 가까운 경계. */
   function targetAt(e: DragEvent): DropTarget {
+    if (carriesMeme(e)) return memeTarget(targetAtPoint(e.target as Element, e.clientY, 'move'));
     return targetAtPoint(e.target as Element, e.clientY, carriedBy(e));
+  }
+
+  /**
+   * 최근 짤의 놓을 곳: 빈 자리는 채우지 않고 글 블록처럼 가까운 경계다('move'). 짤은 짤만 든 한 줄 묶음(isMemeRow)에만 더해지므로
+   * 다른 사진 묶음의 가운데는 그 묶음 바로 아래 경계로 본다(새 짤 묶음이 들어갈 곳이 밝아진다).
+   */
+  function memeTarget(t: DropTarget): DropTarget {
+    if (t.kind === 'slot') return t;
+    const i = editable.findIndex((b) => b.id === t.blockId);
+    return i >= 0 && isMemeRow(editable[i]!) ? { kind: 'block', blockId: t.blockId } : { kind: 'slot', index: i < 0 ? editable.length : i + 1 };
   }
 
   /**
@@ -2314,13 +2342,17 @@ export function StoryPane(props: {
   const sameTarget = (a: DropTarget | null, b: DropTarget) =>
     a !== null && a.kind === b.kind && (a.kind === 'slot' ? a.index === (b as { index: number }).index : a.blockId === (b as { blockId: string }).blockId);
 
+  const takesMeme = (e: DragEvent) => props.onDropMeme !== undefined && carriesMeme(e);
+
   function over(e: DragEvent, target: DropTarget) {
-    if (!carriesAssets(e)) return;
+    const meme = takesMeme(e);
+    if (!meme && !carriesAssets(e)) return;
     e.preventDefault();
     e.stopPropagation();
     e.dataTransfer.dropEffect = 'copy';
     if (!sameTarget(drop, target)) setDrop(target);
-    const what = carriedBy(e);
+    // 짤은 빈 자리를 채우지 않는다: 빈 자리가 밝아지지 않는다
+    const what = meme ? null : carriedBy(e);
     if (what !== carried) setCarried(what);
   }
 
@@ -2361,6 +2393,12 @@ export function StoryPane(props: {
     e.stopPropagation();
     setDrop(null);
     setCarried(null);
+    if (takesMeme(e)) {
+      // 최근 짤: 편집 화면이 활동 폴더로 복사한 뒤 넣는다. 사이 자리는 그 자리에, 짤만 든 묶음은 그 줄에(memeTarget).
+      const id = e.dataTransfer.getData(MEME_DRAG_TYPE);
+      if (id) props.onDropMeme!(id, target.kind === 'slot' ? { blockId: null, slot: target.index } : { blockId: target.blockId, slot: null });
+      return;
+    }
     if (carriesOutside(e)) {
       // 브라우저 밖의 파일: 먼저 폴더에 복사하고(편집 화면이 한다), 받은 자료를 목록에서 끌어 온 것처럼 놓는다.
       props.onDropFiles?.(readOutside(e), (copied) => placeCopied.current(target, copied));

@@ -73,7 +73,7 @@ export function registerAssetTools(server: McpServer, deps: AssetToolDeps): void
   }));
 
   server.registerTool('list_assets', {
-    description: '폴더의 사진·영상·컷·움짤을 번호를 붙여 나열하고 회원 이름을 알려 줍니다. 다른 도구의 번호는 이 목록의 순번입니다.',
+    description: '폴더의 사진·영상·컷·움짤·짤을 번호를 붙여 나열하고 회원 이름을 알려 줍니다. 다른 도구의 번호는 이 목록의 순번입니다.',
     inputSchema: z.object({ folder: FolderId }),
   }, deps.guard(async ({ folder }) => {
     const tool = await deps.tool();

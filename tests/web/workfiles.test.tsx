@@ -228,7 +228,7 @@ describe('Editor and the 작업 파일', () => {
   test('loading a work file replaces the document and says how to take it back', async () => {
     vi.spyOn(api, 'assets').mockResolvedValue([]);
     vi.spyOn(api, 'story').mockResolvedValue(story(1, '지금 글'));
-    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
     vi.spyOn(api, 'history').mockResolvedValue({ undo: [], redo: [] });
     vi.spyOn(api, 'workFiles').mockResolvedValue(LIST);
     vi.spyOn(api, 'checkWork').mockResolvedValue(CHECK);
@@ -248,7 +248,7 @@ describe('Editor and the 작업 파일', () => {
   test('틀로 저장…이 창을 열고, 저장하면 알림을 띄우고 초점을 돌린다', async () => {
     vi.spyOn(api, 'assets').mockResolvedValue([]);
     vi.spyOn(api, 'story').mockResolvedValue(story(1, '지금 글'));
-    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
     vi.spyOn(api, 'history').mockResolvedValue({ undo: [], redo: [] });
     const save = vi.spyOn(api, 'saveTemplate').mockResolvedValue({ id: 'abcdefghij12', name: '봄', builtIn: false, outline: '' });
     render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);

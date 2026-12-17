@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>짤 보내기 설정</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --panel: #232d2a;
+    --raise: #2e3936;
+    --edge: #3a4743;
+    --text: #eef2f0;
+    --text-dim: #9aa8a3;
+    --go: #43b075;
+    --go-deep: #399a66;
+    --on-go: #08130d;
+    --pick: #3f83f8;
+    --danger: #e5534b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--panel); color: var(--text);
+    font: 14px/1.55 'Pretendard Variable', Pretendard, SUIT, 'Malgun Gothic', sans-serif;
+    word-break: keep-all;
+  }
+  main { max-width: 540px; padding: 40px 32px 48px; }
+  h1 { margin: 0 0 28px; font-size: 20px; font-weight: 700; line-height: 1.3; }
+  label { display: block; margin-bottom: 4px; font-size: 15px; font-weight: 600; }
+  .help { margin: 0 0 12px; color: var(--text-dim); font-size: 13px; }
+  .row { display: flex; gap: 8px; }
+  input {
+    flex: 1; min-width: 0; height: 38px; padding: 0 12px; border-radius: 8px;
+    background: var(--raise); border: 1px solid var(--edge); color: var(--text);
+    font: inherit; font-variant-numeric: tabular-nums;
+  }
+  input::placeholder { color: var(--text-dim); }
+  input:focus-visible { outline: 2px solid var(--pick); outline-offset: 1px; border-color: transparent; }
+  input[aria-invalid='true'] { border-color: var(--danger); }
+  button {
+    height: 38px; padding: 0 18px; border: 0; border-radius: 8px;
+    background: var(--go); color: var(--on-go); font: inherit; font-weight: 700; cursor: pointer;
+  }
+  button:hover { background: var(--go-deep); }
+  button:focus-visible { outline: 2px solid var(--pick); outline-offset: 2px; }
+  .status { min-height: 1.55em; margin: 10px 0 0; font-size: 13px; color: var(--text-dim); }
+  .status.error { color: var(--danger); }
+  .status.saved { color: var(--go); }
+</style>
+</head>
+<body>
+<main>
+  <h1>짤 보내기 설정</h1>
+  <form id="form" novalidate>
+    <label for="address">도구 주소</label>
+    <p id="help" class="help">비워 두면 이 PC에서 켜진 도구를 저절로 찾습니다(127.0.0.1의 4300~4320번). 다른 번호로 띄운 도구에 보내려면 http://127.0.0.1:4400처럼 적습니다.</p>
+    <div class="row">
+      <input id="address" name="address" type="text" inputmode="url" autocomplete="off" spellcheck="false"
+        placeholder="비우면 자동으로 찾음" aria-describedby="help status">
+      <button type="submit">저장</button>
+    </div>
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+  </form>
+</main>
+<script type="module" src="options.js"></script>
+</body>
+</html>

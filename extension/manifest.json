@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "동호회 글 도구: 짤 보내기",
+  "version": "0.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtpJMBKNxM6jEm5rCdJmbhFbTXzEWV76KZwYcpuVT7i8coxF5cRoWhHUvPxDKEqnw4+Z0iVRqAro92m63X/p8UJpP63Dvx+muBHkHt5O1lPNchiujnouOPAeRJRJ+jjEiCGpg6p9VG8dQ7UULJUjIfsjMmKCufJWMB74fptl+hnCXVvRvuC+WvAYP0N5y+MrprSfKkE8gqLiE5ZC15v8hcvUDKFGk02cr7ny5U/gsnrJVjUK3tztU+pF7VML4K0n8MmlK4PUGcKyJyYQXQ/LjQMd7hTUNL8hai9EXXggv7V9+TvlAPwZ4iMODoJUWt+hhpiJlTqIXZU9dKJtnwDznNwIDAQAB",
+  "action": { "default_title": "짤 끌어서 도구로 보내기" },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
+  "commands": {
+    "capture": {
+      "suggested_key": { "default": "Alt+Shift+X" },
+      "description": "짤 끌어서 도구로 보내기"
+    }
+  },
+  "options_page": "options.html"
+}

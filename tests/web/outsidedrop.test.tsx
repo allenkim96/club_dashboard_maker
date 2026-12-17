@@ -190,7 +190,7 @@ describe('Editor copies dropped files into the folder first', () => {
   function stub(initial: AssetInfo[]) {
     const list = vi.spyOn(api, 'assets').mockResolvedValue(initial);
     vi.spyOn(api, 'story').mockResolvedValue(base([text]));
-    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
     vi.spyOn(api, 'history').mockResolvedValue({ undo: [], redo: [] });
     return list;
   }

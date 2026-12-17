@@ -116,7 +116,7 @@ test('Esc로 닫으면 아무것도 넣지 않는다', async () => {
 test('Editor: 틀로 시작하면 applyTemplate(at 0)이 나가고 첫 빈 자리가 골라진다', async () => {
   vi.spyOn(api, 'assets').mockResolvedValue([]);
   vi.spyOn(api, 'story').mockResolvedValue(emptyStory);
-  vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+  vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
   vi.spyOn(api, 'config').mockResolvedValue({ club: { members: ['Theo'] } });
   const filled: Story = {
     ...emptyStory, rev: 2,

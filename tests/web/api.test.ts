@@ -99,6 +99,36 @@ describe('api', () => {
     await expect(api.addFile(ACTIVITY, new File(['x'], '메모.txt'))).rejects.toMatchObject({ status: 415 });
   });
 
+  test('meme calls: addMeme sends image/png with the encoded name; the rest use /api/memes', async () => {
+    const asset = { ref: { root: 'activity', path: '등록/_도구/짤/좌절.png' }, kind: 'meme', name: '좌절.png' };
+    const meme = { id: 'abc', name: '좌절', width: 4, height: 3, bytes: 9, addedAt: 1, usedAt: 1 };
+    const fetchFn = stubFetch(
+      json(200, { asset, meme }), json(200, [meme]), json(200, { ...meme, name: '새' }), new Response(null, { status: 204 }),
+      json(200, { asset, meme }), json(404, { error: '최근 짤 목록에 없는 짤입니다' }),
+    );
+    const blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' });
+    await expect(api.addMeme(ACTIVITY, blob, '무한도전 #1')).resolves.toEqual({ asset, meme });
+    const [url, init] = fetchFn.mock.calls[0]!;
+    expect(url).toBe(`/api/activities/${ENCODED}/memes`);
+    expect(init?.method).toBe('POST');
+    expect(init?.body).toBe(blob);
+    const headers = new Headers(init?.headers);
+    expect(headers.get('Content-Type')).toBe('image/png');
+    expect(headers.get('X-Meme-Name')).toBe(encodeURIComponent('무한도전 #1'));
+    await expect(api.memes()).resolves.toEqual([meme]);
+    expect(fetchFn.mock.calls[1]![0]).toBe('/api/memes');
+    await expect(api.renameMeme('abc', '새')).resolves.toMatchObject({ name: '새' });
+    expect(fetchFn.mock.calls[2]![0]).toBe('/api/memes/abc');
+    expect(fetchFn.mock.calls[2]![1]?.method).toBe('PATCH');
+    await api.removeMeme('abc');
+    expect(fetchFn.mock.calls[3]![1]?.method).toBe('DELETE');
+    await api.memeFromLibrary(ACTIVITY, 'abc');
+    expect(fetchFn.mock.calls[4]![0]).toBe(`/api/activities/${ENCODED}/memes/from-library`);
+    expect(JSON.parse(String(fetchFn.mock.calls[4]![1]?.body))).toEqual({ id: 'abc' });
+    expect(api.memeImageUrl('a b')).toBe('/api/memes/a%20b/image');
+    await expect(api.memeFromLibrary(ACTIVITY, 'x')).rejects.toMatchObject({ status: 404, message: '최근 짤 목록에 없는 짤입니다' });
+  });
+
   test('imageUrl only builds the address', () => {
     const fetchFn = stubFetch();
     const url = api.imageUrl(ACTIVITY, { root: 'activity', path: '하위 폴더/사진 1.jpg' }, 320);
@@ -159,9 +189,10 @@ describe('api', () => {
     expect(fetchFn).toHaveBeenCalledTimes(2);
   });
 
-  test('onRev listens to the events stream and the returned function closes it', () => {
+  test('onEvents listens to one events stream (with the editor name) for revs and memes; the returned function closes it', () => {
     const made: FakeSource[] = [];
     class FakeSource {
+      onopen: (() => void) | null = null;
       onmessage: ((e: { data: string }) => void) | null = null;
       closed = false;
       constructor(readonly url: string) { made.push(this); }
@@ -169,14 +200,42 @@ describe('api', () => {
     }
     vi.stubGlobal('EventSource', FakeSource);
     const revs: number[] = [];
-    const stop = api.onRev(ACTIVITY, (rev) => revs.push(rev));
+    const memes: unknown[] = [];
+    const open = vi.fn();
+    const stop = api.onEvents(ACTIVITY, 'a1b2-c3', { rev: (rev) => revs.push(rev), meme: (m) => memes.push(m), open });
     expect(made).toHaveLength(1);
-    expect(made[0]!.url).toBe(`/api/activities/${ENCODED}/events`);
+    expect(made[0]!.url).toBe(`/api/activities/${ENCODED}/events?editor=a1b2-c3`);
+    made[0]!.onopen?.();
+    expect(open).toHaveBeenCalledTimes(1);
+    const asset = { ref: { root: 'activity', path: '등록/_도구/짤/짤.png' }, kind: 'meme' };
     made[0]!.onmessage?.({ data: JSON.stringify({ rev: 7 }) });
+    made[0]!.onmessage?.({ data: JSON.stringify({ meme: { ticket: 't1', asset } }) });
     made[0]!.onmessage?.({ data: 'not json' });
+    made[0]!.onmessage?.({ data: 'null' });
+    made[0]!.onmessage?.({ data: JSON.stringify({ meme: { ticket: 7, asset } }) });
+    made[0]!.onmessage?.({ data: JSON.stringify({ meme: { ticket: 't2' } }) });
     expect(revs).toEqual([7]);
+    expect(memes).toEqual([{ ticket: 't1', asset }]);
     stop();
     expect(made[0]!.closed).toBe(true);
+
+    // 이름이 없으면 바뀜만 듣는다(짤을 받을 편집 화면으로 올라가지 않는다)
+    api.onEvents(ACTIVITY, null, { rev: () => {}, meme: () => {} });
+    expect(made[1]!.url).toBe(`/api/activities/${ENCODED}/events`);
+  });
+
+  test('markActive and ackMeme post the editor name and the answer (204, no body)', async () => {
+    const fetchFn = stubFetch(new Response(null, { status: 204 }), new Response(null, { status: 204 }), new Response(null, { status: 204 }));
+    await expect(api.markActive(ACTIVITY, 'a1b2-c3')).resolves.toBeUndefined();
+    await expect(api.ackMeme(ACTIVITY, 't1', { ok: true })).resolves.toBeUndefined();
+    await expect(api.ackMeme(ACTIVITY, 't2', { ok: false, message: '가'.repeat(600) })).resolves.toBeUndefined();
+    const base = `/api/activities/${ENCODED}`;
+    expect(fetchFn.mock.calls.map(([u, i]) => [u, i?.method, new Headers(i?.headers).get('Content-Type'), JSON.parse(String(i?.body))])).toEqual([
+      [`${base}/active`, 'POST', 'application/json', { editor: 'a1b2-c3' }],
+      [`${base}/memes/ack`, 'POST', 'application/json', { ticket: 't1', ok: true }],
+      // 서버가 받는 까닭은 500자까지
+      [`${base}/memes/ack`, 'POST', 'application/json', { ticket: 't2', ok: false, message: '가'.repeat(500) }],
+    ]);
   });
 });
 

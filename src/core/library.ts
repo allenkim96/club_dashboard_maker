@@ -1,16 +1,16 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { contentHash, imageInfo, takenAtFromName } from './images';
-import { cutsDir, gifsDir, outputDir, toolDir } from './paths';
+import { cutsDir, gifsDir, memesDir, outputDir, toolDir } from './paths';
 import type { AssetRef } from './types';
 
 export type Activity = { name: string; dir: string; hasStory: boolean };
 /**
  * aliases: 내용이 같아 목록에서 뺀 다른 파일들(없으면 빈 배열). 이야기가 그 경로를 가리켜도 이 사진으로 찾는다.
- * cut과 gif는 도구가 영상에서 만든 것(등록\_도구\컷, 등록\_도구\움짤)이다. 고를 자료가 아니라 이야기가 쓰는 그림이다.
+ * cut과 gif는 도구가 영상에서 만든 것(등록\_도구\컷, 등록\_도구\움짤), meme은 붙여 넣은 짤(등록\_도구\짤)이다. 고를 자료가 아니라 이야기가 쓰는 그림이다.
  */
 export type AssetInfo = {
-  ref: AssetRef; aliases: AssetRef[]; kind: 'photo' | 'video' | 'cut' | 'gif'; name: string; bytes: number;
+  ref: AssetRef; aliases: AssetRef[]; kind: 'photo' | 'video' | 'cut' | 'gif' | 'meme'; name: string; bytes: number;
   width: number; height: number; takenAt: number | null; topLuma: number | null;
 };
 
@@ -271,6 +271,41 @@ export async function describeListed(activityDir: string, rel: string): Promise<
   return kept ? describe(kept) : null;
 }
 
+/** 짤(memesDir 바로 아래의 .png). 컷처럼 찍은 시각이 없고 중복 묶기도 하지 않는다. */
+export async function listMemes(activityDir: string): Promise<AssetInfo[]> {
+  const dir = memesDir(activityDir);
+  let entries;
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const names = entries
+    .filter((e) => e.isFile() && !e.name.startsWith('.') && path.extname(e.name).toLowerCase() === '.png')
+    .map((e) => e.name)
+    .sort(order);
+  const relDir = path.relative(path.resolve(activityDir), dir).split(path.sep).join('/');
+  const described = await mapLimited(names, CONCURRENCY, async (name): Promise<AssetInfo | null> => {
+    const abs = path.join(dir, name);
+    try {
+      const [st, info] = await Promise.all([fs.stat(abs), imageInfo(abs)]);
+      if (!info.width || !info.height) return null;
+      return {
+        ref: { root: 'activity', path: `${relDir}/${name}` }, aliases: [], kind: 'meme', name, bytes: st.size,
+        width: info.width, height: info.height, takenAt: null, topLuma: info.topLuma,
+      };
+    } catch {
+      return null;
+    }
+  });
+  return described.filter((a): a is AssetInfo => a !== null);
+}
+
+/** rel(활동 폴더 기준 '/' 경로)이 짤이면 listAssets가 설명할 모양 그대로 설명한다. 아니거나 읽을 수 없으면 null. */
+export async function describeMeme(activityDir: string, rel: string): Promise<AssetInfo | null> {
+  return (await listMemes(activityDir)).find((a) => a.ref.path === rel) ?? null;
+}
+
 export async function listAssets(activityDir: string): Promise<AssetInfo[]> {
   const out = outputDir(activityDir);
   const exported = new Set([...(await readExports(activityDir))].map((n) => path.join(out, n)));
@@ -286,5 +321,5 @@ export async function listAssets(activityDir: string): Promise<AssetInfo[]> {
     }
     return a.takenAt - b.takenAt || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   });
-  return [...list, ...(await listCuts(activityDir)), ...(await listGifs(activityDir))];
+  return [...list, ...(await listCuts(activityDir)), ...(await listGifs(activityDir)), ...(await listMemes(activityDir))];
 }

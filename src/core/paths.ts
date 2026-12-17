@@ -25,6 +25,11 @@ export function gifsDir(activityDir: string): string {
   return path.join(toolDir(activityDir), '움짤');
 }
 
+/** 붙여 넣거나 확장이 보낸 짤(PNG)이 모이는 곳. */
+export function memesDir(activityDir: string): string {
+  return path.join(toolDir(activityDir), '짤');
+}
+
 /** 버전 기록(자동 저장과 따로 남기는 문서 사본)이 모이는 곳. */
 export function versionsDir(activityDir: string): string {
   return path.join(toolDir(activityDir), '버전');
@@ -47,6 +52,11 @@ export function clubToolDir(clubRoot: string): string {
 export function userDir(): string {
   const home = process.env.CLUB_POST_MAKER_HOME;
   return home ? path.resolve(home) : path.join(os.homedir(), '.club-post-maker');
+}
+
+/** 이 PC의 최근 짤 보관함(그림과 목록.json). */
+export function memeLibraryDir(): string {
+  return path.join(userDir(), '짤');
 }
 
 // Windows 경로는 대소문자를 구분하지 않는다.

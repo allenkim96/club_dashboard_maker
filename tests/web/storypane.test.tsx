@@ -231,8 +231,8 @@ describe('Editor with useStory', () => {
     const stop = vi.fn();
     vi.spyOn(api, 'assets').mockResolvedValue(assets);
     const storyFn = vi.spyOn(api, 'story').mockResolvedValue(first);
-    vi.spyOn(api, 'onRev').mockImplementation((_a, cb) => {
-      onRev = cb;
+    vi.spyOn(api, 'onEvents').mockImplementation((_a, _e, on) => {
+      onRev = on.rev;
       return stop;
     });
     const command = vi.spyOn(api, 'command');

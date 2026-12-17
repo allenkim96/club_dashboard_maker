@@ -91,7 +91,7 @@ export function claudeRoutes(app: FastifyInstance, deps: ClaudeRouteDeps): void 
       // 목록에 있는 사진·컷만(별칭 경로 포함) 받는다.
       const listed = new Map<string, AssetRef>();
       for (const a of await listAssets(roots.activityDir)) {
-        if (a.kind !== 'photo' && a.kind !== 'cut') continue;
+        if (a.kind !== 'photo' && a.kind !== 'cut' && a.kind !== 'meme') continue;
         for (const r of [a.ref, ...a.aliases]) listed.set(r.path, a.ref);
       }
       const refs = body.data.photos.map((p) => {

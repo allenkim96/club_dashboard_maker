@@ -191,7 +191,7 @@ describe('App: start screen → editor', () => {
   function stubEditor() {
     vi.spyOn(api, 'assets').mockResolvedValue([]);
     vi.spyOn(api, 'story').mockResolvedValue({ version: 1, rev: 1, title: 't', width: 1200, blocks: [], exports: [] });
-    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
     vi.spyOn(api, 'history').mockResolvedValue({ undo: [], redo: [] });
   }
 

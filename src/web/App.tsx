@@ -3,17 +3,20 @@ import { indexAssets, storyRefs } from '../core/assetIndex';
 import type { AssetInfo } from '../core/library';
 import type { Command } from '../core/commands';
 import type { GifFile } from '../core/gifRules';
+import { memeCommand, memeSpot } from '../core/memeSpot';
 import type { AssetRef, Block, GifBlock, SequenceBlock, Story } from '../core/types';
 import type { Template } from '../core/templates';
 import type { CutFile } from '../core/video';
 import { assetKey, type RenderCtx } from '../render/StoryView';
-import { api, ApiError, explain, type ConfigView, type Folder, type VersionInfo } from './api';
+import { api, ApiError, explain, type ConfigView, type Folder, type IncomingMeme, type VersionInfo } from './api';
 import { AssetPane, DRAG_TYPE } from './AssetPane';
 import { ExportDialog } from './ExportDialog';
 import { FilmStrip } from './FilmStrip';
 import { HistoryMenu } from './HistoryMenu';
 import { frameOfCut } from './filmstripRules';
 import { Icon } from './Icon';
+import { MemePanel } from './MemePanel';
+import { clipboardImage, IMAGE_MAX_BYTES, IMAGE_TOO_BIG, IMAGE_UNREADABLE, toPng } from './memePaste';
 import { StageMinimap } from './Minimap';
 import { copyIntoFolder, LINK_ONLY_MESSAGE, refusalText, type OutsideDrop } from './outsideDrop';
 import { piecesOf, saveLabel, unsavedIn } from './pieces';
@@ -22,7 +25,7 @@ import { splitActivityName, Start } from './Start';
 import { FILL_HERE, findSelection, isTextField, SPLIT_GAP, StoryPane, type PieceBox, type Selection } from './StoryPane';
 import { shortAt } from './timeText';
 import { useHistory } from './useHistory';
-import { useStory } from './useStory';
+import { useStory, type StoryEvents } from './useStory';
 import { useZoom } from './useZoom';
 import { VersionPanel, VersionPreview, type Viewing } from './VersionPanel';
 import { TemplatePicker } from './TemplatePicker';
@@ -177,6 +180,21 @@ const GIF_REMAKE_FAILED = '움짤을 만들지 못했습니다. 다시 시도하
 const sameGif = (a: GifBlock, b: GifBlock) =>
   assetKey(a.video) === assetKey(b.video) && assetKey(a.src) === assetKey(b.src) && a.from === b.from && a.to === b.to && a.speed === b.speed;
 const STAGE_PAD = 32; // app.css의 .stage 위 여백과 같다
+const MEME_PLACED = '짤을 넣었습니다';
+const MEME_PENDING = '짤을 넣는 중입니다'; // 복사하는 중의 알림과 같은 말투
+const MEME_NOT_READY = '이야기를 읽는 중입니다. 잠시 뒤 다시 해 보세요';
+const MEME_FAILED = '짤을 넣지 못했습니다. 잠시 뒤 다시 해 보세요';
+const MEME_FROZEN = '옛 버전을 보는 중이라 넣지 못했습니다. 최근 짤에는 넣었습니다';
+/** 이 탭의 편집 화면 이름(짤 설계 9장): 페이지를 열 때 하나. 확장이 보낸 짤은 서버가 가장 최근에 쓴 이름 하나에만 보낸다. */
+const EDITOR_ID = crypto.randomUUID();
+/** 누르기·키로 "방금 썼다"를 알리는 가장 짧은 사이(ms) */
+const ACTIVE_EVERY = 2000;
+const inDialog = (t: EventTarget | null) => t instanceof Element && t.closest('dialog') !== null;
+
+/** 짤 넣기(placeMeme)의 결과. 못 넣었으면 그 까닭(화면에 띄울 문장). */
+export type MemePlaced = { ok: true } | { ok: false; message: string };
+/** 짤을 넣을 곳: 고른 블록과 열린 넣기 자리(memeSpot의 두 값). 주지 않으면 지금 고른 것과 지금 열린 넣기 자리. */
+export type MemeWhere = { blockId: string | null; slot: number | null };
 
 /**
  * 편집 화면의 틀: 위에 머리줄(폴더 이름, 저장 상태, 되돌리기, 저장), 아래에 아이콘 띠 | 자료 칸 | 작업 면.
@@ -197,7 +215,12 @@ export function Editor(props: {
   const [assets, setAssets] = useState<AssetInfo[] | null>(null);
   const [assetError, setAssetError] = useState<string | null>(null);
   const flush = useRef<(() => Promise<void>) | null>(null);
-  const { story, run, undo, redo, jump, adopt, error, busy } = useStory(activity, { before: () => flush.current?.() });
+  // 변경 알림은 탭마다 하나: useStory가 듣고, 이 화면에 온 짤과 연결이 열린 때는 아래 "확장이 보낸 짤"(inbox)에 넘긴다.
+  const inbox = useRef<Omit<StoryEvents, 'editor'> | null>(null);
+  const { story, run, undo, redo, jump, adopt, error, busy, latest, lastError } = useStory(activity, {
+    before: () => flush.current?.(),
+    events: { editor: EDITOR_ID, meme: (m) => inbox.current?.meme(m), open: () => inbox.current?.open?.() },
+  });
   const history = useHistory(activity, story?.rev ?? null);
   const [assetsOpen, setAssetsOpen] = useState(true);
   const [writeKey, setWriteKey] = useState(0);
@@ -573,6 +596,170 @@ export function Editor(props: {
     return () => document.removeEventListener('keydown', onKey);
   }, [undo, redo, frozen]);
 
+  // ---------- 짤(짤 설계 6장, 8장) ----------
+  // 짤 찾기의 마지막 검색어: 붙여넣은 짤의 이름이 된다(비면 서버가 `짤`). 자료 칸의 짤 찾기가 채운다.
+  const [memeTerm, setMemeTerm] = useState('');
+  // 바뀔 때마다 자료 칸의 최근 짤이 목록을 다시 받는다: 짤이 보관함에 들어오거나(붙여넣기) 맨 앞으로 올 때(최근 짤에서 넣기).
+  const [memesKey, setMemesKey] = useState(0);
+  const reloadMemes = useCallback(() => setMemesKey((n) => n + 1), []);
+  // "지금 자리"의 두 값: 고른 블록과 이야기 칸이 알린 열린 넣기 자리. 짤을 넣는 그때의 값을 읽도록 ref에 둔다.
+  const pickedNow = useRef<string | null>(null);
+  pickedNow.current = live?.blockId ?? null;
+  const openSlot = useRef<number | null>(null);
+  const onOpenSlot = useCallback((index: number | null) => {
+    openSlot.current = index;
+  }, []);
+  // 짤 하나를 지금 자리(또는 where)에 넣는다: 명령 하나, 되돌리기 한 번. 붙여넣기, 최근 짤, 확장이 부른다.
+  // 하나씩 차례로 넣는다: 잇달아 온 짤이 방금 넣은 묶음에 더해진다.
+  const memeLine = useRef<Promise<unknown>>(Promise.resolve());
+  const placeMeme = useCallback((asset: AssetInfo, where?: MemeWhere): Promise<MemePlaced> => {
+    const place = async (): Promise<MemePlaced> => {
+      const key = assetKey(asset.ref);
+      // 그림 비율과 작은 그림이 보이도록 자료 목록을 먼저 다시 받는다. 받지 못하면 이 짤만 더한다.
+      await api.assets(activity).then(setAssets, () => setAssets((prev) => [...(prev ?? []).filter((a) => assetKey(a.ref) !== key), asset]));
+      const before = latest();
+      if (before === null) return { ok: false, message: MEME_NOT_READY };
+      const { blockId, slot } = where ?? { blockId: pickedNow.current, slot: openSlot.current };
+      const spot = memeSpot(before, blockId, slot);
+      if (!(await run(memeCommand(spot, { src: asset.ref, takenAt: null, aspect: asset.width / asset.height })))) {
+        return { ok: false, message: lastError() ?? MEME_FAILED };
+      }
+      const after = latest() ?? before;
+      // 넣은(또는 더한) 묶음을 고른다: 새 묶음은 이 짤을 담고 전에 없던 블록이다.
+      const known = new Set(before.blocks.map((b) => b.id));
+      const placed = spot.kind === 'add'
+        ? spot.blockId
+        : after.blocks.find((b) => b.type === 'photos' && !known.has(b.id) && b.items.some((it) => assetKey(it.src) === key))?.id;
+      if (placed !== undefined) {
+        pickedNow.current = placed;
+        setSelected({ blockId: placed });
+        if (spot.kind === 'insert') setReveal(placed);
+      }
+      // 쓴 넣기 자리는 닫는다: 포인터가 그 자리에 머물러도 이어서 넣는 짤은 방금 넣은 묶음에 더해진다.
+      if (where === undefined && slot !== null) openSlot.current = null;
+      setNotice({ text: MEME_PLACED, rev: after.rev });
+      return { ok: true };
+    };
+    const done = memeLine.current.then(place);
+    memeLine.current = done.catch(() => undefined);
+    return done;
+  }, [activity, run, latest, lastError]);
+
+  // Ctrl+V: 클립보드의 그림을 짤로 넣는다. 글을 넣는 칸(글 문단, 글 상자, 제목, 설정 칸 등)과 대화 상자에서는 그 칸에 맡긴다.
+  // 그림이 없으면(글만 있으면) 아무것도 하지 않는다. 옛 판을 보는 동안은 쉰다.
+  // 넣는 중인 붙여넣기의 수: 하나라도 남아 있는 동안 화면 아래에 "넣는 중"을 띄운다(잇달아 붙여 넣어도 깜박이지 않는다).
+  const [memesPending, setMemesPending] = useState(0);
+  const pasteMeme = useCallback(async (image: File) => {
+    setDropNote(null);
+    setMemesPending((n) => n + 1);
+    try {
+      const png = await toPng(image);
+      if (png.size > IMAGE_MAX_BYTES) {
+        setDropNote(IMAGE_TOO_BIG);
+        return;
+      }
+      const { asset } = await api.addMeme(activity, png, memeTerm);
+      reloadMemes();
+      const placed = await placeMeme(asset);
+      if (!placed.ok) setDropNote(placed.message);
+    } catch (e) {
+      // 서버가 거절한 까닭(그림이 너무 큽니다 등). 브라우저가 그림을 읽지 못했으면 서버와 같은 문장.
+      setDropNote(e instanceof ApiError ? e.message : IMAGE_UNREADABLE);
+    } finally {
+      setMemesPending((n) => n - 1);
+    }
+  }, [activity, memeTerm, placeMeme, reloadMemes]);
+
+  // 최근 짤에서 넣기(자료 칸의 "이 자리에 넣기", 종이에 끌어 놓기): 활동 폴더로 복사한 뒤(이미 있으면 그 파일) 넣는다.
+  // 붙여넣기와 같은 "넣는 중" 알림과 실패 알림을 쓴다. where가 없으면 지금 자리.
+  const placeFromLibrary = useCallback(async (id: string, where?: MemeWhere) => {
+    setDropNote(null);
+    setMemesPending((n) => n + 1);
+    try {
+      const { asset } = await api.memeFromLibrary(activity, id);
+      reloadMemes();
+      const placed = await placeMeme(asset, where);
+      if (!placed.ok) setDropNote(placed.message);
+    } catch (e) {
+      setDropNote(e instanceof ApiError ? e.message : MEME_FAILED);
+    } finally {
+      setMemesPending((n) => n - 1);
+    }
+  }, [activity, placeMeme, reloadMemes]);
+  const dropMeme = useCallback((id: string, where: MemeWhere) => void placeFromLibrary(id, where), [placeFromLibrary]);
+  useEffect(() => {
+    if (!ready || frozen) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const at = document.activeElement;
+      if (isTextField(at) || isTextField(e.target) || inDialog(at) || inDialog(e.target)) return;
+      const image = clipboardImage(e.clipboardData);
+      if (image === null) return;
+      e.preventDefault();
+      void pasteMeme(image);
+    };
+    document.addEventListener('paste', onPaste);
+    return () => document.removeEventListener('paste', onPaste);
+  }, [ready, frozen, pasteMeme]);
+
+  // ---------- 확장이 보낸 짤(짤 설계 9장) ----------
+  // 서버는 짤을 "가장 최근에 쓴 편집 화면" 하나에 보낸다. 창이 앞으로 올 때, 다시 보일 때, 이 화면을 누르거나 키를 칠 때(2초에 한 번까지) 알린다.
+  // 변경 알림이 (다시) 열릴 때는 이 창에 초점이 있을 때만 알린다: 뒤에서 열린 탭이 짤을 가져가지 않게(서버도 연결만으로는 쓴 것으로 치지 않고,
+  // 같은 활동으로 다시 이으면 이 탭의 마지막 순위를 그대로 쓴다). 알리기와 답하기는 실패해도 넘긴다.
+  const lastActive = useRef(-Infinity);
+  const markActive = useCallback((use: boolean) => {
+    const now = Date.now();
+    if (use && now - lastActive.current < ACTIVE_EVERY) return;
+    lastActive.current = now;
+    api.markActive(activity, EDITOR_ID).catch(() => undefined);
+  }, [activity]);
+  useEffect(() => {
+    const onFocus = () => markActive(false);
+    const onShown = () => {
+      if (document.visibilityState === 'visible') markActive(false);
+    };
+    const onUse = () => markActive(true);
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onShown);
+    document.addEventListener('pointerdown', onUse, true);
+    document.addEventListener('keydown', onUse, true);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onShown);
+      document.removeEventListener('pointerdown', onUse, true);
+      document.removeEventListener('keydown', onUse, true);
+    };
+  }, [markActive]);
+  // 서버가 이미 활동 폴더와 최근 짤에 놓은 짤: 붙여넣기와 같은 길로 지금 자리에 넣고, 넣었는지 한 번만 답한다.
+  const answered = useRef(new Set<string>());
+  const receiveMeme = useCallback(async ({ ticket, asset }: IncomingMeme) => {
+    if (answered.current.has(ticket)) return;
+    answered.current.add(ticket);
+    const answer = (result: MemePlaced) => void api.ackMeme(activity, ticket, result).catch(() => undefined);
+    reloadMemes();
+    if (frozen) {
+      answer({ ok: false, message: MEME_FROZEN });
+      return;
+    }
+    setDropNote(null);
+    setMemesPending((n) => n + 1);
+    try {
+      const placed = await placeMeme(asset);
+      if (!placed.ok) setDropNote(placed.message);
+      answer(placed);
+    } catch {
+      setDropNote(MEME_FAILED);
+      answer({ ok: false, message: MEME_FAILED });
+    } finally {
+      setMemesPending((n) => n - 1);
+    }
+  }, [activity, frozen, placeMeme, reloadMemes]);
+  inbox.current = {
+    meme: (m) => void receiveMeme(m),
+    open: () => {
+      if (document.hasFocus()) markActive(false);
+    },
+  };
+
   // 내용이 같은 복사본의 경로로도 사진을 찾는다(내보내기와 같은 표).
   const assetIndex = useMemo(() => indexAssets(assets ?? []), [assets]);
 
@@ -791,6 +978,7 @@ export function Editor(props: {
                   fillPicked={fillPicked}
                   onOpenVideo={replacing !== null ? undefined : openVideoAtEnd} videoSeconds={videoSeconds} onDropFiles={frozen ? undefined : dropOnList} fresh={fresh}
                   onPickOne={replacing !== null ? pickReplacement : null}
+                  memes={<MemePanel reloadKey={memesKey} term={memeTerm} onSearch={setMemeTerm} onPlace={(id) => placeFromLibrary(id)} />}
                 />
               )}
             </aside>
@@ -830,6 +1018,8 @@ export function Editor(props: {
                   onCancelReplace={() => setReplacing(null)}
                   onReplace={startReplace}
                   onStartTemplate={frozen ? undefined : () => setPickingTemplate(true)}
+                  onOpenSlot={onOpenSlot}
+                  onDropMeme={frozen ? undefined : dropMeme}
                 />
               )}
             </main>
@@ -848,6 +1038,8 @@ export function Editor(props: {
               <p className="stage-notice float" role="status">
                 {`파일을 폴더에 복사하는 중입니다${copying.total > 1 ? ` (${Math.min(copying.done + 1, copying.total)}/${copying.total})` : ''}`}
               </p>
+            ) : memesPending > 0 ? (
+              <p className="stage-notice float" role="status">{MEME_PENDING}</p>
             ) : dropNote !== null ? (
               <p className="stage-notice float is-error" role="alert">{dropNote}</p>
             ) : (

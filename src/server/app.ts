@@ -19,10 +19,12 @@ import { HISTORY_LIMIT, StoryStore, StoryVersionError } from '../core/store';
 import { claudeRoutes } from './claude';
 import { claudeSetup, TOOL_ROOT } from './claudeSetup';
 import { findBlanks, findPlaceholders } from '../core/placeholders';
+import { memeRoutes } from './memes';
 import { templateRoutes } from './templates';
 import type { AssetRef, Story } from '../core/types';
 import { extractCuts, openVideo, previewFrame, videoPoster, videoSheet } from '../core/video';
 import { API_VERSION, APP_NAME } from './discovery';
+import { EXTENSION_ORIGIN } from './extension';
 import {
   checkWorkFile, listWorkFiles, parseWorkFile, readWorkFileByName, WORK_CONTENT_LIMIT, writeWorkFile,
 } from '../core/workfiles';
@@ -66,6 +68,11 @@ const devOriginsFromEnv = (): Set<string> =>
   new Set((process.env.CLUB_POST_MAKER_DEV_ORIGINS ?? '').split(',').map((s) => originOf(s.trim())).filter((o): o is string => o !== null));
 
 const ALLOWED_FETCH_SITES = new Set(['same-origin', 'none']);
+/** 저장소의 확장(고정한 ID의 출처)이 부를 수 있는 길: 도구 찾기와 짤 받기뿐. "방식 + 라우터가 맞춘 길"로 견준다. */
+const EXTENSION_ROUTES = new Set(['GET /api/hello', 'POST /api/memes/incoming']);
+/** 확장의 요청에 크롬이 붙이는 Sec-Fetch-Site로 받는 값(없어도 받는다). */
+const EXTENSION_FETCH_SITES = new Set(['none', 'cross-site', 'same-site']);
+const DEFAULT_MEME_ACK_MS = 8000;
 const DRIVE_PATH_MESSAGE = '이 PC의 드라이브 경로(예: D:\\동호회)만 쓸 수 있습니다';
 
 /** 이 PC의 드라이브 문자로 시작하는 절대 경로인가. 네트워크 경로(\\host, //host)와 드라이브 없는 경로는 아니다. */
@@ -134,8 +141,13 @@ function safeBaseName(title: string, fallback: string): string {
   return name;
 }
 
-/** now: 지금 시각(작업 기록·버전·작업 파일의 시각). 테스트가 기다리지 않고 시간을 옮기려고 바꾼다. maxUploadBytes: 끌어다 놓은 파일 하나의 최대 크기(기본 4 GB, 테스트가 줄인다). */
-export type BuildOptions = { webRoot?: string; pollMs?: number; heartbeatMs?: number; now?: () => Date; maxUploadBytes?: number };
+/**
+ * now: 지금 시각(작업 기록·버전·작업 파일의 시각). 테스트가 기다리지 않고 시간을 옮기려고 바꾼다. maxUploadBytes: 끌어다 놓은 파일 하나의 최대 크기(기본 4 GB, 테스트가 줄인다).
+ * memeAckMs: 확장이 보낸 짤을 편집 화면이 넣었다고 답하기를 기다리는 가장 긴 시간(기본 8초).
+ */
+export type BuildOptions = {
+  webRoot?: string; pollMs?: number; heartbeatMs?: number; now?: () => Date; maxUploadBytes?: number; memeAckMs?: number;
+};
 
 export async function buildApp(options: BuildOptions = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: 'error' }, forceCloseConnections: true });
@@ -170,6 +182,13 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     const host = hostUrl(req.headers.host);
     if (host === null || !ALLOWED_HOSTNAMES.has(host.hostname)) throw refuse();
     const origin = req.headers.origin;
+    // 저장소의 확장은 두 길만, 그 확장의 Sec-Fetch-Site로만. 길은 인코딩을 푼 뒤 라우터가 맞춘 길이라 %61pi 같은 모양에 속지 않는다.
+    if (origin === EXTENSION_ORIGIN) {
+      if (!EXTENSION_ROUTES.has(`${req.method} ${req.routeOptions.url}`)) throw refuse();
+      const extSite = req.headers['sec-fetch-site'];
+      if (extSite !== undefined && !EXTENSION_FETCH_SITES.has(String(extSite))) throw refuse();
+      return;
+    }
     if (origin !== undefined) {
       const o = originOf(origin);
       if (o === null || (o !== host.origin && !devOrigins.has(o))) throw refuse();
@@ -224,6 +243,8 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   claudeRoutes(app, { activityRoots, storeFor, watchers: (roots) => watching.get(folderKey(roots)) ?? 0, listedVideo, videoWork });
 
   templateRoutes(app, { activityRoots, storeFor });
+  const memes = await memeRoutes(app, { activityRoots, folderKey, ackMs: options.memeAckMs ?? DEFAULT_MEME_ACK_MS });
+  closers.add(() => memes.closeAll());
 
   // 한 PC에 하나만 켜기 위한 신분 확인: 켜져 있는 도구가 이 도구이고 어느 판인지 알려 준다.
   app.get('/api/hello', async () => ({ app: APP_NAME, version: API_VERSION }));
@@ -505,11 +526,13 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     let beat: NodeJS.Timeout | undefined;
     const watchKey = folderKey(roots);
     watching.set(watchKey, (watching.get(watchKey) ?? 0) + 1);
+    let leave = () => {};
     const close = () => {
       closed = true;
       const left = (watching.get(watchKey) ?? 1) - 1;
       if (left > 0) watching.set(watchKey, left);
       else watching.delete(watchKey);
+      leave();
       clearInterval(poll);
       clearInterval(beat);
       closers.delete(close);
@@ -526,6 +549,9 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     cleanup = () => { if (!closed) close(); };
     res.on('error', cleanup);
     closers.add(close);
+    // ?editor=<이름>이면 이 연결을 확장의 짤을 받을 편집 화면으로 올린다(close가 뺀다).
+    const editor = (req.query as { editor?: unknown }).editor;
+    leave = memes.join({ id: editor, key: watchKey, activityDir: roots.activityDir, send: (data) => send(`data: ${JSON.stringify(data)}\n\n`) });
     send(`data: ${JSON.stringify({ rev: first })}\n\n`);
     poll = setInterval(() => {
       store.rev().then((rev) => {

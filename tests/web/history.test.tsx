@@ -119,7 +119,7 @@ describe('Editor and the 작업 내역', () => {
   function stub(view: HistoryView | Error = VIEW) {
     vi.spyOn(api, 'assets').mockResolvedValue([]);
     vi.spyOn(api, 'story').mockResolvedValue(story(1));
-    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
     return view instanceof Error ? vi.spyOn(api, 'history').mockRejectedValue(view) : vi.spyOn(api, 'history').mockResolvedValue(view);
   }
   const show = async () => {

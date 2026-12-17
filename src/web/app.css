@@ -4442,3 +4442,225 @@ button:active:not(:disabled) {
   color: var(--danger);
   font-size: var(--fs-12);
 }
+
+/* ==================== 자료 칸의 짤 칸 (짤 설계: docs/superpowers/specs/2026-12-17-memes-and-extension-design.md 8장) ==================== */
+
+/* 머리 바로 아래 접히는 칸: 짤 찾기(검색어, 구글, 네이버)와 이 PC의 최근 짤. 사진 목록을 밀어내지 않게 낮게 둔다 */
+.meme-panel {
+  padding: 8px 14px 12px;
+  border-bottom: 1px solid var(--edge);
+}
+.meme-panel:not(.is-open) {
+  padding-bottom: 8px;
+}
+.meme-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.meme-title {
+  flex: 1;
+  margin: 0;
+  font-size: var(--fs-13);
+}
+.meme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  margin-left: -6px;
+  padding: 0 8px 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.meme-toggle:hover {
+  background: var(--raise);
+}
+.meme-toggle .icon {
+  color: var(--text-dim);
+  transition: transform var(--t-fast) var(--ease-out);
+}
+.meme-toggle[aria-expanded='false'] .icon {
+  transform: rotate(-90deg);
+}
+.meme-count {
+  color: var(--text-dim);
+  font-size: var(--fs-12);
+}
+.meme-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr); /* 입력 칸의 본래 폭이 칸을 넓히지 않게 */
+  gap: 10px;
+  margin-top: 6px;
+  animation: fade-in var(--t-mid) ease both;
+}
+.meme-search {
+  display: flex;
+  gap: 6px;
+}
+.meme-search .meme-term {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  font-size: var(--fs-13);
+}
+/* 새 탭을 여는 두 단추: 테두리만 있는 단추(넣기 단추보다 한 단계 낮다) */
+.meme-search .meme-engine {
+  height: 32px;
+  padding: 0 10px;
+  border-color: var(--edge);
+  font-size: var(--fs-13);
+}
+.meme-search .meme-engine:hover:not(:disabled) {
+  background: var(--raise);
+}
+.meme-search .meme-engine:disabled {
+  color: var(--text-dim);
+  opacity: 0.55;
+}
+.meme-recent-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+}
+.meme-recent-title {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.meme-recent-head .meme-filter {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  font-size: var(--fs-12);
+}
+.meme-empty {
+  color: var(--text-dim);
+  font-size: var(--fs-12);
+}
+/* 작은 그림: 같은 높이의 한 줄씩(이야기에 넣으면 짤이 그렇게 놓인다), 제 비율 그대로. 두 줄이 넘으면 칸 안에서 굴린다 */
+.meme-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 166px;
+  margin: -3px;
+  padding: 3px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--edge) transparent;
+}
+.meme-grid > li {
+  display: flex;
+  max-width: 100%;
+}
+.meme {
+  position: relative;
+  display: block;
+  height: 64px;
+  min-width: 24px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-thumb);
+  overflow: hidden;
+  background: var(--raise);
+  cursor: grab;
+}
+.meme img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity var(--t-mid) ease;
+}
+.meme img.is-loaded {
+  opacity: 1;
+}
+.meme:hover {
+  box-shadow: 0 0 0 2px var(--edge);
+}
+.meme:active:not(:disabled) {
+  cursor: grabbing;
+}
+.meme[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px var(--pick), 0 0 0 2px var(--pick);
+}
+/* 고른 짤: 이름, 이름 바꾸기, 넣기와 목록에서 빼기 */
+.meme-picked {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-control);
+  background: var(--chrome);
+  animation: rise-in var(--t-mid) var(--ease-out) both;
+}
+.meme-picked-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 30px;
+}
+.meme-picked-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.meme-rename {
+  flex: none;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  cursor: pointer;
+}
+.meme-rename:hover:not(:disabled) {
+  background: var(--raise);
+  color: var(--text);
+}
+.meme-picked .meme-name-field {
+  width: 100%;
+  height: 30px;
+  font-size: var(--fs-13);
+}
+.meme-picked .meme-name-field[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+.meme-picked-actions {
+  display: flex;
+  gap: 6px;
+}
+.meme-picked .meme-place {
+  flex: 1;
+  height: 32px;
+  padding: 0 12px;
+  font-size: var(--fs-13);
+}
+.meme-picked .meme-remove {
+  height: 32px;
+  padding: 0 10px;
+  font-size: var(--fs-13);
+}
+.meme-note {
+  font-size: var(--fs-12);
+}

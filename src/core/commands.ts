@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { groupPhotos, type PhotoInput } from './arrange';
-import { effectiveKind } from './layout';
+import { effectiveKind, LAYOUT_FIT, LAYOUT_NAMES } from './layout';
 import { faceCard, floatingOf, looksOf } from './looks';
 import { fitNote, lineHeight, NO_NOTE, NOTE_MIN_W, NOTE_ONLY_PHOTOS, NOTE_SAME, NOTE_SIZE, notesBottom, noteTextProblem, refitNote } from './notes';
 import { scaleEdges, WIDTH_BAD, WIDTH_RANGE, WIDTH_SAME } from './width';
@@ -19,13 +19,15 @@ export type GifInput = Omit<GifBlock, 'id' | 'type'>;
 export type Aspects = Record<string, number>;
 
 export type Command =
-  | { type: 'insertPhotos'; at: number; photos: PhotoInput[] }
+  /** layout을 주면 새로 만든 모든 묶음의 배치가 그것이다(없으면 'auto'). */
+  | { type: 'insertPhotos'; at: number; photos: PhotoInput[]; layout?: LayoutKind }
   | { type: 'insertSequence'; at: number; video: AssetRef; cuts: CutInput[] }
   | { type: 'setSequenceCuts'; blockId: string; cuts: CutInput[] }
   | { type: 'insertGif'; at: number; gif: GifInput }
   /** 구간·속도를 바꿔 다시 만든 결과로 바꾼다. 영상(video)은 같아야 한다. */
   | { type: 'setGifRange'; blockId: string; gif: GifInput }
-  | { type: 'addPhotosToBlock'; blockId: string; photos: PhotoInput[] }
+  /** layout을 주면 더한 뒤 그 묶음의 배치를 그것으로 바꾼다. 직접 놓은 묶음에는 줄 수 없다. */
+  | { type: 'addPhotosToBlock'; blockId: string; photos: PhotoInput[]; layout?: LayoutKind }
   | { type: 'insertText'; at: number; text: string }
   | { type: 'updateText'; blockId: string; paragraphs: string[] }
   | { type: 'removeBlock'; blockId: string }
@@ -104,12 +106,12 @@ const NoteBodyShape = {
 };
 
 export const CommandSchema: z.ZodType<Command> = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('insertPhotos'), at: z.number(), photos: z.array(PhotoInputSchema) }),
+  z.object({ type: z.literal('insertPhotos'), at: z.number(), photos: z.array(PhotoInputSchema), layout: LayoutSchema.optional() }),
   z.object({ type: z.literal('insertSequence'), at: z.number(), video: AssetRefSchema, cuts: z.array(CutInputSchema) }),
   z.object({ type: z.literal('setSequenceCuts'), blockId: id, cuts: z.array(CutInputSchema) }),
   z.object({ type: z.literal('insertGif'), at: z.number(), gif: GifInputSchema }),
   z.object({ type: z.literal('setGifRange'), blockId: id, gif: GifInputSchema }),
-  z.object({ type: z.literal('addPhotosToBlock'), blockId: id, photos: z.array(PhotoInputSchema) }),
+  z.object({ type: z.literal('addPhotosToBlock'), blockId: id, photos: z.array(PhotoInputSchema), layout: LayoutSchema.optional() }),
   z.object({ type: z.literal('insertText'), at: z.number(), text: z.string() }),
   z.object({ type: z.literal('updateText'), blockId: id, paragraphs: z.array(z.string()) }),
   z.object({ type: z.literal('removeBlock'), blockId: id }),
@@ -269,7 +271,7 @@ function acceptNote(block: PhotosBlock, body: Omit<Note, 'id'>, width: number): 
 }
 
 /** 로고 블록이 있으면 항상 맨 끝이므로, 넣거나 옮길 수 있는 마지막 자리는 로고 앞이다. */
-function insertLimit(blocks: readonly Block[]): number {
+export function insertLimit(blocks: readonly Block[]): number {
   return blocks[blocks.length - 1]?.type === 'logo' ? blocks.length - 1 : blocks.length;
 }
 
@@ -299,13 +301,19 @@ function toItem(p: PhotoInput, newId: () => string): PhotoItem {
   return { id: newId(), src: p.src, focus: { x: 0.5, y: 0.5 }, labels: [] };
 }
 
-function toBlocks(photos: PhotoInput[], newId: () => string): PhotosBlock[] {
-  return groupPhotos(photos).map(group => ({
-    id: newId(),
-    type: 'photos' as const,
-    layout: 'auto' as const,
-    items: group.map(p => toItem(p, newId)),
-  }));
+function toBlocks(photos: PhotoInput[], newId: () => string, layout: LayoutKind = 'auto'): PhotosBlock[] {
+  return groupPhotos(photos).map(group => {
+    requireFit(layout, group.length);
+    return { id: newId(), type: 'photos' as const, layout, items: group.map(p => toItem(p, newId)) };
+  });
+}
+
+export const ADD_LAYOUT_FREE = '직접 놓은 묶음에는 배치를 함께 바꿀 수 없습니다';
+
+/** 넣을 때 함께 고르는 배치는 그 사진 수에 맞는 것이어야 한다(LAYOUT_FIT). */
+function requireFit(layout: LayoutKind, n: number): void {
+  const { min, max } = LAYOUT_FIT[layout];
+  if (n < min || n > max) throw new CommandError(`'${LAYOUT_NAMES[layout]}' 배치는 사진 ${min}~${max}장에 맞습니다`);
 }
 
 /** 제목과 자유 글자의 글자 크기(px) 범위. */
@@ -525,7 +533,7 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
     case 'insertPhotos': {
       requirePhotos(cmd.photos);
       const at = clampInt(cmd.at, 0, insertLimit(blocks));
-      blocks.splice(at, 0, ...toBlocks(cmd.photos, newId));
+      blocks.splice(at, 0, ...toBlocks(cmd.photos, newId, cmd.layout));
       break;
     }
     case 'insertSequence': {
@@ -555,6 +563,7 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
       requirePhotos(cmd.photos);
       const i = blockIndex(s, cmd.blockId);
       const block = photosBlock(s, cmd.blockId);
+      if (cmd.layout !== undefined && isFree(block)) throw new CommandError(ADD_LAYOUT_FREE);
       const room = Math.max(0, MAX_PER_BLOCK - block.items.length);
       const fill = cmd.photos.slice(0, room);
       const rest = cmd.photos.slice(room);
@@ -564,6 +573,10 @@ export function applyCommand(story: Story, cmd: Command, newId: () => string): S
         added.forEach((it, k) => { it.box = boxes[k]!; });
       }
       block.items.push(...added);
+      if (cmd.layout !== undefined) {
+        requireFit(cmd.layout, block.items.length);
+        block.layout = cmd.layout;
+      }
       blocks.splice(i + 1, 0, ...toBlocks(rest, newId));
       break;
     }

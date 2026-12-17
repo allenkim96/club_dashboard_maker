@@ -56,6 +56,8 @@ export function AssetPane(props: {
   onDropFiles?(drop: OutsideDrop): void;
   /** 이번에 끌어다 놓아 막 들어온 자료(assetKey): "새 파일"을 붙이고, 새로 생기면 그리로 굴린다. */
   fresh?: ReadonlySet<string>;
+  /** 머리 바로 아래, 사진 목록 위에 두는 "짤" 칸(MemePanel). 없으면 두지 않는다. */
+  memes?: React.ReactNode;
 }): React.JSX.Element {
   const { activity, assets, used, onSelectionChange, clearKey, fresh: freshKeys } = props;
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -214,6 +216,8 @@ export function AssetPane(props: {
           ))}
         </div>
       </header>
+
+      {props.memes}
 
       {assets.length === 0 ? (
         <p className="pane-empty">
