@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import {
-  applyCommand, CommandError, CommandSchema, EMPTY_TEMPLATE, MAX_PER_BLOCK, moveRefusal, NOT_BLANK, storyFault, TIDY_CIRCLES, TOO_TALL, WRONG_FILL, type Command,
+  ADD_LAYOUT_FREE, applyCommand, CommandError, CommandSchema, EMPTY_TEMPLATE, MAX_PER_BLOCK, moveRefusal, NOT_BLANK, storyFault, TIDY_CIRCLES, TOO_TALL, WRONG_FILL, type Command,
 } from '../../src/core/commands';
 import { computeLayout, effectiveKind } from '../../src/core/layout';
 import { looksOf } from '../../src/core/looks';
@@ -1130,5 +1130,46 @@ describe('글 상자', () => {
     expect(CommandSchema.safeParse({ type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { align: 'right' } }).success).toBe(false);
     expect(CommandSchema.safeParse({ type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { box: { x: 0, y: 0 } } }).success).toBe(false);
     expect(CommandSchema.safeParse({ type: 'removeNote', blockId: 'p' }).success).toBe(false);
+  });
+});
+
+describe('insertPhotos·addPhotosToBlock의 layout', () => {
+  const wide = { src: { root: 'activity', path: '등록/_도구/짤/a.png' } as const, takenAt: null, aspect: 1.6 };
+  const wide2 = { ...wide, src: { root: 'activity', path: '등록/_도구/짤/b.png' } as const };
+
+  test('half로 넣고 row로 더한다, 되돌리기 한 번에 없어진다', async () => {
+    const { roots, cleanup } = await makeClub();
+    try {
+      const store = new StoryStore(roots);
+      const before = await store.load();
+      const one = await store.apply({ type: 'insertPhotos', at: 0, photos: [wide], layout: 'half' });
+      const block = one.blocks[0] as PhotosBlock;
+      expect(block.layout).toBe('half');
+      const g = bundleGeometry(block, [1.6], one.width);
+      expect(g.rects[0]).toMatchObject({ x: 0, w: Math.floor(one.width / 2) });
+      const two = await store.apply({ type: 'addPhotosToBlock', blockId: block.id, photos: [wide2], layout: 'row' });
+      const row = two.blocks[0] as PhotosBlock;
+      expect(row.layout).toBe('row');
+      expect(row.items).toHaveLength(2);
+      const r = bundleGeometry(row, [1.6, 1.6], two.width).rects;
+      expect(r[0]!.h).toBeCloseTo(r[1]!.h, 5);
+      expect(r[0]!.w + r[1]!.w).toBeCloseTo(two.width, 5);
+      expect((await store.undo())!.blocks).toHaveLength(1);
+      expect((await store.undo())!.blocks).toEqual(before.blocks);
+    } finally {
+      await cleanup();
+    }
+  });
+  test('직접 놓은 묶음에는 ADD_LAYOUT_FREE, 맞지 않는 사진 수는 거절', () => {
+    expect(ADD_LAYOUT_FREE).toBe('직접 놓은 묶음에는 배치를 함께 바꿀 수 없습니다');
+    const free: PhotosBlock = { id: 'f', type: 'photos', layout: 'auto', items: [{ ...item('f1'), box: { x: 0, y: 0, w: 100, h: 100 } }] };
+    expect(() => applyCommand(story(free), { type: 'addPhotosToBlock', blockId: 'f', photos: [wide], layout: 'row' }, ids())).toThrow(ADD_LAYOUT_FREE);
+    expect(() => applyCommand(story(photos('b', 4)), { type: 'addPhotosToBlock', blockId: 'b', photos: [wide], layout: 'half' }, ids())).toThrow(CommandError);
+    expect(() => applyCommand(empty, { type: 'insertPhotos', at: 0, photos: [wide, wide2], layout: 'half' }, ids())).toThrow(CommandError);
+  });
+  test('layout 없이는 지금처럼 auto', () => {
+    expect(pb(applyCommand(empty, { type: 'insertPhotos', at: 0, photos: [wide] }, ids()), 0).layout).toBe('auto');
+    expect(CommandSchema.safeParse({ type: 'insertPhotos', at: 0, photos: [wide], layout: 'half' }).success).toBe(true);
+    expect(CommandSchema.safeParse({ type: 'addPhotosToBlock', blockId: 'x', photos: [wide], layout: 'zigzag' }).success).toBe(false);
   });
 });
