@@ -191,6 +191,18 @@ describe('extension origin: the request guard', () => {
     expect((await incoming(app, undefined, { 'sec-fetch-site': 'cross-site' })).statusCode).toBe(200);
   });
 
+  test('what Chrome 159 and Edge 159 really send from the extension service worker passes (measured 2026-12-18)', async () => {
+    // tests/extension/browser.test.ts가 잰 값. 미리 묻기(OPTIONS)는 오지 않는다.
+    const fetched = { 'sec-fetch-site': 'none', 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' };
+    const { app } = await setup();
+    // GET /api/hello: Origin이 붙지 않는다.
+    expect((await app.inject({ url: '/api/hello', headers: fetched })).statusCode).toBe(200);
+    // POST /api/memes/incoming: 확장 출처가 붙는다.
+    const res = await incoming(app, undefined, fetched);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ placed: false, message: NO_EDITOR });
+  });
+
   test('the rules for other origins stay: no Origin and the tool itself may call hello; cross-site without the extension is refused', async () => {
     const { app } = await setup();
     expect((await app.inject({ url: '/api/hello' })).statusCode).toBe(200);
