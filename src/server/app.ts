@@ -19,6 +19,7 @@ import { HISTORY_LIMIT, StoryStore, StoryVersionError } from '../core/store';
 import { claudeRoutes } from './claude';
 import { claudeSetup, TOOL_ROOT } from './claudeSetup';
 import { findBlanks, findPlaceholders } from '../core/placeholders';
+import { memeRoutes } from './memes';
 import { templateRoutes } from './templates';
 import type { AssetRef, Story } from '../core/types';
 import { extractCuts, openVideo, previewFrame, videoPoster, videoSheet } from '../core/video';
@@ -224,6 +225,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   claudeRoutes(app, { activityRoots, storeFor, watchers: (roots) => watching.get(folderKey(roots)) ?? 0, listedVideo, videoWork });
 
   templateRoutes(app, { activityRoots, storeFor });
+  await memeRoutes(app, { activityRoots });
 
   // 한 PC에 하나만 켜기 위한 신분 확인: 켜져 있는 도구가 이 도구이고 어느 판인지 알려 준다.
   app.get('/api/hello', async () => ({ app: APP_NAME, version: API_VERSION }));

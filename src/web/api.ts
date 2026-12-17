@@ -1,6 +1,7 @@
 import type { Command } from '../core/commands';
 import type { GifFile, GifSpeed } from '../core/gifRules';
 import type { AssetInfo } from '../core/library';
+import type { LibraryMeme } from '../core/memes';
 import type { Blank, Placeholder } from '../core/placeholders';
 import type { Template } from '../core/templates';
 import type { TemplateSummary } from '../core/templateStore';
@@ -144,6 +145,23 @@ export const api = {
     });
     return ((await res.json()) as { asset: AssetInfo }).asset;
   },
+  /** 짤(PNG 그대로)을 이 활동의 짤 폴더와 이 PC의 최근 짤에 넣는다. 같은 그림이면 같은 파일을 돌려준다. */
+  async addMeme(a: string, png: Blob, name: string): Promise<{ asset: AssetInfo; meme: LibraryMeme }> {
+    const res = await send(`${activityPath(a)}/memes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/png', 'X-Meme-Name': encodeURIComponent(name) },
+      body: png,
+    });
+    return res.json() as Promise<{ asset: AssetInfo; meme: LibraryMeme }>;
+  },
+  memes: () => get<LibraryMeme[]>('/api/memes'),
+  memeImageUrl: (id: string) => `/api/memes/${encodeURIComponent(id)}/image`,
+  renameMeme: (id: string, name: string) => withJson<LibraryMeme>('PATCH', `/api/memes/${encodeURIComponent(id)}`, { name }),
+  async removeMeme(id: string): Promise<void> {
+    await send(`/api/memes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+  memeFromLibrary: (a: string, id: string) =>
+    withJson<{ asset: AssetInfo; meme: LibraryMeme }>('POST', `${activityPath(a)}/memes/from-library`, { id }),
   assets: (a: string) => get<AssetInfo[]>(`${activityPath(a)}/assets`),
   imageUrl(a: string, ref: AssetRef, size: 320 | 1600): string {
     const q = new URLSearchParams({ root: ref.root, path: ref.path, size: String(size) });

@@ -99,6 +99,36 @@ describe('api', () => {
     await expect(api.addFile(ACTIVITY, new File(['x'], '메모.txt'))).rejects.toMatchObject({ status: 415 });
   });
 
+  test('meme calls: addMeme sends image/png with the encoded name; the rest use /api/memes', async () => {
+    const asset = { ref: { root: 'activity', path: '등록/_도구/짤/좌절.png' }, kind: 'meme', name: '좌절.png' };
+    const meme = { id: 'abc', name: '좌절', width: 4, height: 3, bytes: 9, addedAt: 1, usedAt: 1 };
+    const fetchFn = stubFetch(
+      json(200, { asset, meme }), json(200, [meme]), json(200, { ...meme, name: '새' }), new Response(null, { status: 204 }),
+      json(200, { asset, meme }), json(404, { error: '최근 짤 목록에 없는 짤입니다' }),
+    );
+    const blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' });
+    await expect(api.addMeme(ACTIVITY, blob, '무한도전 #1')).resolves.toEqual({ asset, meme });
+    const [url, init] = fetchFn.mock.calls[0]!;
+    expect(url).toBe(`/api/activities/${ENCODED}/memes`);
+    expect(init?.method).toBe('POST');
+    expect(init?.body).toBe(blob);
+    const headers = new Headers(init?.headers);
+    expect(headers.get('Content-Type')).toBe('image/png');
+    expect(headers.get('X-Meme-Name')).toBe(encodeURIComponent('무한도전 #1'));
+    await expect(api.memes()).resolves.toEqual([meme]);
+    expect(fetchFn.mock.calls[1]![0]).toBe('/api/memes');
+    await expect(api.renameMeme('abc', '새')).resolves.toMatchObject({ name: '새' });
+    expect(fetchFn.mock.calls[2]![0]).toBe('/api/memes/abc');
+    expect(fetchFn.mock.calls[2]![1]?.method).toBe('PATCH');
+    await api.removeMeme('abc');
+    expect(fetchFn.mock.calls[3]![1]?.method).toBe('DELETE');
+    await api.memeFromLibrary(ACTIVITY, 'abc');
+    expect(fetchFn.mock.calls[4]![0]).toBe(`/api/activities/${ENCODED}/memes/from-library`);
+    expect(JSON.parse(String(fetchFn.mock.calls[4]![1]?.body))).toEqual({ id: 'abc' });
+    expect(api.memeImageUrl('a b')).toBe('/api/memes/a%20b/image');
+    await expect(api.memeFromLibrary(ACTIVITY, 'x')).rejects.toMatchObject({ status: 404, message: '최근 짤 목록에 없는 짤입니다' });
+  });
+
   test('imageUrl only builds the address', () => {
     const fetchFn = stubFetch();
     const url = api.imageUrl(ACTIVITY, { root: 'activity', path: '하위 폴더/사진 1.jpg' }, 320);
