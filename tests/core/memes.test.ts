@@ -64,12 +64,19 @@ test('names are cleaned', async () => {
   const dir = await activity();
   expect(memeStem('a/b:c?')).toBe('a_b_c_');
   expect(memeStem('  좌절  ')).toBe('좌절');
+  // 점으로 시작하는 이름은 숨은 파일이 되어 자료 목록에 보이지 않는다: 앞의 점과 공백을 뗀다.
+  expect(memeStem('.a')).toBe('a');
+  expect(memeStem('...')).toBe('짤');
+  expect(memeStem('.NET 짤')).toBe('NET 짤');
+  expect(memeStem(' . .con')).toBe('con_');
   const out: string[] = [];
   let r = 10;
-  for (const n of ['con', 'a/b:c?', '', '가'.repeat(200)]) out.push((await saveMeme(await png(r++), n, dir)).rel!);
+  for (const n of ['con', 'a/b:c?', '', '가'.repeat(200), '.NET 짤']) out.push((await saveMeme(await png(r++), n, dir)).rel!);
   expect(out).toEqual([
     '등록/_도구/짤/con_.png', '등록/_도구/짤/a_b_c_.png', '등록/_도구/짤/짤.png', `등록/_도구/짤/${'가'.repeat(120)}.png`,
+    '등록/_도구/짤/NET 짤.png',
   ]);
+  expect(await describeMeme(dir, '등록/_도구/짤/NET 짤.png')).toMatchObject({ kind: 'meme', name: 'NET 짤.png' });
 });
 
 test('no activity: library only', async () => {
@@ -135,6 +142,24 @@ test('placeFromLibrary copies into another activity once; a removed-then-saved m
   expect((await refusal(placeFromLibrary('0123456789abcdef', two))).status).toBe(404);
 });
 
+test('a library picture deleted by hand: placing it is 404, and saving the same picture again puts it back', async () => {
+  const one = await activity();
+  const two = await activity();
+  const buf = await png(30);
+  const { meme } = await saveMeme(buf, '좌절', one, () => 1);
+  await fs.rm(await libraryMemePath(meme.id));
+  const gone = await refusal(placeFromLibrary(meme.id, two));
+  expect([gone.status, gone.message]).toEqual([404, MEME_GONE]);
+  await expect(fs.readdir(memesDir(two))).rejects.toThrow();
+  const again = await saveMeme(buf, '다른 이름', one, () => 2);
+  expect(again.meme).toMatchObject({ id: meme.id, name: '좌절', addedAt: 1, usedAt: 2 });
+  expect(await fs.readFile(await libraryMemePath(meme.id))).toEqual(buf);
+  expect(await listLibrary()).toHaveLength(1);
+  expect((await fs.readdir(memeLibraryDir())).filter((n) => n.endsWith('.tmp'))).toEqual([]);
+  const placed = await placeFromLibrary(meme.id, two);
+  expect(await fs.readFile(path.join(two, ...placed.rel.split('/')))).toEqual(buf);
+});
+
 test('five saves at once keep all five lines and a readable list', async () => {
   const dir = await activity();
   const bufs = await Promise.all([20, 21, 22, 23, 24].map((r) => png(r)));
@@ -144,6 +169,26 @@ test('five saves at once keep all five lines and a readable list', async () => {
   expect(raw.version).toBe(1);
   expect(raw.items).toHaveLength(5);
   expect((await fs.readdir(memeLibraryDir())).filter((n) => n.endsWith('.tmp'))).toEqual([]);
+});
+
+test('a corrupt or unknown-version list is moved aside as .bad, never overwritten', async () => {
+  const lib = memeLibraryDir();
+  const list = path.join(lib, '목록.json');
+  await fs.mkdir(lib, { recursive: true });
+  await fs.writeFile(list, '{ not json');
+  const { meme } = await saveMeme(await png(40), 'a', null);
+  expect(await fs.readFile(path.join(lib, '목록.json.bad'), 'utf8')).toBe('{ not json');
+  const raw = JSON.parse(await fs.readFile(list, 'utf8'));
+  expect([raw.version, raw.items.length]).toEqual([1, 1]);
+  expect(await listLibrary()).toEqual([meme]);
+  // 판을 모르는 목록: 있는 .bad는 그대로 두고 다른 이름으로 비켜 둔다. 읽기만 해도 비켜 두고 빈 목록으로 본다.
+  const future = JSON.stringify({ version: 2, items: [{ id: 'x' }] });
+  await fs.writeFile(list, future);
+  expect(await listLibrary()).toEqual([]);
+  expect(await fs.readFile(path.join(lib, '목록.json.bad'), 'utf8')).toBe('{ not json');
+  expect(await fs.readFile(path.join(lib, '목록 (2).json.bad'), 'utf8')).toBe(future);
+  await expect(fs.access(list)).rejects.toThrow();
+  expect((await fs.readdir(lib)).filter((n) => n.endsWith('.tmp'))).toEqual([]);
 });
 
 test('listAssets and describeMeme show the meme', async () => {

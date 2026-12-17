@@ -378,6 +378,65 @@ describe('incoming memes', () => {
     expect(b.memes()).toHaveLength(1);
   });
 
+  test('a tab that joins without an active call does not take the meme from the tab that was just used', async () => {
+    const { app, base } = await setup();
+    const origin = await listen(app);
+    const a = await openEvents(origin, base, 'A');
+    await active(app, base, 'A');
+    const b = await openEvents(origin, base, 'B'); // 뒤에서 열리거나 되살아난 탭
+    const res = incoming(app);
+    await until(() => a.memes().length === 1);
+    await ack(app, base, { ticket: a.memes()[0].ticket, ok: true });
+    expect((await res).json()).toEqual({ placed: true, message: PLACED });
+    expect(b.memes()).toEqual([]);
+  });
+
+  test('a real reconnect (the old stream closes first) keeps the tab\'s rank, and is not a use', async () => {
+    const { app, base } = await setup();
+    const origin = await listen(app);
+    const send = async (to: { memes(): Meme[] }, n: number, color: string) => {
+      const res = incoming(app, await png(color));
+      await until(() => to.memes().length === n);
+      await ack(app, base, { ticket: to.memes()[n - 1].ticket, ok: true });
+      expect((await res).json()).toEqual({ placed: true, message: PLACED });
+    };
+    const a = await openEvents(origin, base, 'A');
+    const b = await openEvents(origin, base, 'B');
+    await active(app, base, 'A');
+    await active(app, base, 'B');
+    // 마지막으로 쓴 B가 끊겼다가 다시 붙어도 B가 받는다.
+    b.close();
+    await until(async () => (await watchers(app, base)) === 1);
+    const b2 = await openEvents(origin, base, 'B');
+    await send(b2, 1, '#444444');
+    // A가 끊겼다가 다시 붙는 것은 쓴 것이 아니다: 여전히 B가 받는다.
+    a.close();
+    await until(async () => (await watchers(app, base)) === 1);
+    const a2 = await openEvents(origin, base, 'A');
+    await send(b2, 2, '#555555');
+    expect(a.memes()).toEqual([]);
+    expect(a2.memes()).toEqual([]);
+    expect(b.memes()).toEqual([]);
+  });
+
+  test('a tab that comes back under another activity does not bring its old rank', async () => {
+    const { app, base } = await setup();
+    const other = await activity();
+    const origin = await listen(app);
+    const c = await openEvents(origin, other.base, 'C');
+    await active(app, other.base, 'C');
+    const a = await openEvents(origin, base, 'A');
+    await active(app, base, 'A'); // A가 가장 최근에 쓴 화면
+    a.close();
+    await until(async () => (await watchers(app, base)) === 0);
+    const moved = await openEvents(origin, other.base, 'A'); // 같은 탭이 다른 활동을 열었다(아직 쓰지 않음)
+    const res = incoming(app);
+    await until(() => c.memes().length === 1);
+    await ack(app, other.base, { ticket: c.memes()[0].ticket, ok: true });
+    expect((await res).json()).toEqual({ placed: true, message: PLACED });
+    expect(moved.memes()).toEqual([]);
+  });
+
   test('closing the server answers a waiting extension', async () => {
     const { app, base } = await setup();
     const a = await openEvents(await listen(app), base, 'A');

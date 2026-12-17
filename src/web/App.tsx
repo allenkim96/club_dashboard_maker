@@ -16,7 +16,7 @@ import { HistoryMenu } from './HistoryMenu';
 import { frameOfCut } from './filmstripRules';
 import { Icon } from './Icon';
 import { MemePanel } from './MemePanel';
-import { clipboardImage, IMAGE_UNREADABLE, toPng } from './memePaste';
+import { clipboardImage, IMAGE_MAX_BYTES, IMAGE_TOO_BIG, IMAGE_UNREADABLE, toPng } from './memePaste';
 import { StageMinimap } from './Minimap';
 import { copyIntoFolder, LINK_ONLY_MESSAGE, refusalText, type OutsideDrop } from './outsideDrop';
 import { piecesOf, saveLabel, unsavedIn } from './pieces';
@@ -653,7 +653,12 @@ export function Editor(props: {
     setDropNote(null);
     setMemesPending((n) => n + 1);
     try {
-      const { asset } = await api.addMeme(activity, await toPng(image), memeTerm);
+      const png = await toPng(image);
+      if (png.size > IMAGE_MAX_BYTES) {
+        setDropNote(IMAGE_TOO_BIG);
+        return;
+      }
+      const { asset } = await api.addMeme(activity, png, memeTerm);
       reloadMemes();
       const placed = await placeMeme(asset);
       if (!placed.ok) setDropNote(placed.message);
@@ -698,7 +703,8 @@ export function Editor(props: {
 
   // ---------- 확장이 보낸 짤(짤 설계 9장) ----------
   // 서버는 짤을 "가장 최근에 쓴 편집 화면" 하나에 보낸다. 창이 앞으로 올 때, 다시 보일 때, 이 화면을 누르거나 키를 칠 때(2초에 한 번까지) 알린다.
-  // 변경 알림이 (다시) 열릴 때는 이 창에 초점이 있을 때만 알린다: 뒤에서 열린 탭이 짤을 가져가지 않게. 알리기와 답하기는 실패해도 넘긴다.
+  // 변경 알림이 (다시) 열릴 때는 이 창에 초점이 있을 때만 알린다: 뒤에서 열린 탭이 짤을 가져가지 않게(서버도 연결만으로는 쓴 것으로 치지 않고,
+  // 같은 활동으로 다시 이으면 이 탭의 마지막 순위를 그대로 쓴다). 알리기와 답하기는 실패해도 넘긴다.
   const lastActive = useRef(-Infinity);
   const markActive = useCallback((use: boolean) => {
     const now = Date.now();
@@ -1013,7 +1019,7 @@ export function Editor(props: {
                   onReplace={startReplace}
                   onStartTemplate={frozen ? undefined : () => setPickingTemplate(true)}
                   onOpenSlot={onOpenSlot}
-                  onDropMeme={dropMeme}
+                  onDropMeme={frozen ? undefined : dropMeme}
                 />
               )}
             </main>

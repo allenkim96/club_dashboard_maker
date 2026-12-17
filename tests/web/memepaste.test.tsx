@@ -173,6 +173,30 @@ describe('붙여넣기로 짤 넣기', () => {
     expect(command).not.toHaveBeenCalled();
   });
 
+  test('a picture over 20 MB is refused here, before uploading; exactly 20 MB still goes up', async () => {
+    const M1 = memeAsset('짤');
+    const { addMeme, command, memes } = showEditor(storyOf(1, text('t1')));
+    memes.push(M1);
+    await paperReady();
+    const sized = (bytes: number) => {
+      const f = pngFile();
+      Object.defineProperty(f, 'size', { value: bytes });
+      return f;
+    };
+    await paste(pasteEvent([sized(20 * 1024 * 1024 + 1)]));
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(addMeme).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toBe('그림이 너무 큽니다(20 MB까지)');
+    expect(command).not.toHaveBeenCalled();
+    expect(screen.queryByText('짤을 넣는 중입니다')).toBeNull();
+
+    command.mockResolvedValueOnce(storyOf(2, text('t1'), memeBlock('m1', 'half', M1)));
+    const exact = sized(20 * 1024 * 1024);
+    await paste(pasteEvent([exact]));
+    await waitFor(() => expect(command).toHaveBeenCalledTimes(1));
+    expect(addMeme).toHaveBeenCalledWith(ACTIVITY, exact, '');
+  });
+
   test('a refused command shows the reason run left and keeps the story', async () => {
     const M1 = memeAsset('짤');
     const { command, memes } = showEditor(storyOf(1, text('t1')));

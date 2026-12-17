@@ -7,7 +7,7 @@ import { RefusedError } from '../core/errors';
 import { thumbnail } from '../core/images';
 import { describeMeme, type AssetInfo } from '../core/library';
 import {
-  libraryMemePath, listLibrary, MEME_MAX_BYTES, MEME_TOO_BIG, placeFromLibrary, removeLibraryMeme, renameLibraryMeme, saveMeme,
+  libraryFileGone, libraryMemePath, listLibrary, MEME_MAX_BYTES, MEME_TOO_BIG, placeFromLibrary, removeLibraryMeme, renameLibraryMeme, saveMeme,
 } from '../core/memes';
 import type { Roots } from '../core/paths';
 
@@ -63,8 +63,13 @@ async function readMeme(req: FastifyRequest): Promise<{ name: string; png: Buffe
 type Answer = { placed: boolean; message: string };
 /** 변경 알림(SSE) 연결 하나가 짤을 받을 편집 화면으로 올라올 때 주는 것. id는 ?editor= 값 그대로(맞지 않으면 올리지 않는다). */
 export type EditorLink = { id: unknown; key: string; activityDir: string; send(data: unknown): void };
-/** connectedAt·activeAt은 시각 대신 하나씩 늘어나는 번호다: 같은 밀리초에 일어난 일도 앞뒤가 갈린다. */
+/**
+ * connectedAt·activeAt은 시각 대신 하나씩 늘어나는 번호다: 같은 밀리초에 일어난 일도 앞뒤가 갈린다.
+ * activeAt이 0이면 아직 쓰였다고 알린 적이 없는 화면이다(연결만으로는 쓴 것으로 치지 않는다).
+ */
 type Editor = { id: string; key: string; activityDir: string; send(data: unknown): void; connectedAt: number; activeAt: number };
+/** 떠난 편집 화면의 마지막 activeAt을 기억해 두는 수(가장 오래된 것부터 잊는다). */
+const REMEMBER_LEFT = 64;
 /** join은 편집 화면을 올리고 빼는 함수를 돌려준다(연결이 끊길 때 부른다). closeAll은 서버가 닫힐 때 기다리는 표를 모두 끝낸다. */
 export type MemeHub = { join(link: EditorLink): () => void; closeAll(): void };
 
@@ -80,6 +85,8 @@ export type MemeRouteDeps = {
 export async function memeRoutes(app: FastifyInstance, deps: MemeRouteDeps): Promise<MemeHub> {
   // ---------- 확장이 보낸 짤을 받을 편집 화면과 답을 기다리는 표 ----------
   const editors = new Map<string, Editor>();
+  // 떠난 편집 화면의 { 활동 열쇠, activeAt }: EventSource의 다시 잇기는 옛 연결이 먼저 끊기므로, 같은 탭이 같은 활동으로 돌아오면 이 순위를 되찾는다.
+  const left = new Map<string, { key: string; activeAt: number }>();
   const tickets = new Map<string, { editor: Editor; finish(answer: Answer): void }>();
   let clock = 0;
 
@@ -90,7 +97,7 @@ export async function memeRoutes(app: FastifyInstance, deps: MemeRouteDeps): Pro
     t.finish(answer);
   };
 
-  /** 가장 최근에 알린(activeAt이 큰) 편집 화면. 같으면 나중에 연결한 것. */
+  /** 가장 최근에 알린(activeAt이 큰) 편집 화면. 같으면(아무도 알리지 않았을 때 등) 나중에 연결한 것. */
   const target = (): Editor | null => {
     let best: Editor | null = null;
     for (const e of editors.values()) {
@@ -112,20 +119,27 @@ export async function memeRoutes(app: FastifyInstance, deps: MemeRouteDeps): Pro
       const parsed = EditorId.safeParse(link.id);
       if (!parsed.success) return () => undefined;
       const id = parsed.data;
-      const before = editors.get(id);
+      const before = editors.get(id) ?? left.get(id);
+      left.delete(id);
       const connectedAt = ++clock;
-      // 같은 탭이 다시 붙으면(EventSource의 다시 잇기) 새 연결로 바꾸되, 다시 붙은 것을 쓴 것으로 치지는 않는다.
-      const activeAt = before && before.key === link.key ? before.activeAt : connectedAt;
+      // 붙는 것은 쓴 것이 아니다(뒤에서 열리거나 되살아난 탭이 짤을 가져가지 않게). 같은 탭이 같은 활동으로 다시 붙으면
+      // (옛 연결이 아직 있든 이미 끊겼든) 그 탭의 마지막 순위를 그대로 쓴다. 다른 활동으로 붙으면 처음부터.
+      const activeAt = before && before.key === link.key ? before.activeAt : 0;
       const editor: Editor = { id, key: link.key, activityDir: link.activityDir, send: link.send, connectedAt, activeAt };
       editors.set(id, editor);
       return () => {
-        if (editors.get(id) === editor) editors.delete(id);
+        if (editors.get(id) === editor) {
+          editors.delete(id);
+          left.set(id, { key: editor.key, activeAt: editor.activeAt });
+          for (const old of [...left.keys()].slice(0, Math.max(0, left.size - REMEMBER_LEFT))) left.delete(old);
+        }
         for (const [ticket, t] of tickets) if (t.editor === editor) settle(ticket, { placed: false, message: NO_ANSWER });
       };
     },
     closeAll() {
       for (const ticket of [...tickets.keys()]) settle(ticket, { placed: false, message: NO_ANSWER });
       editors.clear();
+      left.clear();
     },
   };
 
@@ -185,7 +199,7 @@ export async function memeRoutes(app: FastifyInstance, deps: MemeRouteDeps): Pro
 
   app.get('/api/memes/:id/image', async (req, reply) => {
     const abs = await libraryMemePath((req.params as { id: string }).id);
-    const body = await thumbnail(abs, 320);
+    const body = await libraryFileGone(() => thumbnail(abs, 320));
     return reply.type('image/jpeg').header('Cache-Control', 'private, max-age=3600').send(body);
   });
 

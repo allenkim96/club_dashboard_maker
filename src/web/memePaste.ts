@@ -5,6 +5,10 @@
 
 /** 브라우저가 그림을 읽지 못했을 때(서버가 415로 거절할 때와 같은 문장). */
 export const IMAGE_UNREADABLE = '그림으로 읽을 수 없습니다';
+/** 짤 한 장의 가장 큰 크기(서버의 MEME_MAX_BYTES와 같다). */
+export const IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+/** 그림이 IMAGE_MAX_BYTES를 넘을 때(서버가 413으로 거절할 때와 같은 문장). 올리기 전에 여기서 막는다: 서버는 본문을 읽기 전에 끊으므로 브라우저가 그 답을 못 받을 수 있다. */
+export const IMAGE_TOO_BIG = '그림이 너무 큽니다(20 MB까지)';
 
 const isImage = (type: string) => type.startsWith('image/');
 

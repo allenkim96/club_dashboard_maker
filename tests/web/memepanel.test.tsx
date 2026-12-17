@@ -398,6 +398,22 @@ describe('편집 화면의 짤 칸', () => {
       await waitFor(() => expect(command).toHaveBeenCalledTimes(1));
       expect(command).toHaveBeenCalledWith(ACTIVITY, { type: 'insertPhotos', at: 3, photos: [photoOf(M1)], layout: 'half' });
     });
+
+    test('while an old version is open, nothing is placed', async () => {
+      const { command, fromLibrary, copies } = showEditor(start(), [libraryOf('lib-1', M1)], [M0, photoAsset]);
+      copies.set('lib-1', M1);
+      vi.spyOn(api, 'versions').mockResolvedValue([{ id: 'v1', at: new Date().toISOString(), reason: 'auto', blocks: 1, photos: 0 }]);
+      vi.spyOn(api, 'version').mockResolvedValue(storyOf(0, { id: 't0', type: 'text', paragraphs: ['옛 글'] }));
+      await paperReady();
+      fireEvent.click(screen.getByRole('button', { name: '버전 기록' }));
+      const panel = await screen.findByRole('complementary', { name: '버전 기록' });
+      fireEvent.click(await within(panel).findByRole('button', { name: /버전, 블록 1개/ }));
+      await screen.findByText('옛 글');
+      await dropOn(screen.getByRole('main', { name: '이야기' }));
+      await act(async () => new Promise((r) => setTimeout(r, 50)));
+      expect(fromLibrary).not.toHaveBeenCalled();
+      expect(command).not.toHaveBeenCalled();
+    });
   });
 });
 

@@ -52,6 +52,16 @@ describe('meme routes', () => {
     expect(img.headers['content-type']).toContain('image/');
   });
 
+  test('a name that starts with a dot is placed as a visible meme, not a hidden file', async () => {
+    const { app, id } = await setup();
+    const res = await upload(app, id, await png('#ff00ff'), '.NET 짤');
+    expect(res.statusCode).toBe(200);
+    const { asset, meme } = res.json();
+    expect(asset.kind).toBe('meme');
+    expect(asset.ref.path).toBe('등록/_도구/짤/NET 짤.png');
+    expect(meme.name).toBe('NET 짤');
+  });
+
   test('the same picture twice gives the same ref and one library row', async () => {
     const { app, id } = await setup();
     const p = await png('#00ff00');
@@ -105,6 +115,18 @@ describe('meme routes', () => {
     expect(img.statusCode).toBe(200);
     expect(img.headers['content-type']).toBe('image/jpeg');
     expect((await app.inject({ url: '/api/memes/nope/image' })).statusCode).toBe(404);
+  });
+
+  test('a library picture deleted by hand: image and from-library answer 404, not 500', async () => {
+    const { app, id } = await setup();
+    const { meme } = (await upload(app, id, await png('#13579b'))).json();
+    await fs.rm(`${memeLibraryDir()}/${meme.id}.png`);
+    const img = await app.inject({ url: `/api/memes/${meme.id}/image` });
+    expect(img.statusCode).toBe(404);
+    expect(img.json()).toEqual({ error: '최근 짤 목록에 없는 짤입니다' });
+    const placed = await app.inject({ method: 'POST', url: `/api/activities/${id}/memes/from-library`, payload: { id: meme.id } });
+    expect(placed.statusCode).toBe(404);
+    expect(placed.json()).toEqual({ error: '최근 짤 목록에 없는 짤입니다' });
   });
 
   test('delete drops the library row but keeps the activity file', async () => {

@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -15,23 +16,63 @@ export const MEME_TOO_BIG = '그림이 너무 큽니다(20 MB까지)';
 export const MEME_GONE = '최근 짤 목록에 없는 짤입니다';
 export const MEME_NAME_BAD = '이름을 1~120자로 적어 주세요';
 const NAME_MAX = 120;
+/** 비켜 둔 목록 이름(목록 (n).json.bad)을 찾아보는 가장 큰 n. */
+const MAX_BAD_LISTS = 1000;
 
 export type LibraryMeme = { id: string; name: string; width: number; height: number; bytes: number; addedAt: number; usedAt: number };
 type Item = LibraryMeme & { hash: string };
 
-/** 짤 이름을 폴더에 놓을 이름 부분으로 다듬는다(앞뒤 공백은 뗀다). 비면 '짤'. */
+/**
+ * 짤 이름을 폴더에 놓을 이름 부분으로 다듬는다(앞뒤 공백은 뗀다). 비면 '짤'.
+ * 앞의 점과 공백도 뗀다: 점으로 시작하는 파일은 숨은 파일이라 자료 목록(listMemes)이 보이지 않는다.
+ * 뗀 뒤에 다듬어야 예약 이름(.con → con_)도 걸러진다. 다듬은 이름은 점이나 공백으로 시작하지 않는다.
+ */
 export function memeStem(raw: string): string {
-  return cleanStem(raw.trim(), '짤');
+  return cleanStem(raw.trim().replace(/^[.\s]+/, ''), '짤');
 }
 
 const listFile = () => path.join(memeLibraryDir(), '목록.json');
 const pngFile = (id: string) => path.join(memeLibraryDir(), `${id}.png`);
+const isMissing = (e: unknown) => (e as NodeJS.ErrnoException | null)?.code === 'ENOENT';
+
+/** 보관함 그림 파일을 읽는 일(fn)에서, 그 파일이 손으로 지워져 없으면 404 MEME_GONE으로 바꾼다. 다른 오류는 그대로. */
+export async function libraryFileGone<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (isMissing(e)) throw new RefusedError(404, MEME_GONE);
+    throw e;
+  }
+}
 const libRoots = () => ({ clubRoot: userDir(), activityDir: userDir() });
 const publicOf = ({ hash: _hash, ...meme }: Item): LibraryMeme => meme;
 
 // 보관함 목록을 고치는 일은 하나씩(서로 덮어쓰지 않게). config.ts의 serial과 같은 순서 줄을 쓴다.
 const locked = serial;
 
+/**
+ * 읽지 못하는(깨졌거나 판을 모르는) 목록을 `목록.json.bad`로 비켜 둔다: 다음 저장이 덮어써 지우지 않게.
+ * 그 이름이 이미 있으면 `목록 (2).json.bad`, `(3)`… 로 비어 있는 이름을 쓴다(있는 .bad는 덮어쓰지 않는다).
+ */
+async function moveAsideBadList(): Promise<void> {
+  const dir = memeLibraryDir();
+  for (let n = 1; n <= MAX_BAD_LISTS; n++) {
+    const bad = path.join(dir, n === 1 ? '목록.json.bad' : `목록 (${n}).json.bad`);
+    assertWritable(bad, libRoots());
+    try {
+      await fs.copyFile(listFile(), bad, fsConstants.COPYFILE_EXCL);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'EEXIST') continue;
+      throw e;
+    }
+    assertWritable(listFile(), libRoots());
+    await fs.rm(listFile(), { force: true });
+    return;
+  }
+  throw new Error('비켜 둔 짤 목록(목록.json.bad)이 너무 많습니다');
+}
+
+/** 보관함 목록. 없으면 빈 목록. 깨졌거나 판을 모르면 비켜 둔 뒤(moveAsideBadList) 빈 목록으로 본다. 늘 locked 안에서 부른다. */
 async function readItems(): Promise<Item[]> {
   let raw: string;
   try {
@@ -41,10 +82,12 @@ async function readItems(): Promise<Item[]> {
   }
   try {
     const v = JSON.parse(raw) as { version?: unknown; items?: unknown };
-    return v.version === 1 && Array.isArray(v.items) ? (v.items as Item[]) : [];
+    if (v.version === 1 && Array.isArray(v.items)) return v.items as Item[];
   } catch {
-    return [];
+    // 아래에서 비켜 둔다
   }
+  await moveAsideBadList();
+  return [];
 }
 
 /** 임시 파일에 쓴 뒤 이름을 바꿔 넣는다(쓰다 끊겨도 옛 파일이 남는다). */
@@ -122,6 +165,9 @@ export async function saveMeme(
     const t = now();
     const found = items.find((i) => i.id === id);
     if (found) {
+      // 그 줄의 그림 파일이 손으로 지워졌으면 다시 놓는다(같은 내용이라 같은 id).
+      const missing = await fs.stat(pngFile(id)).then(() => false, isMissing);
+      if (missing) await writeAtomic(pngFile(id), png);
       found.usedAt = Math.max(found.usedAt, t);
       await writeItems(items);
       return publicOf(found);
@@ -186,7 +232,7 @@ export async function placeFromLibrary(
     const items = await readItems();
     const item = items.find((i) => i.id === id);
     if (!item) throw new RefusedError(404, MEME_GONE);
-    const png = await fs.readFile(pngFile(id));
+    const png = await libraryFileGone(() => fs.readFile(pngFile(id)));
     const rel = await putInActivity(png, memeStem(item.name), activityDir);
     item.usedAt = Math.max(item.usedAt, now());
     await writeItems(items);
