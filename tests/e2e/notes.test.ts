@@ -184,7 +184,7 @@ test('a two-line note in the empty corner of a hand-placed bundle: add, drag, sa
   } finally {
     await browser?.close();
     await app?.close();
-    await club.cleanup();
-    await fs.rm(webRoot, { recursive: true, force: true });
+    await club.cleanup().catch(() => undefined);
+    await fs.rm(webRoot, { recursive: true, force: true }).catch(() => undefined);
   }
 }, 180_000);
