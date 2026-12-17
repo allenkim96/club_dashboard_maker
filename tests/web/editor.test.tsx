@@ -28,7 +28,7 @@ describe('Editor and duplicate photos', () => {
   test('a story photo pointing at a folded-away copy is drawn and marks the kept photo as used', async () => {
     vi.spyOn(api, 'assets').mockResolvedValue([photo('foo.jpg', ['foo (1).jpg']), photo('bar.jpg')]);
     vi.spyOn(api, 'story').mockResolvedValue(storyWith('foo (1).jpg'));
-    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
     render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await waitFor(() => expect(document.querySelector('.paper figure[data-item-id="i1"]')).not.toBeNull());
     const figure = document.querySelector('.paper figure[data-item-id="i1"]') as HTMLElement;
@@ -46,7 +46,7 @@ describe('Editor asset list', () => {
       .mockResolvedValueOnce([photo('a.jpg')])
       .mockResolvedValueOnce([photo('a.jpg'), photo('새 사진.jpg')]);
     vi.spyOn(api, 'story').mockResolvedValue({ ...storyWith('a.jpg'), blocks: [] });
-    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
     render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await screen.findByRole('button', { name: /a\.jpg/ });
     expect(screen.queryByRole('button', { name: /새 사진\.jpg/ })).toBeNull();
@@ -73,7 +73,7 @@ describe('Editor follows claude', () => {
       .mockResolvedValue([photo('a.jpg'), video, cut]);
     const story = vi.spyOn(api, 'story').mockResolvedValue(empty);
     let notify: (rev: number) => void = () => {};
-    vi.spyOn(api, 'onRev').mockImplementation((_a, cb) => { notify = cb; return () => {}; });
+    vi.spyOn(api, 'onEvents').mockImplementation((_a, _e, on) => { notify = on.rev; return () => {}; });
     render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await screen.findByRole('button', { name: /a\.jpg/ });
     expect(assets).toHaveBeenCalledTimes(1);
@@ -102,7 +102,7 @@ describe('Editor follows claude: a file that stays missing', () => {
     const assets = vi.spyOn(api, 'assets').mockImplementation(async () => [photo('a.jpg')]); // 컷은 끝내 목록에 없다
     const story = vi.spyOn(api, 'story').mockResolvedValue(empty);
     let notify: (rev: number) => void = () => {};
-    vi.spyOn(api, 'onRev').mockImplementation((_a, cb) => { notify = cb; return () => {}; });
+    vi.spyOn(api, 'onEvents').mockImplementation((_a, _e, on) => { notify = on.rev; return () => {}; });
     render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await screen.findByRole('button', { name: /a\.jpg/ });
     expect(assets).toHaveBeenCalledTimes(1);
@@ -124,7 +124,7 @@ describe('Editor and cuts', () => {
     const cut: AssetInfo = { ...photo('스윙-abcdef-f00045.jpg'), ref: ref('등록/_도구/컷/스윙-abcdef-f00045.jpg'), kind: 'cut', takenAt: null };
     vi.spyOn(api, 'assets').mockResolvedValue([photo('a.jpg'), cut]);
     vi.spyOn(api, 'story').mockResolvedValue({ ...storyWith('a.jpg'), blocks: [] });
-    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
     render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await screen.findByRole('button', { name: /a\.jpg/ });
     expect(screen.queryByRole('button', { name: /스윙-abcdef/ })).toBeNull();
@@ -143,7 +143,7 @@ describe('Editor shell', () => {
   function stub() {
     vi.spyOn(api, 'assets').mockResolvedValue([photo('a.jpg')]);
     vi.spyOn(api, 'story').mockResolvedValue(twoBlocks());
-    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
   }
   async function show() {
     render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
@@ -229,7 +229,7 @@ describe('Editor and gif blocks', () => {
   test('a story with a gif block opens, and the block can be selected, moved and deleted', async () => {
     vi.spyOn(api, 'assets').mockResolvedValue([photo('a.jpg'), gifAsset]);
     vi.spyOn(api, 'story').mockResolvedValue(gifStory([text('t1'), gif, text('t2')]));
-    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
     const command = vi.spyOn(api, 'command').mockResolvedValue(gifStory([text('t1'), gif, text('t2')], 2));
     render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await waitFor(() => expect(document.querySelector('.paper section[data-block-id="g1"] img')).not.toBeNull());
@@ -257,7 +257,7 @@ describe('Editor and gif blocks', () => {
   test('a gif whose file is not in the asset list shows the missing placeholder and loads nothing', async () => {
     vi.spyOn(api, 'assets').mockResolvedValue([]);
     vi.spyOn(api, 'story').mockResolvedValue(gifStory([gif]));
-    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
     render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await waitFor(() => expect(document.querySelector('.paper section[data-block-id="g1"] figure.missing')).not.toBeNull());
     const placeholder = document.querySelector('.paper section[data-block-id="g1"] figure.missing') as HTMLElement;
@@ -282,7 +282,7 @@ describe('Editor: the paper splits around gifs', () => {
   async function show(story: Story, assets: AssetInfo[] = [gifAsset]) {
     vi.spyOn(api, 'assets').mockResolvedValue(assets);
     vi.spyOn(api, 'story').mockResolvedValue(story);
-    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
     render(<Editor activity={ACTIVITY} onBack={vi.fn()} onOpenSetup={vi.fn()} />);
     await waitFor(() => expect(document.querySelector('.paper section[data-block-id]')).not.toBeNull());
   }
@@ -338,7 +338,7 @@ describe('Editor: the paper splits around gifs', () => {
     vi.spyOn(api, 'folders').mockResolvedValue([{ id: ACTIVITY, name: ACTIVITY, path: `C:\\300야드 동호회\\${ACTIVITY}`, openedAt: 1, exists: true, hasStory: true }]);
     vi.spyOn(api, 'assets').mockResolvedValue([gifAsset]);
     vi.spyOn(api, 'story').mockResolvedValue(base([text('t1'), gif, text('t2')]));
-    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
     window.location.hash = `#/${encodeURIComponent(ACTIVITY)}`;
     try {
       render(<App />);
@@ -379,7 +379,7 @@ describe('Editor and the film strip', () => {
     const cutAssets = cuts.map((c): AssetInfo => ({ ...photo(c.src.path), ref: c.src, kind: 'cut', takenAt: null }));
     const assets = vi.spyOn(api, 'assets').mockResolvedValueOnce([photo('a.jpg'), VIDEO]).mockResolvedValue([photo('a.jpg'), VIDEO, ...cutAssets]);
     vi.spyOn(api, 'story').mockResolvedValue(base([text, logo]));
-    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
     vi.spyOn(api, 'videoSheet').mockResolvedValue(SHEET);
     vi.spyOn(api, 'extractCuts').mockResolvedValue(cuts);
     const seq = { id: 's1', type: 'sequence' as const, video: VIDEO.ref, cuts: cuts.map((c, k) => ({ id: `c${k}`, src: c.src, t: c.t })) };
@@ -410,7 +410,7 @@ describe('Editor and the film strip', () => {
     const user = userEvent.setup();
     vi.spyOn(api, 'assets').mockResolvedValue([VIDEO]);
     vi.spyOn(api, 'story').mockResolvedValue(base([text]));
-    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
     vi.spyOn(api, 'videoSheet').mockResolvedValue(SHEET);
     const made = { src: ref('등록/_도구/움짤/스윙 1-abcdef-f00051-00189-x1.gif'), from: 51, to: 189, speed: 1 as const, width: 360, height: 640, bytes: 3_000_000 };
     vi.spyOn(api, 'makeGif').mockResolvedValue(made);
@@ -449,8 +449,8 @@ describe('Editor and sequence cuts in the story', () => {
     };
     vi.spyOn(api, 'assets').mockResolvedValue(assets);
     vi.spyOn(api, 'story').mockResolvedValue(story);
-    vi.spyOn(api, 'onRev').mockImplementation((_a, cb) => {
-      listen?.(cb);
+    vi.spyOn(api, 'onEvents').mockImplementation((_a, _e, on) => {
+      listen?.(on.rev);
       return () => {};
     });
     vi.spyOn(api, 'videoSheet').mockResolvedValue(SHEET);

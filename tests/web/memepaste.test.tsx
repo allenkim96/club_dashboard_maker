@@ -52,7 +52,7 @@ function showEditor(start: Story, known: AssetInfo[] = []) {
   const list = [...known];
   const assets = vi.spyOn(api, 'assets').mockImplementation(async () => [...list]);
   vi.spyOn(api, 'story').mockResolvedValue(start);
-  vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+  vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
   const memes: AssetInfo[] = [];
   const addMeme = vi.spyOn(api, 'addMeme').mockImplementation(async () => {
     const a = memes.shift()!;
@@ -297,7 +297,7 @@ describe('붙여넣기를 가로채지 않는 곳 (Review Focus 1)', () => {
     vi.spyOn(api, 'claudeSetup').mockResolvedValue({ mcpPath: 'C:/tool/bin/mcp.mjs', nodePath: 'C:/node.exe', desktopConfig: '{}', claudeCode: 'claude mcp add' });
     vi.spyOn(api, 'assets').mockResolvedValue([]);
     vi.spyOn(api, 'story').mockResolvedValue(storyOf(1, text('t1')));
-    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
     const addMeme = vi.spyOn(api, 'addMeme');
     window.location.hash = `#/${encodeURIComponent(ACTIVITY)}`;
     render(<App />);

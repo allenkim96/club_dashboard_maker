@@ -268,7 +268,7 @@ function showEditor(start: Story, library: LibraryMeme[], known: AssetInfo[] = [
   const list = [...known];
   vi.spyOn(api, 'assets').mockImplementation(async () => [...list]);
   vi.spyOn(api, 'story').mockResolvedValue(start);
-  vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+  vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
   const memes = vi.spyOn(api, 'memes').mockResolvedValue(library);
   const command = vi.spyOn(api, 'command');
   /** 보관함에서 꺼낼 짤: id → 활동 폴더에 놓인 자료 */

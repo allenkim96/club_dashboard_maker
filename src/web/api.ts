@@ -57,6 +57,9 @@ export type WorkFileList = { dir: string; files: WorkFile[] };
 export type WorkSource = { name: string } | { content: string };
 export type WorkCheck = { activity: string; savedAt: string; blocks: number; photos: number; sameActivity: boolean; missing: number };
 
+/** 확장이 보낸 짤: 서버가 이미 활동 폴더와 최근 짤에 놓았다. 편집 화면은 넣은 뒤 ticket으로 답한다(ackMeme). */
+export type IncomingMeme = { ticket: string; asset: AssetInfo };
+
 export const NETWORK_MESSAGE = '서버에 연결할 수 없습니다. 도구가 실행 중인지 확인하세요.';
 const UNKNOWN_MESSAGE = '알 수 없는 오류가 발생했습니다';
 
@@ -105,6 +108,11 @@ const withJson = async <T>(method: 'POST' | 'PUT' | 'PATCH', url: string, body?:
     body: JSON.stringify(body ?? {}),
   });
   return res.json() as Promise<T>;
+};
+
+/** JSON을 보내고 답의 본문(204)은 읽지 않는다. */
+const post = async (url: string, body: unknown): Promise<void> => {
+  await send(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 };
 
 async function step(a: string, kind: 'undo' | 'redo'): Promise<Story | null> {
@@ -185,19 +193,30 @@ export const api = {
   command: (a: string, cmd: Command) => withJson<Story>('POST', `${activityPath(a)}/commands`, cmd),
   undo: (a: string) => step(a, 'undo'),
   redo: (a: string) => step(a, 'redo'),
-  /** 이야기가 바뀔 때마다 rev를 알려 준다. 돌려받은 함수를 부르면 듣기를 멈춘다. */
-  onRev(a: string, cb: (rev: number) => void): () => void {
-    const source = new EventSource(`${activityPath(a)}/events`);
+  /**
+   * 변경 알림(탭마다 연결 하나). 이야기가 바뀔 때마다 rev를 알려 준다. editor(이 탭의 편집 화면 이름)를 주면
+   * 서버가 확장이 보낸 짤을 이 화면에 보낼 수 있다: meme. open은 연결이 열리거나 다시 열릴 때. 돌려받은 함수를 부르면 듣기를 멈춘다.
+   */
+  onEvents(a: string, editor: string | null, on: { rev(rev: number): void; meme(m: IncomingMeme): void; open?(): void }): () => void {
+    const q = editor === null ? '' : `?${new URLSearchParams({ editor }).toString()}`;
+    const source = new EventSource(`${activityPath(a)}/events${q}`);
+    source.onopen = () => on.open?.();
     source.onmessage = (e: MessageEvent<string>) => {
       try {
-        const { rev } = JSON.parse(e.data) as { rev?: unknown };
-        if (typeof rev === 'number') cb(rev);
+        const { rev, meme } = JSON.parse(e.data) as { rev?: unknown; meme?: Partial<IncomingMeme> };
+        if (typeof rev === 'number') on.rev(rev);
+        else if (typeof meme?.ticket === 'string' && typeof meme.asset === 'object' && meme.asset !== null) on.meme(meme as IncomingMeme);
       } catch {
         // 알 수 없는 알림은 무시한다
       }
     };
     return () => source.close();
   },
+  /** 이 편집 화면을 방금 썼다고 알린다: 확장이 보낸 짤은 가장 최근에 알린 화면 하나로 간다. */
+  markActive: (a: string, editor: string) => post(`${activityPath(a)}/active`, { editor }),
+  /** 받은 짤(onEvents의 meme)을 넣었는지 답한다. 서버가 이 답을 확장에 전한다. 까닭은 서버가 받는 500자까지. */
+  ackMeme: (a: string, ticket: string, result: { ok: boolean; message?: string }) =>
+    post(`${activityPath(a)}/memes/ack`, { ticket, ok: result.ok, message: result.message?.slice(0, 500) }),
   exportPrepare: (a: string) => withJson<ExportPlan>('POST', `${activityPath(a)}/export/prepare`),
   /** files: 저장한 파일(올릴 순서의 절대 경로). stale: 예전에 도구가 저장했고 아직 폴더에 남은 파일의 이름(지우지 않았다). */
   exportCommit: (a: string, token: string, opts: ExportOptions) =>

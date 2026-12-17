@@ -1111,7 +1111,7 @@ describe('dragging a photo out of its bundle (설계 9.2)', () => {
     const story = outStory();
     vi.spyOn(api, 'assets').mockResolvedValue([photoAsset('세로반.jpg', 800, 1600), photoAsset('가로.jpg', 1600, 1200)]);
     vi.spyOn(api, 'story').mockResolvedValue(story);
-    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
     let answer!: (s: Story) => void;
     const command = vi.spyOn(api, 'command').mockImplementation(() => new Promise((r) => { answer = r; }));
     render(<Editor activity="t" onBack={vi.fn()} onOpenSetup={vi.fn()} />);

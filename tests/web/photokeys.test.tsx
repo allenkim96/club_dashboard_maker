@@ -347,7 +347,7 @@ describe('Ctrl+Z right after a key move', () => {
   test('Ctrl+Z inside the 0.4 s sends the move first, then undo, and nothing is sent later', async () => {
     vi.spyOn(api, 'assets').mockResolvedValue([asset('사진 1.jpg')]);
     vi.spyOn(api, 'story').mockResolvedValue(doc(3));
-    vi.spyOn(api, 'onRev').mockImplementation(() => vi.fn());
+    vi.spyOn(api, 'onEvents').mockImplementation(() => vi.fn());
     const command = vi.spyOn(api, 'command').mockResolvedValue(doc(4, 3));
     const undo = vi.spyOn(api, 'undo').mockResolvedValue(doc(5));
     vi.spyOn(api, 'history').mockResolvedValue({ undo: [], redo: [] });

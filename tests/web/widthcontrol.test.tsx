@@ -83,7 +83,7 @@ test('in the editor, picking 800 sends one setWidth command', async () => {
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(2400);
   vi.spyOn(api, 'assets').mockResolvedValue([]);
   vi.spyOn(api, 'story').mockResolvedValue(story);
-  vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+  vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
   const command = vi.spyOn(api, 'command').mockResolvedValue({ ...story, rev: 2, width: 800 });
   render(<Editor activity="a" onBack={vi.fn()} onOpenSetup={vi.fn()} />);
   await waitFor(() => expect(screen.queryByRole('button', { name: '이야기 폭' })).not.toBeNull());

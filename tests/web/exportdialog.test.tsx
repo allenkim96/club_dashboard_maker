@@ -396,7 +396,7 @@ describe('Editor save button', () => {
   function stub(s: Story) {
     vi.spyOn(api, 'assets').mockResolvedValue([]);
     vi.spyOn(api, 'story').mockResolvedValue(s);
-    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
   }
 
   test('stays disabled while the story has no blocks', async () => {

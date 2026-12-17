@@ -135,7 +135,7 @@ describe('Editor and the 버전 기록', () => {
   function stub() {
     vi.spyOn(api, 'assets').mockResolvedValue([]);
     vi.spyOn(api, 'story').mockResolvedValue(story(7, '지금 글'));
-    vi.spyOn(api, 'onRev').mockImplementation(() => () => {});
+    vi.spyOn(api, 'onEvents').mockImplementation(() => () => {});
     vi.spyOn(api, 'history').mockResolvedValue({ undo: [{ label: '글 고침', at: iso(12, 14, 10) }], redo: [] });
     vi.spyOn(api, 'versions').mockResolvedValue(VERSIONS);
     vi.spyOn(api, 'version').mockResolvedValue(story(3, '14시 5분의 글'));

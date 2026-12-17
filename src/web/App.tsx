@@ -8,7 +8,7 @@ import type { AssetRef, Block, GifBlock, SequenceBlock, Story } from '../core/ty
 import type { Template } from '../core/templates';
 import type { CutFile } from '../core/video';
 import { assetKey, type RenderCtx } from '../render/StoryView';
-import { api, ApiError, explain, type ConfigView, type Folder, type VersionInfo } from './api';
+import { api, ApiError, explain, type ConfigView, type Folder, type IncomingMeme, type VersionInfo } from './api';
 import { AssetPane, DRAG_TYPE } from './AssetPane';
 import { ExportDialog } from './ExportDialog';
 import { FilmStrip } from './FilmStrip';
@@ -25,7 +25,7 @@ import { splitActivityName, Start } from './Start';
 import { FILL_HERE, findSelection, isTextField, SPLIT_GAP, StoryPane, type PieceBox, type Selection } from './StoryPane';
 import { shortAt } from './timeText';
 import { useHistory } from './useHistory';
-import { useStory } from './useStory';
+import { useStory, type StoryEvents } from './useStory';
 import { useZoom } from './useZoom';
 import { VersionPanel, VersionPreview, type Viewing } from './VersionPanel';
 import { TemplatePicker } from './TemplatePicker';
@@ -184,6 +184,11 @@ const MEME_PLACED = '짤을 넣었습니다';
 const MEME_PENDING = '짤을 넣는 중입니다'; // 복사하는 중의 알림과 같은 말투
 const MEME_NOT_READY = '이야기를 읽는 중입니다. 잠시 뒤 다시 해 보세요';
 const MEME_FAILED = '짤을 넣지 못했습니다. 잠시 뒤 다시 해 보세요';
+const MEME_FROZEN = '옛 버전을 보는 중이라 넣지 못했습니다. 최근 짤에는 넣었습니다';
+/** 이 탭의 편집 화면 이름(짤 설계 9장): 페이지를 열 때 하나. 확장이 보낸 짤은 서버가 가장 최근에 쓴 이름 하나에만 보낸다. */
+const EDITOR_ID = crypto.randomUUID();
+/** 누르기·키로 "방금 썼다"를 알리는 가장 짧은 사이(ms) */
+const ACTIVE_EVERY = 2000;
 const inDialog = (t: EventTarget | null) => t instanceof Element && t.closest('dialog') !== null;
 
 /** 짤 넣기(placeMeme)의 결과. 못 넣었으면 그 까닭(화면에 띄울 문장). */
@@ -210,7 +215,12 @@ export function Editor(props: {
   const [assets, setAssets] = useState<AssetInfo[] | null>(null);
   const [assetError, setAssetError] = useState<string | null>(null);
   const flush = useRef<(() => Promise<void>) | null>(null);
-  const { story, run, undo, redo, jump, adopt, error, busy, latest, lastError } = useStory(activity, { before: () => flush.current?.() });
+  // 변경 알림은 탭마다 하나: useStory가 듣고, 이 화면에 온 짤과 연결이 열린 때는 아래 "확장이 보낸 짤"(inbox)에 넘긴다.
+  const inbox = useRef<Omit<StoryEvents, 'editor'> | null>(null);
+  const { story, run, undo, redo, jump, adopt, error, busy, latest, lastError } = useStory(activity, {
+    before: () => flush.current?.(),
+    events: { editor: EDITOR_ID, meme: (m) => inbox.current?.meme(m), open: () => inbox.current?.open?.() },
+  });
   const history = useHistory(activity, story?.rev ?? null);
   const [assetsOpen, setAssetsOpen] = useState(true);
   const [writeKey, setWriteKey] = useState(0);
@@ -685,6 +695,64 @@ export function Editor(props: {
     document.addEventListener('paste', onPaste);
     return () => document.removeEventListener('paste', onPaste);
   }, [ready, frozen, pasteMeme]);
+
+  // ---------- 확장이 보낸 짤(짤 설계 9장) ----------
+  // 서버는 짤을 "가장 최근에 쓴 편집 화면" 하나에 보낸다. 창이 앞으로 올 때, 다시 보일 때, 이 화면을 누르거나 키를 칠 때(2초에 한 번까지) 알린다.
+  // 변경 알림이 (다시) 열릴 때는 이 창에 초점이 있을 때만 알린다: 뒤에서 열린 탭이 짤을 가져가지 않게. 알리기와 답하기는 실패해도 넘긴다.
+  const lastActive = useRef(-Infinity);
+  const markActive = useCallback((use: boolean) => {
+    const now = Date.now();
+    if (use && now - lastActive.current < ACTIVE_EVERY) return;
+    lastActive.current = now;
+    api.markActive(activity, EDITOR_ID).catch(() => undefined);
+  }, [activity]);
+  useEffect(() => {
+    const onFocus = () => markActive(false);
+    const onShown = () => {
+      if (document.visibilityState === 'visible') markActive(false);
+    };
+    const onUse = () => markActive(true);
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onShown);
+    document.addEventListener('pointerdown', onUse, true);
+    document.addEventListener('keydown', onUse, true);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onShown);
+      document.removeEventListener('pointerdown', onUse, true);
+      document.removeEventListener('keydown', onUse, true);
+    };
+  }, [markActive]);
+  // 서버가 이미 활동 폴더와 최근 짤에 놓은 짤: 붙여넣기와 같은 길로 지금 자리에 넣고, 넣었는지 한 번만 답한다.
+  const answered = useRef(new Set<string>());
+  const receiveMeme = useCallback(async ({ ticket, asset }: IncomingMeme) => {
+    if (answered.current.has(ticket)) return;
+    answered.current.add(ticket);
+    const answer = (result: MemePlaced) => void api.ackMeme(activity, ticket, result).catch(() => undefined);
+    reloadMemes();
+    if (frozen) {
+      answer({ ok: false, message: MEME_FROZEN });
+      return;
+    }
+    setDropNote(null);
+    setMemesPending((n) => n + 1);
+    try {
+      const placed = await placeMeme(asset);
+      if (!placed.ok) setDropNote(placed.message);
+      answer(placed);
+    } catch {
+      setDropNote(MEME_FAILED);
+      answer({ ok: false, message: MEME_FAILED });
+    } finally {
+      setMemesPending((n) => n - 1);
+    }
+  }, [activity, frozen, placeMeme, reloadMemes]);
+  inbox.current = {
+    meme: (m) => void receiveMeme(m),
+    open: () => {
+      if (document.hasFocus()) markActive(false);
+    },
+  };
 
   // 내용이 같은 복사본의 경로로도 사진을 찾는다(내보내기와 같은 표).
   const assetIndex = useMemo(() => indexAssets(assets ?? []), [assets]);
