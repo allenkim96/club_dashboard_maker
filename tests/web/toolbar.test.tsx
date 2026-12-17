@@ -791,3 +791,68 @@ describe('복제 on the bundle bar', () => {
     expect(onSelect).toHaveBeenCalledWith({ blockId: 'p9' });
   });
 });
+
+describe('글 상자 on the bars', () => {
+  const note = { id: 'n1', text: '맛있다', box: { x: 824, y: 924, w: 352, h: 200 }, size: 30, color: '#FFFFFF', align: 'center' as const };
+  const noted = (): Story => {
+    const s = makeStory();
+    return { ...s, blocks: [{ ...(s.blocks[0] as PhotosBlock), notes: [note] }, ...s.blocks.slice(1)] };
+  };
+
+  test('the bundle bar has 글 상자, which asks for a note in that bundle and sends nothing itself', async () => {
+    const user = userEvent.setup();
+    const run = vi.fn();
+    const onAddNote = vi.fn();
+    render(<Toolbar story={makeStory()} selected={{ blockId: 'p1' }} members={MEMBERS} run={run} assets={ctx.assets} onAddNote={onAddNote} />);
+    const bar = within(screen.getByRole('toolbar', { name: '사진 묶음 도구' }));
+    await user.click(bar.getByRole('button', { name: '글 상자' }));
+    expect(onAddNote).toHaveBeenCalledWith('p1');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  test('a selected note has the 글 상자 도구 bar: 글 고치기, 글자 크기, 글자 색, 정렬, 글 상자 지우기', async () => {
+    const user = userEvent.setup();
+    const run = vi.fn();
+    const onEditNote = vi.fn();
+    render(<Toolbar story={noted()} selected={{ blockId: 'p1', noteId: 'n1' }} members={MEMBERS} run={run} assets={ctx.assets} onEditNote={onEditNote} />);
+    const bar = within(screen.getByRole('toolbar', { name: '글 상자 도구' }));
+    const size = within(bar.getByRole('group', { name: '글자 크기' }));
+    expect(size.getAllByRole('button').map((b) => [b.textContent, b.getAttribute('aria-pressed')])).toEqual([['작게', 'false'], ['보통', 'true'], ['크게', 'false']]);
+    expect((bar.getByRole('spinbutton', { name: '글자 크기 숫자' }) as HTMLInputElement).value).toBe('30');
+    const colours = within(bar.getByRole('group', { name: '글자 색' }));
+    expect(colours.getAllByRole('button').map((b) => [b.getAttribute('aria-label'), b.getAttribute('aria-pressed')])).toEqual([['검정', 'false'], ['흰색', 'true'], ['주황', 'false']]);
+    const align = within(bar.getByRole('group', { name: '정렬' }));
+    expect(align.getAllByRole('button').map((b) => [b.textContent, b.getAttribute('aria-pressed')])).toEqual([['왼쪽', 'false'], ['가운데', 'true']]);
+    // 사진·묶음의 단추는 없다
+    for (const name of ['배치', '제목', '글자 추가', '묶음 지우기', '글 상자']) expect(bar.queryByRole('button', { name }), name).toBeNull();
+
+    await user.click(bar.getByRole('button', { name: '글 고치기' }));
+    expect(onEditNote).toHaveBeenCalledWith('p1', 'n1');
+    await user.click(size.getByRole('button', { name: '작게' }));
+    await user.click(colours.getByRole('button', { name: '주황' }));
+    await user.click(align.getByRole('button', { name: '왼쪽' }));
+    await user.click(bar.getByRole('button', { name: '글 상자 지우기' }));
+    const ids = { blockId: 'p1', noteId: 'n1' };
+    expect(run.mock.calls).toEqual([
+      [{ type: 'updateNote', ...ids, patch: { size: 24 } }],
+      [{ type: 'updateNote', ...ids, patch: { color: '#F2792B' } }],
+      [{ type: 'updateNote', ...ids, patch: { align: 'left' } }],
+      [{ type: 'removeNote', ...ids }],
+    ]);
+  });
+
+  test('the size number field clamps to 20..80', async () => {
+    const user = userEvent.setup();
+    const run = vi.fn();
+    render(<Toolbar story={noted()} selected={{ blockId: 'p1', noteId: 'n1' }} members={MEMBERS} run={run} assets={ctx.assets} />);
+    const field = screen.getByRole('spinbutton', { name: '글자 크기 숫자' });
+    await user.clear(field);
+    await user.type(field, '90{Enter}');
+    expect(run).toHaveBeenLastCalledWith({ type: 'updateNote', blockId: 'p1', noteId: 'n1', patch: { size: 80 } });
+  });
+
+  test('a note id that is not in the bundle shows no bar', () => {
+    render(<Toolbar story={noted()} selected={{ blockId: 'p1', noteId: 'n9' }} members={MEMBERS} run={vi.fn()} />);
+    expect(screen.queryByRole('toolbar')).toBeNull();
+  });
+});

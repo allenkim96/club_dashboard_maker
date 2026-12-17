@@ -1,14 +1,16 @@
 import { describe, expect, test, vi } from 'vitest';
 import {
-  applyCommand, CommandError, CommandSchema, EMPTY_TEMPLATE, MAX_PER_BLOCK, moveRefusal, NOT_BLANK, storyFault, TIDY_CIRCLES, WRONG_FILL, type Command,
+  applyCommand, CommandError, CommandSchema, EMPTY_TEMPLATE, MAX_PER_BLOCK, moveRefusal, NOT_BLANK, storyFault, TIDY_CIRCLES, TOO_TALL, WRONG_FILL, type Command,
 } from '../../src/core/commands';
 import { computeLayout, effectiveKind } from '../../src/core/layout';
 import { looksOf } from '../../src/core/looks';
+import { fitNote, NO_NOTE, NOTE_EMPTY, NOTE_ONLY_PHOTOS, NOTE_SAME, NOTE_TOO_LONG, noteNeed } from '../../src/core/notes';
 import { bundleGeometry } from '../../src/core/place';
 import { StoryStore } from '../../src/core/store';
 import { GOLF_ROUND } from '../../src/core/templates';
 import {
-  emptyStory, LAYOUT_KINDS, StorySchema, type BlankBlock, type Box, type GifBlock, type LayoutKind, type PhotoItem, type PhotosBlock, type SequenceBlock, type Story, type TextBlock,
+  emptyStory, LAYOUT_KINDS, StorySchema, type BlankBlock, type Box, type GifBlock, type LayoutKind, type Note, type PhotoItem, type PhotosBlock, type SequenceBlock, type Story,
+  type TextBlock,
 } from '../../src/core/types';
 import { B, boxesOf, freeBundle, freeLayoutBundle, layoutBundle, storyOf } from '../helpers/bundles';
 import { makeClub } from '../helpers/fixtures';
@@ -884,5 +886,249 @@ describe('틀과 빈 자리', () => {
     const fill = { type: 'fillBlank', blockId: 'x', sequence: { video, cuts: cuts(1, 2, 3, 4) } };
     expect(CommandSchema.parse(fill)).toEqual(fill);
     expect(CommandSchema.parse({ type: 'fillBlank', blockId: 'x', photos: [ph(1)] })).toEqual({ type: 'fillBlank', blockId: 'x', photos: [ph(1)] });
+  });
+});
+
+describe('storyFault: 글 상자', () => {
+  const note = (over: Record<string, unknown> = {}) => ({ id: 'n1', text: '글', box: B(0, 0, 300, 48), size: 30, color: '#111111', align: 'left', ...over });
+  const withNotes = (...notes: unknown[]) => {
+    const p = layoutBundle('auto', 1);
+    return storyOf({ ...p, notes } as PhotosBlock);
+  };
+  test('a right note is fine', () => expect(storyFault(withNotes(note()))).toBeNull());
+  test.each([
+    ['empty notes array', []],
+    ['duplicate ids', [note(), note()]],
+    ['blank text', [note({ text: ' \n' })]],
+    ['text too long', [note({ text: '가'.repeat(1001) })]],
+    ['size low', [note({ size: 19 })]],
+    ['size high', [note({ size: 81 })]],
+    ['fractional box', [note({ box: B(0.5, 0, 300, 48) })]],
+    ['narrow', [note({ box: B(0, 0, 119, 48) })]],
+    ['x < 0', [note({ box: B(-1, 0, 300, 48) })]],
+    ['past the right edge', [note({ box: B(1000, 0, 300, 48) })]],
+    ['y < 0', [note({ box: B(0, -1, 300, 48) })]],
+    ['too short', [note({ box: B(0, 0, 300, 47) })]],
+    ['bad align', [note({ align: 'right' })]],
+  ] as const)('%s is a fault', (_n, notes) => expect(storyFault(withNotes(...notes))).not.toBeNull());
+  test('a note id may equal a photo id', () => {
+    const p = layoutBundle('auto', 1);
+    expect(storyFault(storyOf({ ...p, notes: [note({ id: 'p1' })] } as PhotosBlock))).toBeNull();
+  });
+});
+
+describe('글 상자', () => {
+  type Body = Omit<Note, 'id'>;
+  const body = (over: Partial<Body> = {}): Body => ({ text: '설명', box: B(40, 100, 400, 48), size: 30, color: '#111111', align: 'left', ...over });
+  const aNote = (id: string, box: Box, over: Partial<Body> = {}): Note => ({ id, ...body({ box, ...over }) });
+  const withNotes = (b: PhotosBlock, ...notes: Note[]): PhotosBlock => ({ ...b, notes });
+  const fails = (s: Story, cmd: Command, message: string) => expect(() => applyCommand(s, cmd, ids())).toThrow(new CommandError(message));
+  const notesOf = (s: Story, id = 'p') => (s.blocks.find((b) => b.id === id) as PhotosBlock).notes;
+  const GRID_A = { p1: 1.5, p2: 1.5, p3: 1.5, p4: 1.5 };
+
+  test('addNote는 fitNote한 글 상자를 새 id로 끝에 더하고 판이 4, removeNote로 다 빼면 notes가 없고 판이 원래대로', () => {
+    const base = storyOf(layoutBundle('grid', 4));
+    expect(base.version).toBe(1);
+    const rough = body({ text: '가'.repeat(40), box: B(1150.4, -5, 50, 10), size: 99 });
+    const one = applyCommand(base, { type: 'addNote', blockId: 'p', note: rough }, ids());
+    expect(notesOf(one)).toEqual([{ id: 'id1', ...fitNote(rough, 1200) }]);
+    expect(one.version).toBe(4);
+    expect(storyFault(one)).toBeNull();
+    expect(StorySchema.parse(one)).toEqual(one);
+    expect(base.blocks[0]).not.toHaveProperty('notes'); // 받은 문서는 그대로
+
+    const two = applyCommand(one, { type: 'addNote', blockId: 'p', note: body() }, () => 'id2');
+    expect(notesOf(two)!.map((n) => n.id)).toEqual(['id1', 'id2']);
+    const left = applyCommand(two, { type: 'removeNote', blockId: 'p', noteId: 'id1' }, ids());
+    expect(notesOf(left)).toEqual([{ id: 'id2', ...body() }]);
+    expect(left.version).toBe(4);
+
+    const gone = applyCommand(left, { type: 'removeNote', blockId: 'p', noteId: 'id2' }, ids());
+    expect(gone.blocks[0]).not.toHaveProperty('notes');
+    expect(gone).toEqual(base);
+    // 직접 놓은 묶음(판 2)도 원래 판으로
+    const free = storyOf(freeBundle('p', { a: B(0, 0, 600, 400) }));
+    const back = applyCommand(applyCommand(free, { type: 'addNote', blockId: 'p', note: body() }, ids()), { type: 'removeNote', blockId: 'p', noteId: 'id1' }, ids());
+    expect(back).toEqual(free);
+    expect(back.version).toBe(2);
+  });
+
+  test('글 상자를 넣고 되돌리면 판과 notes가 원래대로(작업 기록 한 단계)', async () => {
+    const { roots, cleanup } = await makeClub();
+    try {
+      const store = new StoryStore(roots);
+      const start = await store.apply({ type: 'insertPhotos', at: 0, photos: [ph(1)] });
+      const blockId = start.blocks[0]!.id;
+      const added = await store.apply({ type: 'addNote', blockId, note: body() });
+      expect(added.version).toBe(4);
+      const undone = (await store.undo())!;
+      expect(undone.version).toBe(start.version);
+      expect(undone.blocks).toEqual(start.blocks);
+      expect(undone.blocks[0]).not.toHaveProperty('notes');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test('거절: 사진 묶음이 아닌 블록, 없는 블록, 빈 글, 1001자, 없는 글 상자', () => {
+    const s = storyOf(text('t', '글'), withNotes(layoutBundle('grid', 4), aNote('n1', B(40, 824, 1120, 48))));
+    fails(s, { type: 'addNote', blockId: 't', note: body() }, NOTE_ONLY_PHOTOS);
+    fails(s, { type: 'updateNote', blockId: 't', noteId: 'n1', patch: { size: 40 } }, NOTE_ONLY_PHOTOS);
+    fails(s, { type: 'removeNote', blockId: 't', noteId: 'n1' }, NOTE_ONLY_PHOTOS);
+    fails(s, { type: 'addNote', blockId: 'nope', note: body() }, '블록을 찾을 수 없습니다');
+    fails(s, { type: 'addNote', blockId: 'p', note: body({ text: ' \n ' }) }, NOTE_EMPTY);
+    fails(s, { type: 'addNote', blockId: 'p', note: body({ text: '가'.repeat(1001) }) }, NOTE_TOO_LONG);
+    fails(s, { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { text: '가'.repeat(1001) } }, NOTE_TOO_LONG);
+    fails(s, { type: 'updateNote', blockId: 'p', noteId: 'nope', patch: { size: 40 } }, NO_NOTE);
+    fails(s, { type: 'removeNote', blockId: 'p', noteId: 'nope' }, NO_NOTE);
+    fails(storyOf(layoutBundle('grid', 4)), { type: 'removeNote', blockId: 'p', noteId: 'n1' }, NO_NOTE); // notes가 없는 묶음
+    expect(applyCommand(s, { type: 'addNote', blockId: 'p', note: body({ text: '가'.repeat(1000) }) }, ids()).version).toBe(4);
+  });
+
+  test('updateNote: 고칠 것만 바꾸고 h를 다시 맞춘다, box는 통째로, 빈 글은 거절', () => {
+    const text20 = '가'.repeat(20);
+    const s = applyCommand(storyOf(layoutBundle('grid', 4)), { type: 'addNote', blockId: 'p', note: body({ text: text20, box: B(40, 900, 400, 48) }) }, ids());
+    expect(notesOf(s)![0]!.box).toEqual(B(40, 900, 400, noteNeed(text20, 30, 400)));
+    const bigger = notesOf(applyCommand(s, { type: 'updateNote', blockId: 'p', noteId: 'id1', patch: { size: 60 } }, ids()))![0]!;
+    expect(bigger).toEqual({ id: 'id1', text: text20, box: B(40, 900, 400, noteNeed(text20, 60, 400)), size: 60, color: '#111111', align: 'left' });
+    expect(bigger.box.h).toBeGreaterThan(notesOf(s)![0]!.box.h);
+    // box는 통째로 바뀌고, 좁아진 폭에 맞춰 h가 다시 맞춰진다
+    const narrow = notesOf(applyCommand(s, { type: 'updateNote', blockId: 'p', noteId: 'id1', patch: { box: B(0, 0, 200, 10) } }, ids()))![0]!;
+    expect(narrow.box).toEqual(B(0, 0, 200, noteNeed(text20, 30, 200)));
+    // 더 긴 글도 다시 잰다
+    const longer = notesOf(applyCommand(s, { type: 'updateNote', blockId: 'p', noteId: 'id1', patch: { text: '가'.repeat(60) } }, ids()))![0]!;
+    expect(longer.box.h).toBe(noteNeed('가'.repeat(60), 30, 400));
+    const styled = notesOf(applyCommand(s, { type: 'updateNote', blockId: 'p', noteId: 'id1', patch: { color: '#FFFFFF', align: 'center' } }, ids()))![0]!;
+    expect(styled).toEqual({ ...notesOf(s)![0]!, color: '#FFFFFF', align: 'center' });
+    fails(s, { type: 'updateNote', blockId: 'p', noteId: 'id1', patch: { text: '' } }, NOTE_EMPTY);
+  });
+
+  test('box 없는 updateNote는 남는 높이(h − 글 높이)를 지켜 h를 다시 맞춘다: 크기 30→40→30이면 h가 돌아온다', () => {
+    const text20 = '가'.repeat(20);
+    const need = (size: number) => noteNeed(text20, size, 400);
+    const sized = (s: Story, size: number) => applyCommand(s, { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { size } }, ids());
+    // 남는 높이가 없는 글 상자: 커진 글 높이를 따라갔다가 그대로 돌아온다(전에는 h가 늘기만 했다)
+    const tight = storyOf(withNotes(layoutBundle('grid', 4), aNote('n1', B(40, 900, 400, need(30)), { text: text20 })));
+    const big = sized(tight, 40);
+    expect(notesOf(big)![0]!.box.h).toBe(need(40));
+    expect(notesOf(sized(big, 30))![0]!.box).toEqual(B(40, 900, 400, need(30)));
+    // 손으로 50px 늘린 글 상자: 그 50px이 따라다닌다
+    const roomy = storyOf(withNotes(layoutBundle('grid', 4), aNote('n1', B(40, 900, 400, need(30) + 50), { text: text20 })));
+    expect(notesOf(sized(roomy, 40))![0]!.box.h).toBe(need(40) + 50);
+    expect(notesOf(sized(sized(roomy, 40), 30))![0]!.box.h).toBe(need(30) + 50);
+    // 크기는 다듬은 값으로 잰다: 200은 80
+    expect(notesOf(sized(roomy, 200))![0]!).toMatchObject({ size: 80, box: B(40, 900, 400, noteNeed(text20, 80, 400) + 50) });
+  });
+
+  test('다듬은 글 상자가 지금과 같은 updateNote는 거절한다(빈 되돌리기 단계를 만들지 않는다)', () => {
+    expect(NOTE_SAME).toBe('글 상자가 그대로입니다');
+    const s = storyOf(withNotes(layoutBundle('grid', 4), aNote('n1', B(40, 824, 1120, 48))));
+    fails(s, { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: {} }, NOTE_SAME);
+    fails(s, { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { text: '설명', color: '#111111', align: 'left' } }, NOTE_SAME);
+    fails(s, { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { box: B(40.2, 824, 1120, 10) } }, NOTE_SAME); // 다듬으면 지금 칸
+    fails(s, { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { size: 30.2 } }, NOTE_SAME); // 다듬으면 30
+    expect(notesOf(applyCommand(s, { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { color: '#FFFFFF' } }, ids()))![0]!.color).toBe('#FFFFFF');
+    expect(notesOf(applyCommand(s, { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { box: B(40, 825, 1120, 48) } }, ids()))![0]!.box.y).toBe(825);
+  });
+
+  test('글만 고친 updateNote(Claude)가 글을 줄이면 h도 글 높이가 준 만큼 준다; box가 있으면 h는 지금처럼 받은 h 이상', () => {
+    const long = '가'.repeat(60);
+    const h = noteNeed(long, 30, 400) + 40;
+    const s = storyOf(withNotes(layoutBundle('grid', 4), aNote('n1', B(40, 900, 400, h), { text: long })));
+    const short = notesOf(applyCommand(s, { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { text: '가'.repeat(20) } }, ids()))![0]!;
+    expect(short.box.h).toBe(h - (noteNeed(long, 30, 400) - noteNeed('가'.repeat(20), 30, 400)));
+    expect(short.box.h).toBeLessThan(h);
+    // 화면의 글 고치기는 box를 함께 보낸다: 받은 h(지금 h)가 남는다
+    const withBox = notesOf(applyCommand(s, { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { text: '가'.repeat(20), box: B(40, 900, 400, h) } }, ids()))![0]!;
+    expect(withBox.box.h).toBe(h);
+  });
+
+  test('아래 끝이 heightLimit을 넘으면 너무 긴 묶음', () => {
+    expect(TOO_TALL).toBe('묶음이 너무 길어집니다. 사진을 다른 묶음으로 나누세요');
+    const s = storyOf(withNotes(layoutBundle('grid', 4), aNote('n1', B(40, 824, 1120, 48))));
+    fails(s, { type: 'addNote', blockId: 'p', note: body({ box: B(40, 19990, 400, 48) }) }, TOO_TALL);
+    fails(s, { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { box: B(40, 19990, 400, 48) } }, TOO_TALL);
+    fails(s, { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { box: B(40, 19940, 400, 48), size: 60 } }, TOO_TALL); // 받은 h(48)가 아니라 다듬은 h(96)로 잰다
+    expect(notesOf(applyCommand(s, { type: 'addNote', blockId: 'p', note: body({ box: B(40, 19952, 400, 48) }) }, ids()))![1]!.box.y).toBe(19952);
+    // 이미 더 긴 묶음(직접 놓은 사진, 글 상자)은 그 높이까지
+    const tallPhoto = storyOf(freeBundle('p', { a: B(0, 0, 600, 30000) }));
+    expect(notesOf(applyCommand(tallPhoto, { type: 'addNote', blockId: 'p', note: body({ box: B(700, 29952, 400, 48) }) }, ids()))).toHaveLength(1);
+    fails(tallPhoto, { type: 'addNote', blockId: 'p', note: body({ box: B(700, 29953, 400, 48) }) }, TOO_TALL);
+    const tallNote = storyOf(withNotes(layoutBundle('grid', 4), aNote('n1', B(40, 25000, 400, 48))));
+    expect(notesOf(applyCommand(tallNote, { type: 'addNote', blockId: 'p', note: body({ box: B(40, 25000, 400, 48) }) }, ids()))).toHaveLength(2);
+  });
+
+  test('배치 묶음의 setLayout·reorderPhoto·swapPhotos에도 글 상자는 그 자리 그대로', () => {
+    const grid = withNotes(layoutBundle('grid', 4), aNote('n1', B(40, 824, 1120, 48)), aNote('n2', B(300, 300, 600, 48)));
+    const s = storyOf(grid);
+    const cmds: Command[] = [
+      { type: 'setLayout', blockId: 'p', layout: 'row' },
+      { type: 'reorderPhoto', blockId: 'p', itemId: 'p1', to: 3, aspects: GRID_A },
+      { type: 'swapPhotos', blockId: 'p', a: 'p1', b: 'p4', aspects: GRID_A },
+    ];
+    for (const cmd of cmds) {
+      const out = applyCommand(s, cmd, ids());
+      expect(out).not.toEqual(s);
+      expect(notesOf(out)).toEqual(grid.notes);
+      expect(storyFault(out)).toBeNull();
+    }
+  });
+
+  test('직접 놓은 묶음의 tidyBlock·setItemBox·setLayout에도 글 상자는 그대로, 사진 칸도 글 상자 때문에 밀리지 않는다', () => {
+    const free = withNotes(freeBundle('p', { a: B(0, 0, 600, 400), b: B(0, 600, 600, 400) }), aNote('n1', B(0, 420, 600, 120)), aNote('n2', B(640, 40, 400, 96)));
+    const s = storyOf(free);
+    const tidy = applyCommand(s, { type: 'tidyBlock', blockId: 'p' }, ids());
+    expect(boxesOf(tidy, 'p')).toEqual({ a: B(0, 0, 600, 400), b: B(0, 400, 600, 400) }); // n1 위로 당겨진다
+    expect(notesOf(tidy)).toEqual(free.notes);
+    const moved = applyCommand(s, { type: 'setItemBox', blockId: 'p', itemId: 'a', box: B(600, 0, 600, 400) }, ids());
+    expect(boxesOf(moved, 'p')).toEqual({ a: B(600, 0, 600, 400), b: B(0, 600, 600, 400) }); // n2와 겹쳐도 그 자리
+    expect(notesOf(moved)).toEqual(free.notes);
+    const relaid = applyCommand(s, { type: 'setLayout', blockId: 'p', layout: 'grid' }, ids());
+    expect(notesOf(relaid)).toEqual(free.notes);
+    for (const out of [tidy, moved, relaid]) expect(storyFault(out)).toBeNull();
+  });
+
+  test('duplicateBlock은 글 상자도 새 id로 복사한다', () => {
+    const p = withNotes(layoutBundle('grid', 4), aNote('n1', B(40, 824, 1120, 48)), aNote('n2', B(300, 300, 600, 96), { text: '둘째\n줄', color: '#F2792B' }));
+    const out = applyCommand(storyOf(p), { type: 'duplicateBlock', blockId: 'p' }, ids());
+    const copy = out.blocks[1] as PhotosBlock;
+    const before = new Set([...p.items.map((i) => i.id), ...p.notes!.map((n) => n.id)]);
+    const fresh = copy.notes!.map((n) => n.id);
+    expect(fresh.every((id) => !before.has(id))).toBe(true);
+    expect(new Set([...copy.items.map((i) => i.id), ...fresh]).size).toBe(6);
+    const strip = (ns: Note[]) => ns.map(({ id: _id, ...rest }) => rest);
+    expect(strip(copy.notes!)).toEqual(strip(p.notes!));
+    expect(notesOf(out)).toEqual(p.notes); // 원본은 그대로
+    expect(storyFault(out)).toBeNull();
+  });
+
+  test('마지막 사진을 빼면 묶음과 글 상자가 함께 없어지고, 다른 묶음으로 옮긴 사진은 글 상자를 두고 간다', () => {
+    const one = storyOf(withNotes(layoutBundle('grid', 1), aNote('n1', B(40, 100, 400, 48))), text('t', '글'));
+    const removed = applyCommand(one, { type: 'removePhoto', blockId: 'p', itemId: 'p1' }, ids());
+    expect(removed.blocks.map((b) => b.id)).toEqual(['t']);
+    expect(removed.version).toBe(1);
+
+    const two = storyOf(withNotes(layoutBundle('grid', 4), aNote('n1', B(40, 824, 1120, 48))), photos('q', 1));
+    const moved = applyCommand(two, { type: 'movePhoto', blockId: 'p', itemId: 'p1', to: { blockId: 'q' }, aspect: 1.5 }, ids());
+    expect(notesOf(moved)).toEqual([aNote('n1', B(40, 824, 1120, 48))]);
+    expect(notesOf(moved, 'q')).toBeUndefined();
+    expect((moved.blocks[1] as PhotosBlock).items.map((i) => i.id)).toEqual(['q-i1', 'p1']);
+    const alone = applyCommand(two, { type: 'movePhoto', blockId: 'p', itemId: 'p1', to: { at: 0 }, aspect: 1.5 }, ids());
+    expect(notesOf(alone, 'id1')).toBeUndefined();
+    expect(notesOf(alone)).toHaveLength(1);
+  });
+
+  test('세 명령 모두 CommandSchema를 지난다', () => {
+    const cmds: Command[] = [
+      { type: 'addNote', blockId: 'p', note: body() },
+      { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { size: 40 } },
+      { type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { text: '새 글', box: B(0, 0, 200, 48), color: '#FFFFFF', align: 'center' } },
+      { type: 'removeNote', blockId: 'p', noteId: 'n1' },
+    ];
+    for (const cmd of cmds) expect(CommandSchema.parse(cmd)).toEqual(cmd);
+    expect(CommandSchema.safeParse({ type: 'addNote', blockId: 'p', note: { text: '글' } }).success).toBe(false);
+    expect(CommandSchema.safeParse({ type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { align: 'right' } }).success).toBe(false);
+    expect(CommandSchema.safeParse({ type: 'updateNote', blockId: 'p', noteId: 'n1', patch: { box: { x: 0, y: 0 } } }).success).toBe(false);
+    expect(CommandSchema.safeParse({ type: 'removeNote', blockId: 'p' }).success).toBe(false);
   });
 });

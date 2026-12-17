@@ -21,6 +21,19 @@ describe('findPlaceholders', () => {
     ]);
   });
 
+  it('글 상자의 ✍는 그 묶음의 사진 줄들 다음', () => {
+    const note = (id: string, text: string) => ({ id, text, box: { x: 0, y: 0, w: 300, h: 48 }, size: 30, color: '#111111', align: 'left' });
+    const s = story('제목', [
+      { id: 'b1', type: 'photos', layout: 'auto', items: [item('p1', { labels: [label('✍ 위')] })], notes: [note('n1', '✍ 맛 평'), note('n2', '보통 글')] },
+      { id: 'b2', type: 'text', paragraphs: ['✍ 글'] },
+    ]);
+    expect(findPlaceholders(s)).toEqual([
+      { where: '1번째 블록 1번째 사진 위 글자', text: '✍ 위' },
+      { where: '1번째 블록 글 상자', text: '✍ 맛 평' },
+      { where: '2번째 블록 글', text: '✍ 글' },
+    ]);
+  });
+
   it('ignores text without the mark', () => {
     const s = story('제목', [{ id: 'b1', type: 'text', paragraphs: ['보통'] }]);
     expect(findPlaceholders(s)).toEqual([]);

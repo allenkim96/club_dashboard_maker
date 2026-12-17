@@ -118,7 +118,7 @@ it('reads the story as text', async () => {
   const c = await up();
   const empty = (await call(c, 'read_story', { folder: c.folder })).text.split('\n');
   const title = (await getStory(c)).title;
-  expect(empty[0]).toBe(`판(rev) ${await readRev(c)} / 제목: ${title}`);
+  expect(empty[0]).toBe(`판(rev) ${await readRev(c)} / 폭 ${(await getStory(c)).width}px / 제목: ${title}`);
   expect(empty[1]).toBe(AT_RULE);
 
   const first = await call(c, 'edit_story', draft(c, await readRev(c)));
@@ -134,7 +134,7 @@ it('reads the story as text', async () => {
   const r = await call(c, 'read_story', { folder: c.folder });
   expect(r.isError).toBe(false);
   const lines = r.text.split('\n');
-  expect(lines[0]).toBe(`판(rev) ${revIn(first.text) + 1} / 제목: ${title}`);
+  expect(lines[0]).toBe(`판(rev) ${revIn(first.text) + 1} / 폭 ${(await getStory(c)).width}px / 제목: ${title}`);
   expect(lines[1]).toBe(AT_RULE);
   expect(r.text).toMatch(/\n\[0\] \S+ 글\n {2}문단: "베르힐 영종에서 모였다\."/);
   expect(r.text).toContain(`[1] ${photos} 사진 묶음 · 배치 auto · 묶음 제목: "✍ 제목"`);
@@ -402,4 +402,38 @@ it('the guide has the template flow and all layouts with fits', () => {
     expect(INSTRUCTIONS).toContain(`${k} ${LAYOUT_NAMES[k]}(${LAYOUT_FIT[k].min === LAYOUT_FIT[k].max ? LAYOUT_FIT[k].min : `${LAYOUT_FIT[k].min}~${LAYOUT_FIT[k].max}`}장)`);
   }
   for (const w of ['list_templates', 'applyTemplate', 'fillBlank', '12장까지', '사진으로 얼굴을 짐작해 정하지 않는다']) expect(INSTRUCTIONS).toContain(w);
+});
+
+it('read_story lists text boxes after the photo lines and the guide mentions notes and width', async () => {
+  const c = await up();
+  const first = await call(c, 'edit_story', draft(c, await readRev(c)));
+  const photos = blockIn(first.text, 2);
+  const added = await call(c, 'edit_story', {
+    folder: c.folder, label: '글 상자', rev: revIn(first.text), continue: true,
+    commands: [{ type: 'addNote', blockId: photos, note: { text: '첫 줄\n둘째 줄' } }],
+  });
+  expect(added.isError, added.text).toBe(false);
+  const story = await getStory(c);
+  const block = story.blocks[1]!;
+  if (block.type !== 'photos') throw new Error('photos expected');
+  const { id: noteId, box } = block.notes![0]!;
+  const r = await call(c, 'read_story', { folder: c.folder });
+  expect(r.text).toMatch(new RegExp(`/ 폭 ${story.width}px / 제목: `));
+  // Claude가 글 상자를 옮기고 고칠 수 있게 자리·크기·글씨도 보인다(최종 검토)
+  const line = `  글 상자 ${noteId}: "첫 줄\\n둘째 줄" · 자리 ${box.x},${box.y} 크기 ${box.w}×${box.h} · 글자 30px 검정 왼쪽`;
+  expect(r.text.split('\n')).toContain(line);
+  expect(r.text).toContain(`IMG 0002.JPG\n${line}`);
+
+  const styled = await call(c, 'edit_story', {
+    folder: c.folder, label: '글 상자 글씨', rev: revIn(added.text), continue: true,
+    commands: [{ type: 'updateNote', blockId: photos, noteId, patch: { size: 44, color: '#123456', align: 'center' } }],
+  });
+  expect(styled.isError, styled.text).toBe(false);
+  const after = (await getStory(c)).blocks[1]!;
+  if (after.type !== 'photos') throw new Error('photos expected');
+  const b2 = after.notes![0]!.box;
+  const again = await call(c, 'read_story', { folder: c.folder });
+  expect(again.text.split('\n')).toContain(`  글 상자 ${noteId}: "첫 줄\\n둘째 줄" · 자리 ${b2.x},${b2.y} 크기 ${b2.w}×${b2.h} · 글자 44px #123456 가운데`);
+  expect(INSTRUCTIONS).toContain('사진 옆 빈 곳의 설명은 글 상자로 둔다(addNote, box를 빼면 빈 곳을 찾아 놓는다). 묶음 위·아래의 긴 글은 글 블록(insertText).');
+  expect(INSTRUCTIONS).toContain('폭은 바꾸지 않는다. 사용자가 원할 때만 setWidth(600~2000).');
 });

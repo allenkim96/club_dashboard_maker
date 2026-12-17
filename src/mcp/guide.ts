@@ -56,6 +56,8 @@ export const INSTRUCTIONS = [
   '- 사용자가 준 말과 사진에서 본 것만 쓴다. 사실을 지어내지 않는다.',
   '- 블록 위아래 문단은 짧게 쓴다.',
   '- insertText는 빈 줄로 문단을 나눈다. updateText는 그 블록의 문단 전체를 바꾼다.',
+  '- 사진 옆 빈 곳의 설명은 글 상자로 둔다(addNote, box를 빼면 빈 곳을 찾아 놓는다). 묶음 위·아래의 긴 글은 글 블록(insertText).',
+  '- 폭은 바꾸지 않는다. 사용자가 원할 때만 setWidth(600~2000).',
   '',
   '## 연속 컷',
   '- 스윙 영상 하나에서 회원 한 명의 컷 4~6개를 뽑는다. make_cuts가 돌려준 video와 cuts를 insertSequence에 그대로 넣는다.',

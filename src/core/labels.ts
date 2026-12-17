@@ -97,6 +97,10 @@ const LABELS: Record<string, Namer> = {
   applyTemplate: '틀로 시작함',
   // 사진 자리는 넣은 장수까지(넘친 사진도 같은 일에서 바로 아래 새 묶음이 된다), 연속 컷 자리는 그대로
   fillBlank: (cmd) => (cmd.photos !== undefined ? `빈 자리에 사진 ${count(cmd.photos)}장 넣음` : '빈 자리에 연속 컷 넣음'),
+  addNote: '글 상자 넣음',
+  updateNote: '글 상자 고침',
+  removeNote: '글 상자 지움',
+  setWidth: (cmd) => `폭을 ${cmd.width}px로 바꿈`,
 };
 
 export function commandLabel(before: Story, cmd: { type: string; [key: string]: unknown }): string {

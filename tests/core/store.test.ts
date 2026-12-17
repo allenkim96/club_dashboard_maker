@@ -113,7 +113,7 @@ test('corrupt copies are kept with a time stamp, and the same content is saved o
 const NEWER = '이 문서는 더 새로운 도구로 만든 것입니다. 도구를 업데이트한 뒤 다시 여세요.';
 
 test.each([
-  ['a later version', { version: 4, rev: 5, title: 't', width: 1200, blocks: [], exports: [] }],
+  ['a later version', { version: 5, rev: 5, title: 't', width: 1200, blocks: [], exports: [] }],
   ['an unknown block type', { version: 1, rev: 5, title: 't', width: 1200, blocks: [{ id: 'v1', type: 'video', clip: 'a.mp4' }], exports: [] }],
 ])('a story.json from a newer tool (%s) is refused, not recovered, and nothing is written', async (_name, doc) => {
   await add(store, 'a'); // 기록이 있다: 예전에는 여기서 "복구"해 새 문서를 덮어썼다
@@ -133,10 +133,11 @@ test.each([
   expect(await fs.readdir(toolDir(roots.activityDir))).toEqual(before);
 });
 
-test('version 4 문서는 새 문서, version 3은 아니다', () => {
+test('version 5 문서는 새 문서, version 3과 4는 아니다', () => {
   expect(isNewerDocument({ version: 3, blocks: [] })).toBe(false);
   expect(isNewerDocument({ version: 3, blocks: [{ id: 'x', type: 'blank', want: 'photos', layout: 'circles', hint: '' }] })).toBe(false);
-  expect(isNewerDocument({ version: 4, blocks: [] })).toBe(true);
+  expect(isNewerDocument({ version: 4, blocks: [] })).toBe(false);
+  expect(isNewerDocument({ version: 5, blocks: [] })).toBe(true);
 });
 
 test('a version 3 story (a bundle of five, a face-card bundle) loads and is written back as version 3', async () => {
@@ -356,4 +357,17 @@ test('recovery keeps exports recorded after the snapshot', async () => {
   const s = await store.load();
   expect(s.blocks).toHaveLength(1);
   expect(s.exports).toEqual(['a.png', 'b.png']);
+});
+
+test('a version 4 story (a note box) is saved and read back', async () => {
+  const note = { id: 'n1', text: '글', box: { x: 0, y: 0, w: 300, h: 48 }, size: 30, color: '#111111', align: 'left' as const };
+  const doc = {
+    version: 4, rev: 0, title: 't', width: 1200, exports: [],
+    blocks: [{ id: 'p', type: 'photos', layout: 'auto', items: [{ id: 'i1', src: { root: 'activity', path: 'i1.jpg' }, focus: { x: 0.5, y: 0.5 }, labels: [] }], notes: [note] }],
+  };
+  await add(store, 'a'); // 작업 폴더를 만든다
+  await fs.writeFile(storyFile(), JSON.stringify(doc, null, 2));
+  const loaded = await store.load();
+  expect(loaded.version).toBe(4);
+  expect((loaded.blocks[0] as { notes: unknown[] }).notes).toEqual([note]);
 });

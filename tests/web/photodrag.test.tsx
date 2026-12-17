@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { applyCommand, MAX_PER_BLOCK, type Command } from '../../src/core/commands';
 import { MAX_BUNDLE_HEIGHT, MISSING_ASPECT } from '../../src/core/place';
-import type { Block, Label, PhotoItem, Story } from '../../src/core/types';
+import type { Block, Label, Note, PhotoItem, Story } from '../../src/core/types';
 import { api } from '../../src/web/api';
 import { Editor } from '../../src/web/App';
 import { flyPhoto } from '../../src/web/motion';
@@ -1420,6 +1420,23 @@ describe('dragging a photo out of its bundle (설계 9.2)', () => {
     } finally {
       delete proto.animate;
     }
+    await settle();
+  });
+
+  test('a bundle made longer by a note under its photos: the lower photo dragged 60px past the photos into that part stays "in" and sends setItemBox (글 상자 설계 8장)', async () => {
+    // 직접 놓은 묶음: a (0,0,1200,900), b (0,900,800,300)이 사진 칸의 아래 끝 1200을 만든다. 그 아래에 붙은 글 상자로 묶음은 1704까지다
+    const n: Note = { id: 'n1', text: '설명', box: B(40, 1224, 1120, 480), size: 30, color: '#111111', align: 'left' };
+    const story = storyOf({ ...bundle('p', [half('a', { box: B(0, 0, 1200, 900) }), half('b', { box: B(0, 900, 800, 300) })]), notes: [n] }, text('t1'));
+    const { run } = renderPane(story, null, ctx);
+    // b의 위 끝을 사진 칸의 아래 끝(1200)보다 60px 아래(1260)로: 포인터는 사진 칸 아래 끝보다 화면 40px 넘게 내려가도 글 상자의 자리 안이다
+    pull(fig('b'), [400, 1190], [[400, 1550]], { up: false });
+    expect(fig('b').style.top).toBe('1260px');
+    expect(fig('b').classList.contains('is-leaving')).toBe(false);
+    expect(ghost()).toBeNull();
+    up(fig('b'), 400, 1550);
+    fireEvent.click(fig('b'));
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ type: 'setItemBox', blockId: 'p', itemId: 'b', box: { x: 0, y: 1260, w: 800, h: 300 } }));
     await settle();
   });
 

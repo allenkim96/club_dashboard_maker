@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties, type DragEvent } from 'react';
+import { NOTE_LINE } from '../core/notes';
+import type { NoteAlign } from '../core/types';
 
 export const START_TEMPLATE_LABEL = '틀로 시작하기';
 export const EMPTY_MESSAGE = '왼쪽에서 사진을 끌어다 놓거나, 여기를 눌러 글을 쓰세요.';
@@ -87,16 +89,24 @@ export function DropSlot(props: SlotHandlers & {
   );
 }
 
+/** 글 상자의 글씨(글 상자 설계 8장): 크기(이야기 px), 정렬, 색. */
+export type EntryLook = { size: number; align: NoteAlign; color: string };
+
 /**
  * 그 자리에서 여는 글 입력 칸. Enter는 줄바꿈, Ctrl+Enter나 바깥 누르기는 넣기, Escape는 취소.
- * 글씨는 저장될 이미지의 글 블록과 같은 모양을 축소 비율대로 쓴다.
+ * 글씨는 저장될 이미지의 글 블록과 같은 모양을 축소 비율대로 쓴다. look이 있으면 저장될 글 상자와 같은 글씨다
+ * (크기 × 축소 비율, 줄 높이 NOTE_LINE, 정렬, 색, 안쪽 여백 없음).
+ * onCommit의 둘째 값은 입력 칸이 잰 글 높이(scrollHeight ÷ 축소 비율, 이야기 px)다. maxLength가 있으면 그보다 길게 쓸 수 없다
+ * (글 상자: 코어가 긴 글을 거절하면 쓴 글이 사라진다).
  */
 export function TextEntry(props: {
   initial: string;
   scale: number;
   style?: CSSProperties;
   label: string;
-  onCommit(text: string): void;
+  look?: EntryLook;
+  maxLength?: number;
+  onCommit(text: string, contentHeight: number): void;
   onCancel(): void;
 }): React.JSX.Element {
   const field = useRef<HTMLTextAreaElement>(null);
@@ -107,7 +117,9 @@ export function TextEntry(props: {
   const commit = () => {
     if (done.current) return;
     done.current = true;
-    latest.current.onCommit(field.current?.value ?? '');
+    const el = field.current;
+    const s = latest.current.scale > 0 ? latest.current.scale : 1;
+    latest.current.onCommit(el?.value ?? '', (el?.scrollHeight ?? 0) / s);
   };
   const cancel = () => {
     if (done.current) return;
@@ -140,14 +152,21 @@ export function TextEntry(props: {
   }, []);
 
   const s = props.scale;
+  const { look } = props;
+  // 흰 글씨는 흰 칸에서 보이지 않는다: 어두운 칸에 쓴다
+  const light = look !== undefined && look.color.toUpperCase() === '#FFFFFF';
+  const lookStyle: CSSProperties = look
+    ? { fontSize: `${look.size * s}px`, lineHeight: NOTE_LINE, textAlign: look.align, color: look.color, padding: 0 }
+    : { fontSize: `${30 * s}px`, padding: `${12 * s}px ${40 * s}px` };
   return (
     <textarea
       ref={field}
-      className="entry"
+      className={`entry${look ? ' is-note' : ''}${light ? ' is-light' : ''}`}
       aria-label={props.label}
       defaultValue={props.initial}
+      maxLength={props.maxLength}
       rows={1}
-      style={{ fontSize: `${30 * s}px`, padding: `${12 * s}px ${40 * s}px`, ...props.style }}
+      style={{ ...lookStyle, ...props.style }}
       onInput={grow}
       onClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => {

@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type Po
 import type { Story } from '../core/types';
 import { StoryView, type RenderCtx } from '../render/StoryView';
 import type { PieceBox } from './StoryPane';
+import { WidthControl } from './WidthControl';
 
 export const MINI_WIDTH = 56;
 const TICK_EVERY = 1000;
@@ -33,6 +34,7 @@ export function StageMinimap(props: {
   stage: RefObject<HTMLElement | null>; zoom: number; pad: number;
   pieces?: PieceBox[]; gap?: number;
   onJump(imageY: number): void;
+  onPickWidth?(width: number): void;
 }): React.JSX.Element {
   const { stage, zoom, pad } = props;
   const [scroll, setScroll] = useState({ top: 0, height: 0 });
@@ -50,7 +52,7 @@ export function StageMinimap(props: {
     };
   }, [stage, props.total, zoom]);
   const view = { top: (scroll.top - pad) / zoom, height: scroll.height / zoom };
-  return <Minimap story={props.story} ctx={props.ctx} total={props.total} view={view} onJump={props.onJump} pieces={props.pieces} gap={props.gap} />;
+  return <Minimap story={props.story} ctx={props.ctx} total={props.total} view={view} onJump={props.onJump} pieces={props.pieces} gap={props.gap} onPickWidth={props.onPickWidth} />;
 }
 
 /**
@@ -70,6 +72,8 @@ export function Minimap(props: {
   pieces?: PieceBox[];
   /** 편집 화면의 조각 사이 틈(이미지 px): 미니맵 그림도 같은 틈으로 그려 자리가 맞는다 */
   gap?: number;
+  /** 있으면 크기 표시 아래에 폭 단추를 둔다 */
+  onPickWidth?(width: number): void;
 }): React.JSX.Element {
   const { story, total, view } = props;
   const split = story.blocks.some((b) => b.type === 'gif');
@@ -134,6 +138,7 @@ export function Minimap(props: {
       ) : (
         <p className="minimap-total num" title="저장될 이미지의 세로 길이">{thousands.format(Math.round(total))}px</p>
       )}
+      {props.onPickWidth && <WidthControl width={story.width} onPick={props.onPickWidth} />}
     </aside>
   );
 }

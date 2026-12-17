@@ -1671,6 +1671,15 @@ ol {
   outline: 3px solid var(--pick);
   outline-offset: -1px;
 }
+/* 글 상자 입력 칸: 자리·폭·글씨는 저장될 글 상자 그대로(인라인), 줄바꿈 규칙도 글 상자와 같다(story.css의 .note) */
+.entry.is-note {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+/* 흰 글씨 글 상자는 흰 칸에서 보이지 않는다: 쓰는 동안만 어두운 칸 */
+.entry.is-light {
+  background: var(--raise);
+}
 
 /* ---------- 고른 사진 위의 장치: 보이는 부분 끌기, 자유 글자 손잡이 ---------- */
 
@@ -1825,6 +1834,18 @@ ol {
 }
 .paper figure.is-live {
   z-index: 1; /* 이웃 사진의 가장자리에 붙을 때 뒤에 그려진 이웃에 덮이지 않게 */
+}
+/*
+ * 글 상자도 사진처럼 끌어 옮긴다(글 상자 설계 8장). 종이의 글은 고르지 않는다: 끌기가 글 고르기로 시작되지 않게(고치기는 두 번 누르기의 입력 칸).
+ * 끄는 글 상자는 다른 글 상자 위에 그린다(story.css의 .note는 z-index 1, 묶음 제목은 2)
+ */
+:where(.paper-box:not(.is-cropping)) .paper :where(section[data-block-type='photos'] > .photos) > .note {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.paper .note.is-live {
+  z-index: 2;
 }
 .paper-box.is-moving,
 .paper-box.is-moving .mark-selected {
@@ -4377,4 +4398,47 @@ button:active:not(:disabled) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 이야기 폭 단추: 미니맵 아래 크기 표시 옆. 판은 단추 위로, 왼쪽(작업 면 쪽)으로 열린다 */
+.width-control {
+  position: relative;
+  margin-top: 6px;
+}
+.width-button {
+  padding: 3px 8px;
+  border: 1px solid rgba(27, 35, 33, 0.18);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: var(--fs-11);
+  font-weight: 600;
+  cursor: pointer;
+}
+.width-button:hover,
+.width-button[aria-expanded='true'] {
+  background: rgba(255, 255, 255, 0.5);
+}
+.width-panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 8;
+  display: grid;
+  gap: 8px;
+  width: 232px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 6px 24px rgba(27, 35, 33, 0.3);
+  animation: panel-in var(--t-mid) var(--ease-out) both;
+}
+.width-panel .field {
+  width: 100%;
+}
+.width-bad {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--fs-12);
 }

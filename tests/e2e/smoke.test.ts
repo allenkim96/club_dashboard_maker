@@ -482,6 +482,32 @@ function settledOn(page: Page): Promise<void> {
     && [...document.querySelectorAll<HTMLImageElement>('.paper img')].every((i) => i.complete && i.naturalWidth > 0)), { timeout: 10_000 }).toBe(true);
 }
 
+/**
+ * 화면의 (x, y)를 눌러 고르고 도구 띠 name이 나타나기를 기다린다. 돌려주는 것은 그동안 띠의 자리(.toolbar-anchor)에 걸린 움직임의 속성이다:
+ * 새로 나타난 띠는 제자리에서 나타나므로(편집 화면 설계 6절) 비어 있어야 한다. 걸린 움직임은 시작할 때의 사건(transitionrun)과 아직 도는
+ * 움직임(getAnimations)으로 함께 본다: 브라우저가 늦게 돌려줘도, 빨리 돌려줘도 놓치지 않는다.
+ */
+async function clickForBar(page: Page, x: number, y: number, name: string): Promise<string[]> {
+  await page.evaluate(() => {
+    const w = window as unknown as { barMoves: string[]; stopBarWatch(): void };
+    w.barMoves = [];
+    const watch = (e: TransitionEvent) => {
+      if (e.target instanceof Element && e.target.matches('.toolbar-anchor')) w.barMoves.push(e.propertyName);
+    };
+    document.addEventListener('transitionrun', watch, true);
+    w.stopBarWatch = () => document.removeEventListener('transitionrun', watch, true);
+  });
+  await page.mouse.click(x, y);
+  await page.getByRole('toolbar', { name }).waitFor();
+  return page.evaluate(() => {
+    const w = window as unknown as { barMoves: string[]; stopBarWatch(): void };
+    w.stopBarWatch();
+    const running = document.getAnimations().flatMap((a) =>
+      a instanceof CSSTransition && a.effect instanceof KeyframeEffect && a.effect.target?.matches('.toolbar-anchor') ? [a.transitionProperty] : []);
+    return [...new Set([...w.barMoves, ...running])].sort();
+  });
+}
+
 /** 자르기의 밀대를 마우스로 누른 채 값이 want가 되는 자리를 찾아 놓는다(놓을 때 setZoom 하나). 띠가 자리를 잡은 뒤에 부른다. */
 async function slideTo(page: Page, slider: Locator, want: number): Promise<void> {
   const track = (await slider.boundingBox())!;
@@ -890,9 +916,9 @@ test('the saved file stays sharp after shrinking and 2x zoom', async () => {
     const placedAt = await cell();
     // 아래 화면 px는 1440×900 창을 전제로 한다(폭에 맞춘 배율 0.4)
     expect(placedAt.scale).toBe(0.4);
-    await page.mouse.click(placedAt.client.x, placedAt.client.y);
+    // 띠는 제자리에서 나타난다: 종이의 왼쪽 위에서 미끄러져 오면 그동안(180ms) 이 사진의 아래 손잡이를 덮어, 바로 누른 손잡이를 띠가 받는다
+    expect(await clickForBar(page, placedAt.client.x, placedAt.client.y, '사진 도구')).toEqual([]);
     const photoBar = page.getByRole('toolbar', { name: '사진 도구' });
-    await photoBar.waitFor();
 
     // 오른쪽 아래 손잡이로 300×1200 칸까지 줄인다: 폭 −900, 높이 +400(이야기 px). Alt: 맞춤 없이
     const handle = (await page.getByRole('button', { name: '오른쪽 아래 모서리, 끌어서 크기 바꾸기' }).boundingBox())!;
