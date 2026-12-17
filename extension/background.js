@@ -1,6 +1,6 @@
 // 확장의 서비스 워커: 단추나 단축키 → 그 탭에 끄는 막(overlay.js) → 끈 부분을 찍어 자르고 → 이 PC의 도구로 보내고 → 그 탭에 알린다.
 // 계산은 lib/의 순수 함수가 하고, 여기서는 브라우저 API를 차례로 부르기만 한다.
-import { cropRect } from './lib/crop.js';
+import { cropRect, toVisual } from './lib/crop.js';
 import { searchTerm } from './lib/term.js';
 import { findTool, sendMeme, TOOL_OFF } from './lib/tool.js';
 
@@ -17,7 +17,7 @@ chrome.commands.onCommand.addListener((command, tab) => {
 chrome.runtime.onMessage.addListener((msg, sender) => {
   // 이 확장이 그 탭의 맨 위 문서에 넣은 overlay.js가 보낸 것만 받는다.
   if (sender.id !== chrome.runtime.id || !sender.tab || sender.frameId !== 0 || msg?.type !== CROP_MESSAGE) return;
-  void shoot(sender.tab, msg.rect, msg.dpr);
+  void shoot(sender.tab, msg.rect, msg.dpr, msg.viewport);
 });
 
 /** 단추·단축키: 그 탭에 끄는 막을 띄운다. 넣을 수 없는 탭이면 단추에 '!'와 까닭을 남긴다. */
@@ -70,9 +70,9 @@ async function clearRefusal(tabId) {
 /** 찍기는 하나씩 한다. 알림은 찍는 동안 기다린다: 앞 짤의 결과 알림이 다음 짤의 화면에 찍히지 않게. */
 let shooting = Promise.resolve();
 
-/** overlay.js가 알린 끈 부분(CSS 화소 rect, 화면 배율 dpr)을 찍어 잘라 도구로 보낸다. */
-async function shoot(tab, rect, dpr) {
-  const shot = shooting.then(() => takeShot(tab, rect, dpr));
+/** overlay.js가 알린 끈 부분(CSS 화소 rect, 화면 배율 dpr, 두 손가락 확대의 보이는 화면 viewport)을 찍어 잘라 도구로 보낸다. */
+async function shoot(tab, rect, dpr, viewport) {
+  const shot = shooting.then(() => takeShot(tab, rect, dpr, viewport));
   shooting = shot.then(() => undefined, () => undefined);
   let png;
   try {
@@ -92,12 +92,13 @@ async function shoot(tab, rect, dpr) {
   await toast(tab.id, answer.message, answer.placed ? 'ok' : 'error');
 }
 
-async function takeShot(tab, rect, dpr) {
+async function takeShot(tab, rect, dpr, viewport) {
   // 끈 탭이 그 창에서 보이는 탭일 때만 찍는다. 그새 다른 탭이 앞에 왔으면 그 화면을 찍지 않는다.
   const [active] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
   if (active?.id !== tab.id) return null;
   const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
-  return cropPng(dataUrl, rect, dpr);
+  // 찍힌 것은 보이는 화면이다: 두 손가락으로 확대해 두었으면 끈 사각형을 그 기준으로 옮긴다.
+  return cropPng(dataUrl, rect && toVisual(rect, viewport), dpr);
 }
 
 /** 찍은 화면(PNG data URL)에서 cropRect만큼 잘라 PNG로. 남는 것이 너무 작으면 null. */
@@ -148,8 +149,9 @@ function showToast(message, kind) {
     const host = document.createElement('club-meme-toast');
     host.style.cssText = 'all: initial; position: fixed; top: 16px; left: 0; right: 0; z-index: 2147483647;'
       + ' display: flex; justify-content: center; pointer-events: none;';
-    // 페이지의 CSS가 닿지 않게 그림자 안에 둔다. 알림 글만 있어 열어 두어도 된다(시험이 글을 읽는다).
-    const root = host.attachShadow({ mode: 'open' });
+    // 페이지의 CSS가 닿지 않고, 페이지의 스크립트가 알림 글(활동 폴더 이름이 든다)을 읽지 못하게 닫힌 그림자 안에 둔다.
+    // 글은 확장의 격리된 세계에 있는 __clubMemeToast로만 닿는다(시험도 그쪽에서 읽는다).
+    const root = host.attachShadow({ mode: 'closed' });
     root.innerHTML = `
 <style>
   .toast {
@@ -188,5 +190,6 @@ function showToast(message, kind) {
   state.timer = setTimeout(() => host.remove(), kind === 'busy' ? 30_000 : kind === 'error' ? 5000 : 4000);
 }
 
-// 시험(tests/extension/chrome.test.ts)이 서비스 워커 안에서 부른다. 웹 페이지는 서비스 워커의 전역에 닿지 못한다.
+// 시험(tests/extension/browser.test.ts)이 서비스 워커 안에서 부른다. 서비스 워커의 전역은 웹 페이지의 세계에도,
+// 확장이 페이지에 넣은 스크립트의 격리된 세계에도 없다.
 globalThis.clubMeme = { start, shoot, cropPng, deliver };

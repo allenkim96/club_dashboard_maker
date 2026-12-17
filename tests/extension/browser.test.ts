@@ -74,6 +74,7 @@ type Chrome = {
   storage: { local: { get(k: string[]): Promise<Record<string, unknown>>; set(v: object): Promise<void>; remove(k: string | string[]): Promise<void> } };
   tabs: { query(q: object): Promise<{ id: number }[]> };
   action: { getBadgeText(d: { tabId: number }): Promise<string>; getTitle(d: { tabId: number }): Promise<string> };
+  scripting: { executeScript(d: { target: { tabId: number }; func: () => unknown }): Promise<{ result?: unknown }[]> };
 };
 type Glob = { chrome: Chrome; clubMeme: { deliver(png: Blob, name: string): Promise<{ placed: boolean; message: string }> } };
 
@@ -145,6 +146,32 @@ describe.each(['chrome', 'msedge'] as const)('the extension in %s', (channel) =>
 
   /** 끌어 볼 페이지를 새 탭에 연다. 주소마다 번호를 붙여 탭을 주소로 가려낸다. */
   let opened = 0;
+  /**
+   * 지금 떠 있는 알림의 글. 알림은 닫힌 그림자 안이라 페이지에서는 읽을 수 없다: 서비스 워커가 확장의 격리된 세계에
+   * 스크립트를 넣어 그쪽의 __clubMemeToast에서 읽는다. 넣을 수 있는 탭(그 확장이 단추로 받은 탭)만 답한다.
+   */
+  const toastTexts = (r: Rig) => r.sw.evaluate(async () => {
+    const { chrome } = globalThis as unknown as Glob;
+    const read = () => {
+      const s = (globalThis as unknown as { __clubMemeToast?: { host?: Element; text?: Element } }).__clubMemeToast;
+      return s?.host?.isConnected ? s.text?.textContent ?? null : null;
+    };
+    const tabs = await chrome.tabs.query({});
+    const texts = await Promise.all(tabs.map((tab) => chrome.scripting.executeScript({ target: { tabId: tab.id }, func: read })
+      .then((res) => res[0]?.result ?? null, () => null)));
+    return texts.filter((x) => x !== null);
+  });
+
+  /** 짤로 받은 PNG 하나의 크기와 그 안의 색들. */
+  async function onlyMeme() {
+    const files = (await fs.readdir(memeLibraryDir())).filter((f) => f.endsWith('.png'));
+    expect(files).toHaveLength(1);
+    const { data, info } = await sharp(path.join(memeLibraryDir(), files[0]!)).raw().toBuffer({ resolveWithObject: true });
+    const colours = new Set<string>();
+    for (let i = 0; i < data.length; i += info.channels) colours.add(`${data[i]},${data[i + 1]},${data[i + 2]}`);
+    return { width: info.width, height: info.height, colours: [...colours] };
+  }
+
   async function openPage(r: Rig): Promise<Page> {
     const page = await r.ctx.newPage();
     await page.goto(`${pageUrl}?tab=${++opened}`);
@@ -189,18 +216,54 @@ describe.each(['chrome', 'msedge'] as const)('the extension in %s', (channel) =>
     await page.mouse.move(300, 180, { steps: 4 });
     await page.mouse.up();
     await expect.poll(() => overlay.count()).toBe(0);
-    await expect.poll(() => page.locator('club-meme-toast .text').textContent(), { timeout: 10_000 }).toBe(NO_EDITOR);
+    await expect.poll(() => toastTexts(r), { timeout: 10_000 }).toEqual([NO_EDITOR]);
     expect(seen.filter((s) => s.url === '/api/memes/incoming').map((s) => s.status)).toEqual([200]);
 
     // 빨강 200×100 CSS 화소 = 250×125 실제 화소, 막의 어두운 색 없이 빨강만.
     const [meme] = (await app.inject({ url: '/api/memes' })).json() as { name: string; width: number; height: number }[];
     expect(meme).toMatchObject({ name: '무한도전 좌절 - 시험 페이지', width: 250, height: 125 });
-    const files = (await fs.readdir(memeLibraryDir())).filter((f) => f.endsWith('.png'));
-    expect(files).toHaveLength(1);
-    const { data, info } = await sharp(path.join(memeLibraryDir(), files[0]!)).raw().toBuffer({ resolveWithObject: true });
-    const colours = new Set<string>();
-    for (let i = 0; i < data.length; i += info.channels) colours.add(`${data[i]},${data[i + 1]},${data[i + 2]}`);
-    expect([...colours]).toEqual(['208,0,0']);
+    expect(await onlyMeme()).toEqual({ width: 250, height: 125, colours: ['208,0,0'] });
+
+    // 페이지의 스크립트(main world)는 알림 글도 확장의 전역도 보지 못한다.
+    expect(await page.evaluate(() => {
+      const g = globalThis as unknown as Record<string, unknown>;
+      return {
+        host: document.querySelector('club-meme-toast') !== null,
+        shadow: document.querySelector('club-meme-toast')?.shadowRoot ?? null,
+        globals: ['__clubMemeToast', '__clubMemeOverlay', 'clubMeme'].map((k) => typeof g[k]),
+        text: document.documentElement.innerText.includes('최근 짤'),
+      };
+    })).toEqual({ host: true, shadow: null, globals: ['undefined', 'undefined', 'undefined'], text: false });
+    await page.close();
+  });
+
+  test('pinch-zoomed 2× and panned: the box the user dragged is what arrives', async (t) => {
+    const r = ready(t);
+    const page = await openPage(r);
+    const session = await r.ctx.newCDPSession(page);
+    // 두 손가락 확대: 2배로 키우고 (80, 40)만큼 옮긴다. 화면 배율(devicePixelRatio)은 그대로 1.25다.
+    await session.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 });
+    await page.mouse.move(300, 200);
+    await page.mouse.wheel(80, 40);
+    const view = () => page.evaluate(() => [window.visualViewport!.scale, window.visualViewport!.offsetLeft, window.visualViewport!.offsetTop, devicePixelRatio]);
+    await expect.poll(view).toEqual([2, 80, 40, SCALE]);
+    await press(r, page);
+    const overlay = page.locator('club-meme-overlay');
+    await overlay.waitFor({ state: 'attached' });
+    // 파랑(배치 화면 (300, 80) 200×100)을 끈다. CDP의 마우스 좌표는 보이는 화면의 왼쪽 위에서 잰 페이지 CSS 화소라
+    // (300 - 80, 80 - 40) = (220, 40)부터 200×100이고, 페이지는 clientX/Y로 배치 화면의 (300, 80)부터를 받는다(잰 값).
+    // 화면에서는 ((300 - 80) × 2, (80 - 40) × 2) = (440, 80)부터 400×200으로 보인다.
+    await page.mouse.move(220, 40);
+    await page.mouse.down();
+    await page.mouse.move(320, 90, { steps: 4 });
+    await page.mouse.move(420, 140, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(() => overlay.count()).toBe(0);
+    await expect.poll(() => toastTexts(r), { timeout: 10_000 }).toEqual([NO_EDITOR]);
+    // 400×200 보이는 화면 CSS 화소 × 1.25 = 500×250 실제 화소, 파랑만.
+    expect(await onlyMeme()).toEqual({ width: 500, height: 250, colours: ['0,0,208'] });
+    await session.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1 });
+    await session.detach();
     await page.close();
   });
 

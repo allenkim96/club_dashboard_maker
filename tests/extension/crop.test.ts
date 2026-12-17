@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { cropRect, MIN_CROP } from '../../extension/lib/crop.js';
+import { cropRect, MIN_CROP, toVisual } from '../../extension/lib/crop.js';
 
 const fullHd = { width: 1920, height: 1080 };
 
@@ -53,5 +53,34 @@ describe('cropRect: the dragged CSS rectangle in real pixels of the captured ima
     expect(cropRect({ x: 10, y: 20, w: 100, h: 50 }, 0, fullHd)).toBeNull();
     expect(cropRect({ x: Number.NaN, y: 20, w: 100, h: 50 }, 1, fullHd)).toBeNull();
     expect(cropRect({ x: 10, y: 20, w: 100, h: 50 }, 1, { width: 0, height: 0 })).toBeNull();
+  });
+});
+
+describe('toVisual: a pinch-zoomed page is captured as its visual viewport', () => {
+  const rect = { x: 300, y: 80, w: 200, h: 100 };
+
+  test('no pinch zoom (or no visualViewport): the same rectangle', () => {
+    expect(toVisual(rect, { offsetLeft: 0, offsetTop: 0, scale: 1 })).toEqual(rect);
+    expect(toVisual(rect, null)).toEqual(rect);
+    expect(toVisual(rect, undefined)).toEqual(rect);
+  });
+
+  test('zoomed 2× and panned to (80, 40): moved by the offset, then scaled', () => {
+    expect(toVisual(rect, { offsetLeft: 80, offsetTop: 40, scale: 2 })).toEqual({ x: 440, y: 80, w: 400, h: 200 });
+    // 그다음 화면 배율 125%로: 실제 화소 (550, 100) 500×250
+    expect(cropRect(toVisual(rect, { offsetLeft: 80, offsetTop: 40, scale: 2 }), 1.25, { width: 1100, height: 800 }))
+      .toEqual({ x: 550, y: 100, w: 500, h: 250 });
+  });
+
+  test('a part scrolled out of the zoomed view is cut at the edge by cropRect', () => {
+    const r = toVisual({ x: 50, y: 50, w: 100, h: 100 }, { offsetLeft: 80, offsetTop: 40, scale: 2 }); // x는 보이는 곳 왼쪽 밖에서 시작
+    expect(r).toEqual({ x: -60, y: 20, w: 200, h: 200 });
+    expect(cropRect(r, 1, { width: 800, height: 600 })).toEqual({ x: 0, y: 20, w: 140, h: 200 });
+  });
+
+  test('viewport numbers that are not usable leave the rectangle as it is', () => {
+    expect(toVisual(rect, { offsetLeft: 0, offsetTop: 0, scale: 0 })).toEqual(rect);
+    expect(toVisual(rect, { offsetLeft: Number.NaN, offsetTop: 0, scale: 2 })).toEqual(rect);
+    expect(toVisual(rect, { offsetLeft: 0, offsetTop: 0, scale: Number.POSITIVE_INFINITY })).toEqual(rect);
   });
 });

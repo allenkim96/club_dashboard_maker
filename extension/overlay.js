@@ -10,6 +10,15 @@
   const MIN_CROP = 8;
   /** 화면 배율. 막이 떠 있는 동안 확대·축소할 수도 있어 쓸 때마다 읽는다. */
   const scale = () => window.devicePixelRatio || 1;
+  /**
+   * 두 손가락 확대(pinch zoom)의 보이는 화면. 끈 사각형은 배치 화면 기준(clientX/Y)이고 찍히는 것은 보이는 화면이라,
+   * background.js가 lib/crop.js의 toVisual로 옮긴다. 여기서는 크기 표와 너무 작은 끌기를 가리는 데만 쓴다.
+   */
+  const viewport = () => {
+    const vv = window.visualViewport;
+    return vv ? { offsetLeft: vv.offsetLeft, offsetTop: vv.offsetTop, scale: vv.scale } : null;
+  };
+  const pinch = () => viewport()?.scale || 1;
 
   // 앞서 띄운 결과 알림이 남아 있으면 걷는다: 이번에 찍는 화면에 들어가지 않게.
   for (const old of document.querySelectorAll('club-meme-toast')) old.remove();
@@ -77,7 +86,8 @@
     box.style.width = `${rect.w}px`;
     box.style.height = `${rect.h}px`;
     // 크기 표는 실제로 보낼 화소로 적는다. 화면 아래 끝에 닿으면 사각형 위로 올린다.
-    size.textContent = `${Math.round(rect.w * scale())} × ${Math.round(rect.h * scale())}`;
+    const px = pinch() * scale();
+    size.textContent = `${Math.round(rect.w * px)} × ${Math.round(rect.h * px)}`;
     box.classList.toggle('low', rect.y + rect.h > window.innerHeight - 32);
   };
 
@@ -100,12 +110,14 @@
     draw(e.clientX, e.clientY);
     const picked = rect;
     const dpr = scale();
+    const view = viewport();
     close();
-    if (picked.w * dpr < MIN_CROP || picked.h * dpr < MIN_CROP) return; // 아주 작게 끌면 그만둔 것
+    const px = (view?.scale || 1) * dpr;
+    if (picked.w * px < MIN_CROP || picked.h * px < MIN_CROP) return; // 아주 작게 끌면 그만둔 것
     // 끄는 사이 앞의 결과 알림이 떴으면 그것도 걷고, 막이 화면에서 사라진 뒤에 찍도록 두 프레임을 기다렸다가 알린다.
     for (const old of document.querySelectorAll('club-meme-toast')) old.remove();
     requestAnimationFrame(() => requestAnimationFrame(() => {
-      chrome.runtime.sendMessage({ type: 'club-meme:crop', rect: picked, dpr }).catch(() => undefined);
+      chrome.runtime.sendMessage({ type: 'club-meme:crop', rect: picked, dpr, viewport: view }).catch(() => undefined);
     }));
   };
   const onKey = (e) => {
