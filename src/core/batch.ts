@@ -140,7 +140,7 @@ export function runBatch(
       if (!kinds.includes(a.kind)) return fail(`${notKind}: ${p}`);
       return ref;
     };
-    const photo = (p: string): AssetRef => asset(p, ['photo', 'cut'], '사진이 아닌 자료입니다');
+    const photo = (p: string): AssetRef => asset(p, ['photo', 'cut', 'meme'], '사진이 아닌 자료입니다');
     const input = (p: string): PhotoInput => {
       const src = photo(p);
       return { src, takenAt: assets.get(assetKey(src))!.takenAt, aspect: assetAspect(src, assets) };

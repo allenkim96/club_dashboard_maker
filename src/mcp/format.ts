@@ -6,7 +6,7 @@ export const OPEN_ONE = 'path와 id 중 정확히 하나만 주세요';
 export const unknownFolderId = (id: string): string => `최근 목록에 없는 폴더 id입니다: ${id}`;
 export const notInListing = (n: number): string => `${n}번 자료가 목록에 없습니다`;
 
-const KIND: Record<AssetInfo['kind'], string> = { photo: '사진', video: '영상', cut: '컷', gif: '움짤' };
+const KIND: Record<AssetInfo['kind'], string> = { photo: '사진', video: '영상', cut: '컷', gif: '움짤', meme: '짤' };
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** 찍은 시각(밀리초)을 이 PC의 시각으로 `YYYY-MM-DD HH:mm`로 쓴다. */
