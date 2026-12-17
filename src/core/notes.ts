@@ -25,56 +25,159 @@ export const NOTE_SPOT_MIN = { w: 240, h: 120 } as const;
 /** 한 줄 높이(px). */
 export const lineHeight = (size: number): number => Math.ceil(size * NOTE_LINE);
 
-const PICTO = /\p{Extended_Pictographic}/u;
-const WIDE = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\uFF00-\uFFEF]/u;
+/*
+ * 글자 폭(em, 글 상자 설계 5장)은 이야기 글꼴(story.css: 'Malgun Gothic' 굵게)을 Windows 11의 Chrome 158에서 잰 폭보다 작지 않게 잡았다
+ * (2026-12-17). 잰 값은 글자 크기 20~80px과 100px에서 한 글자를 그린 폭 가운데 가장 큰 값이다(크기에 따라 0.001em 안쪽으로만 다르다).
+ * 잰 값을 0.01em 단위로 올리고 여유 0.01em을 더한다. 여유는 1/64px 단위로 맞추는 Chrome의 반올림과 글꼴 판의 작은 차이를 덮는다.
+ */
 
 /**
- * 한 글자의 폭(em, 글 상자 설계 5장). 이야기 글꼴(굵게)을 Chrome에서 잰 폭보다 작지 않게 잡았다: 한글·한자·가나·전각 1.0(잰 값 1.0),
- * 그림 문자 1.4(1.37), M W m w @ % &(0.79~1.01)와 그 밖의 ASCII 밖 글자(기호·따옴표, 대개 1.03 이하) 1.05, 라틴 대문자·숫자 0.75(0.31~0.96,
- * 평균 0.64), 띄어쓰기 0.36(0.352), 나머지 ASCII 0.6(소문자 평균 0.54).
+ * 인쇄되는 ASCII(0x20 띄어쓰기 ~ 0x7E ~) 한 글자의 폭(em의 1/100, 글자 차례). 굵은 ~ ^ = + < >는 0.72, b d g p q o는 0.62~0.63처럼
+ * 글자마다 다르다. 두 글자 사이의 커닝이 폭을 늘리는 짝(예: `R;` `k,` +0.04em, `TT` +0.02em)은 왼쪽 글자에 그 가운데 가장 큰 값을 더했다.
+ * 다만 j가 오른쪽인 짝(`(j` +0.10em, `[j` `{j` `qj`)은 자주 쓰는 괄호 대신 드문 j에 더했다.
+ */
+const ASCII_EM = [
+  37, 34, 49, 62, 60, 89, 87, 30, 37, 37, 47, 73, 28, 43, 28, 45, //  !"#$%&'()*+,-./
+  60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 28, 28, 73, 73, 73, 47, // 0123456789:;<=>?
+  99, 76, 65, 66, 76, 58, 55, 74, 79, 33, 45, 69, 56, 98, 81, 79, // @ABCDEFGHIJKLMNO
+  65, 79, 71, 58, 65, 75, 71, 104, 71, 64, 65, 37, 78, 37, 73, 44, // PQRSTUVWXYZ[\]^_
+  32, 56, 64, 54, 64, 57, 43, 64, 62, 29, 41, 61, 29, 94, 62, 64, // `abcdefghijklmno
+  64, 64, 45, 48, 42, 62, 55, 81, 55, 57, 50, 37, 32, 37, 73, //     pqrstuvwxyz{|}~
+];
+/** 띄어쓰기를 그린 실제 폭(em, 720/2048). 탭 칸의 간격은 그 8배다(CSS `tab-size: 8`). */
+const SPACE_ADVANCE = 0.3515625;
+
+const PICTO = /\p{Extended_Pictographic}/u;
+const WIDE = /[\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\uFF00-\uFFEF]/u;
+const HAN = /\p{Script=Han}/u;
+/**
+ * 기본 다국어 평면의 라틴·그리스·키릴·공통 글자 가운데 1.04em보다 넓게 그려지는 것(잰 값 1.04~1.65em): ‰ ‱ №, 분수 ⅐~⅚, 긴 화살표 ⟵~⟿,
+ * 키릴 Щ Ю, 옛 글자, 수학·기술 기호 들. 16진 코드 포인트(-는 범위).
+ */
+const WIDER = new RegExp(`[${(
+  '1a2 1c4-1c5 1c7 1ca-1cb 1f1-1f2 429 42e 460 468 46c 478 47c 47e 4a6 514 520 522 52a-52b 6dd 1cea 1cec 1f2a-1f2f 1f4a-1f4b 1f5b 1f5d ' +
+  '1f5f 1f6a-1f6b 1f9a-1f9f 1faa-1fab 2030-2031 205b 20a7 20af 210b 2116 2133 214c 214f-2152 2155-215a 2180 2182 2188-2189 21ad 21ce 21ff ' +
+  '2230 22b6-22b7 22d8-22d9 230c-230f 2317 2320-2321 2326 232b 23ae 23b2-23b3 26af 2704 27d5-27d7 27da-27db 27f4-27ff 2904 2910 2916-2918 ' +
+  '2977 29b5 29c2-29c3 29df 2a0c 2a1d 2a74-2a76 2aa3 2aa5 2abb-2abc 2acd-2ace 2ad7-2ad8 2b32-2b33 2bd5 2bfb 2c72 a64c a66c a684 a698 a732 ' +
+  'a734 a736 a74e a7c2 a7ff fb04'
+).replace(/[0-9a-f]+/g, (h) => `\\u{${h}}`).replace(/ /g, '')}]`, 'u');
+
+/**
+ * 한 글자의 폭(em). 인쇄되는 ASCII는 ASCII_EM, 그 밖의 제어 문자 0.53(대개 0.52em의 네모로 그려진다), 그림 문자 1.4(잰 값 1.37),
+ * 한글·가나·전각 1.0(잰 값 1.0), 한자 1.04(맑은 고딕에 있는 한자는 1.0, 없어서 다른 글꼴로 그리는 한자는 1.02), ⸺ ⸻ 2.51(1.70, 2.50),
+ * WIDER 1.66, 그 밖의 ASCII 밖 글자(기호·따옴표·라틴 확장·그리스·키릴 들, 1.04 이하) 1.05. 인도·아랍·동남아 문자처럼 글자가 어울려
+ * 그려지는 문자와 기본 다국어 평면 밖의 그림 문자 아닌 글자(수학 글자 들)는 이보다 넓을 수 있다(글 상자 설계 5장).
  */
 function emOf(ch: string): number {
-  if (ch === ' ') return 0.36;
+  const c = ch.codePointAt(0)!;
+  if (c >= 0x20 && c <= 0x7e) return ASCII_EM[c - 0x20]! / 100;
+  if (c < 0x20 || c === 0x7f) return 0.53;
   if (PICTO.test(ch)) return 1.4;
   if (WIDE.test(ch)) return 1;
-  if (ch > '\u007F' || /[MWmw@%&]/.test(ch)) return 1.05;
-  if (/[A-Z0-9]/.test(ch)) return 0.75;
-  return 0.6;
+  if (HAN.test(ch)) return 1.04;
+  if (c === 0x2e3a || c === 0x2e3b) return 2.51;
+  if (WIDER.test(ch)) return 1.66;
+  return 1.05;
+}
+
+/**
+ * 줄 머리에서 x(px)인 곳의 탭이 끝나는 자리(px). Chrome처럼 다음 탭 칸(띄어쓰기 실제 폭 × 8의 배수)으로 가되, 그 칸까지가 띄어쓰기 반 폭보다
+ * 가까우면 그다음 칸으로 간다. 이 자리는 x가 커지면 줄지 않으므로, 실제보다 작지 않은 x에서 시작하면 끝도 실제보다 작지 않다.
+ */
+function tabEnd(x: number, size: number): number {
+  const stop = 8 * SPACE_ADVANCE * size;
+  const end = (Math.floor(x / stop) + 1) * stop;
+  return end - x < (SPACE_ADVANCE / 2) * size ? end + stop : end;
+}
+
+/** 앞 글자에 붙는 글자(결합 문자, ZWJ, 이체 선택자, 피부색): 그 앞에서는 줄이 바뀌지 않는다. */
+const JOINS = /[\p{M}\u200D\uFE00-\uFE0F\u{1F3FB}-\u{1F3FF}]/u;
+const LETTER = /[\p{L}\p{N}]/u;
+/** 한글·한자 글자(Lo, 반각 한글 빼고). */
+const HANGUL_HAN = /(?![\uFFA0-\uFFDC])(?=\p{Lo})[\p{Script=Hangul}\p{Script=Han}]/u;
+const isAscii = (c: string): boolean => c.length === 1 && c >= '!' && c <= '~';
+/**
+ * 같은 글자끼리 붙어도 Chrome이 줄을 바꾸지 않는 기호(라틴-1 기호, 일반 문장 부호~기호·화살표·도형·딩뱃, CJK 기호, 전각 들 가운데 Chrome 158에서
+ * 글자마다 잰 것. ─ ━ ★ ♥ … ！ 들). 16진 코드 포인트(-는 범위). 범위 안의 글자·숫자·결합 문자는 어차피 줄이 바뀌지 않는다.
+ */
+const SELF_KEEP = new RegExp(`[${(
+  'a0-a1 a6-af b4-ff 2000-200a 2010-2027 202f 2038-2043 2045-2056 2058-205f 207a-208e 2100-2101 2104-2108 2114 2117-218b 2190-2211 ' +
+  '2214-2319 231c-23e0 23e2-23ef 23f4-2429 2440-244a 249c-25ff 2604-2613 2616-2617 2619 2620-2638 263c-2667 2669-267e 2680-26bc ' +
+  '26c9-26cc 26ce 26d2 26d5-26d7 26da-26db 26dd-26de 26e2-26e9 26eb-26f0 26f6 26fb-26fc 2705-2707 270e-2763 2765-2b73 2b76-2bff ' +
+  '3001-3002 3008-3011 3014-3016 3018 301a 301c-301d fe35-fe44 fe47-fe48 fe50 fe52 fe54-fe57 fe59-fe5e ff01 ff08-ff09 ff0c ff0e ' +
+  'ff1a-ff1b ff1f ff3b ff3d ff5b ff5d ff5f ff61-ff65 ffe8-ffee'
+).replace(/[0-9a-f]+/g, (h) => `\\u{${h}}`).replace(/ /g, '')}]`, 'u');
+/** 어느 둘이 어떤 차례로 붙어도 줄이 바뀌지 않는 흔한 꾸밈 기호(Chrome 158에서 모든 짝을 잼). */
+const DECOR = /[★☆♥♡♪♬♩♫·•─━═│┃※→←↑↓↔⇒⇔○●◎◇◆□■△▲▽▼◁◀▷▶♠♣♦♧♤♢☏☎✓✔✕✖✗✘♂♀◈▣◐◑▒░▓“”‘’]/u;
+
+/**
+ * 띄어쓰기 없이 붙은 두 글자 p, n 사이에서 Chrome이 줄을 바꿀 수 있는가(p2는 p 앞 글자): 2 바꿀 수 있다, 0 바꾸지 않는다, 1 모른다.
+ * 글 상자의 줄바꿈(keep-all)을 Chrome 158에서 잰 것이다(글자 짝과 앞뒤 글자의 조합 약 117만 가지에서 어긋남 없음). ASCII끼리는 Blink의 ASCII 표를,
+ * 한글·한자와 ASCII 사이는 ICU를 따르고, 기본 다국어 평면의 글자·숫자끼리는 keep-all이 막는다. SELF_KEEP·DECOR는 잰 그대로다.
+ * BMP 밖의 그림 문자끼리는 바꿀 수 있다.
+ */
+function breakAt(p2: string, p: string, n: string): 0 | 1 | 2 {
+  if (JOINS.test(n) || p === '\u200D') return 0;
+  if (isAscii(p) && isAscii(n)) {
+    if (p === '-') return /[0-9]/.test(n) ? (/[0-9A-Za-z]/.test(p2) ? 2 : 0) : /[A-Za-z"#%&'(*+\-<=>@[\\^_`{|~]/.test(n) ? 2 : 0;
+    if (p === '?') return /[0-9A-Za-z#$%&(*+\-<=>@[\\^_`{|~]/.test(n) ? 2 : 0;
+    return '!"#%&)*+,.:;=>\\]|}~'.includes(p) && '([{<'.includes(n) ? 2 : 0;
+  }
+  if (p.length > 1 || n.length > 1) return p.length > 1 && n.length > 1 && PICTO.test(p) && PICTO.test(n) ? 2 : 1;
+  if (LETTER.test(p) && LETTER.test(n)) return 0;
+  if (p === n ? SELF_KEEP.test(p) : DECOR.test(p) && DECOR.test(n)) return 0;
+  if (HANGUL_HAN.test(p) && isAscii(n)) return '#$&(*+<=>@[\\^_`{~'.includes(n) ? 2 : 0;
+  if (isAscii(p) && HANGUL_HAN.test(n)) return '!#%&)*,-./:;<=>?@]^_`|}~'.includes(p) ? 2 : 0;
+  return 1;
 }
 
 /**
  * 폭 w(px)인 상자에 글을 다 담는 데 드는 높이(px, 글 상자 설계 5장). 그리기처럼(`word-break: keep-all`, `overflow-wrap: anywhere`)
- * 줄(\n)마다 띄어쓰기로 나뉜 낱말을 앞에서부터 한 줄에 들어가는 만큼 채운다: 낱말 사이의 띄어쓰기도 폭을 차지하고, 들어가지 않는 낱말은
- * 다음 줄에서 시작한다(줄 끝의 띄어쓰기는 매달려 줄을 늘리지 않는다). 한 줄보다 긴 낱말은 글자 단위로 끊는다. 빈 줄도 한 줄이다.
+ * 줄(\n)마다 띄어쓰기나 탭으로 나뉜 낱말을 앞에서부터 한 줄에 들어가는 만큼 채운다: 낱말 사이의 띄어쓰기·탭도 폭을 차지하고(탭은 다음 탭 칸까지),
+ * 들어가지 않는 낱말은 다음 줄에서 시작한다(줄 끝의 띄어쓰기·탭은 매달려 줄을 늘리지 않는다). 빈 줄도 한 줄이다. \r\n과 홀로 쓴 \r도 \n이다.
+ * 낱말 안에서도 Chrome이 반드시 줄을 바꿀 수 있는 곳(breakAt 2, 예: `좋아요|~~`)에서는 조각으로 나눠 채운다. 한 줄보다 긴 조각은
+ * 바꿀 수 있는지 모르는 첫 곳(1)에서, 그런 곳이 없으면 들어가는 데까지 글자 단위로 끊는다. 그래서 줄이 Chrome보다 앞서 끝나지 않는다.
  */
 export function noteNeed(text: string, size: number, w: number): number {
   const space = emOf(' ') * size;
   let rows = 0;
-  for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
+  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) { // 저장하는 HTML에서는 홀로 쓴 \r도 줄바꿈이 된다
     rows += 1;
     let x = 0; // 지금 줄에 찬 폭(px)
-    for (const [i, word] of line.split(' ').entries()) {
-      const chars = [...word].map((ch) => emOf(ch) * size);
-      const ww = chars.reduce((a, b) => a + b, 0);
-      if (i > 0) {
-        if (x + space + ww <= w) {
-          x += space + ww;
-          continue;
+    const parts = line.split(/([ \t])/); // 낱말(짝수 자리)과 그 사이의 띄어쓰기·탭(홀수 자리)
+    for (let i = 0; i < parts.length; i += 2) {
+      const cs = [...parts[i]!];
+      const ws = cs.map((ch) => emOf(ch) * size);
+      const at = (k: number): number => breakAt(cs[k - 2] ?? parts[i - 1] ?? '', cs[k - 1]!, cs[k]!);
+      let from = 0; // 조각의 첫 글자. 첫 조각 앞에는 띄어쓰기나 탭이 온다(줄 머리면 없다)
+      do {
+        let to = from + 1;
+        while (to < cs.length && at(to) !== 2) to++;
+        const pw = ws.slice(from, to).reduce((a, b) => a + b, 0);
+        const gap = from > 0 || i === 0 ? 0 : parts[i - 1] === '\t' ? tabEnd(x, size) - x : space;
+        if (x + gap + pw <= w) {
+          x += gap + pw;
+        } else if (pw === 0) {
+          x = w; // 겹친 띄어쓰기·탭은 줄 끝에 매달리고, 다음 낱말은 다음 줄에서 시작한다
+        } else {
+          if (i > 0 || from > 0) rows += 1;
+          let start = from; // 조각이 줄 머리에서 시작한다
+          for (;;) {
+            let end = start + 1;
+            let fill = ws[start]!;
+            while (end < to && fill + ws[end]! <= w) fill += ws[end++]!;
+            if (end >= to) {
+              x = fill;
+              break;
+            }
+            let cut = start + 1;
+            while (cut < end && at(cut) !== 1) cut++;
+            rows += 1;
+            start = cut;
+          }
         }
-        if (ww === 0) {
-          x = w; // 겹친 띄어쓰기는 줄 끝에 매달리고, 다음 낱말은 다음 줄에서 시작한다
-          continue;
-        }
-        rows += 1;
-        x = 0;
-      }
-      for (const cw of chars) {
-        if (x > 0 && x + cw > w) {
-          rows += 1;
-          x = 0;
-        }
-        x += cw;
-      }
+        from = to;
+      } while (from < cs.length);
     }
   }
   return rows * lineHeight(size);
