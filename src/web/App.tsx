@@ -15,6 +15,7 @@ import { FilmStrip } from './FilmStrip';
 import { HistoryMenu } from './HistoryMenu';
 import { frameOfCut } from './filmstripRules';
 import { Icon } from './Icon';
+import { MemePanel } from './MemePanel';
 import { clipboardImage, IMAGE_UNREADABLE, toPng } from './memePaste';
 import { StageMinimap } from './Minimap';
 import { copyIntoFolder, LINK_ONLY_MESSAGE, refusalText, type OutsideDrop } from './outsideDrop';
@@ -587,7 +588,10 @@ export function Editor(props: {
 
   // ---------- 짤(짤 설계 6장, 8장) ----------
   // 짤 찾기의 마지막 검색어: 붙여넣은 짤의 이름이 된다(비면 서버가 `짤`). 자료 칸의 짤 찾기가 채운다.
-  const [memeTerm] = useState('');
+  const [memeTerm, setMemeTerm] = useState('');
+  // 바뀔 때마다 자료 칸의 최근 짤이 목록을 다시 받는다: 짤이 보관함에 들어오거나(붙여넣기) 맨 앞으로 올 때(최근 짤에서 넣기).
+  const [memesKey, setMemesKey] = useState(0);
+  const reloadMemes = useCallback(() => setMemesKey((n) => n + 1), []);
   // "지금 자리"의 두 값: 고른 블록과 이야기 칸이 알린 열린 넣기 자리. 짤을 넣는 그때의 값을 읽도록 ref에 둔다.
   const pickedNow = useRef<string | null>(null);
   pickedNow.current = live?.blockId ?? null;
@@ -640,6 +644,7 @@ export function Editor(props: {
     setMemesPending((n) => n + 1);
     try {
       const { asset } = await api.addMeme(activity, await toPng(image), memeTerm);
+      reloadMemes();
       const placed = await placeMeme(asset);
       if (!placed.ok) setDropNote(placed.message);
     } catch (e) {
@@ -648,7 +653,25 @@ export function Editor(props: {
     } finally {
       setMemesPending((n) => n - 1);
     }
-  }, [activity, memeTerm, placeMeme]);
+  }, [activity, memeTerm, placeMeme, reloadMemes]);
+
+  // 최근 짤에서 넣기(자료 칸의 "이 자리에 넣기", 종이에 끌어 놓기): 활동 폴더로 복사한 뒤(이미 있으면 그 파일) 넣는다.
+  // 붙여넣기와 같은 "넣는 중" 알림과 실패 알림을 쓴다. where가 없으면 지금 자리.
+  const placeFromLibrary = useCallback(async (id: string, where?: MemeWhere) => {
+    setDropNote(null);
+    setMemesPending((n) => n + 1);
+    try {
+      const { asset } = await api.memeFromLibrary(activity, id);
+      reloadMemes();
+      const placed = await placeMeme(asset, where);
+      if (!placed.ok) setDropNote(placed.message);
+    } catch (e) {
+      setDropNote(e instanceof ApiError ? e.message : MEME_FAILED);
+    } finally {
+      setMemesPending((n) => n - 1);
+    }
+  }, [activity, placeMeme, reloadMemes]);
+  const dropMeme = useCallback((id: string, where: MemeWhere) => void placeFromLibrary(id, where), [placeFromLibrary]);
   useEffect(() => {
     if (!ready || frozen) return;
     const onPaste = (e: ClipboardEvent) => {
@@ -881,6 +904,7 @@ export function Editor(props: {
                   fillPicked={fillPicked}
                   onOpenVideo={replacing !== null ? undefined : openVideoAtEnd} videoSeconds={videoSeconds} onDropFiles={frozen ? undefined : dropOnList} fresh={fresh}
                   onPickOne={replacing !== null ? pickReplacement : null}
+                  memes={<MemePanel reloadKey={memesKey} term={memeTerm} onSearch={setMemeTerm} onPlace={(id) => placeFromLibrary(id)} />}
                 />
               )}
             </aside>
@@ -921,6 +945,7 @@ export function Editor(props: {
                   onReplace={startReplace}
                   onStartTemplate={frozen ? undefined : () => setPickingTemplate(true)}
                   onOpenSlot={onOpenSlot}
+                  onDropMeme={dropMeme}
                 />
               )}
             </main>
