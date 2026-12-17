@@ -28,7 +28,7 @@ test('noteNeed: 낱말(띄어쓰기로 나뉜 것) 단위로 줄을 채운다', 
   expect(noteNeed(`${'가'.repeat(10)} `, 30, 300)).toBe(48);
   expect(noteNeed(`   ${'가'.repeat(9)}`, 30, 300)).toBe(96); // 3 × 11.1 + 270 > 300
 });
-test('noteNeed: 글자 폭은 Chrome에서 잰 ASCII 표, 한글·가나·전각 1.0, 한자 1.04, 넓은 기호 1.66, 나머지 1.05em', () => {
+test('noteNeed: 글자 폭은 Chrome에서 잰 ASCII 표와 흔한 기호 표, 한글·가나·전각 1.0, 한자 1.04, 넓은 기호 1.66, 나머지 1.05em', () => {
   // 폭 경계의 양쪽: 표의 폭(30px 글씨)을 더한 값이 w 이하면 한 줄, 넘으면 두 줄. 표는 실제 폭보다 조금 넓다(Chrome은 앞의 w에서 모두 한 줄)
   const rows = (text: string, w: number): number => noteNeed(text, 30, w) / 48;
   expect([rows('ABCDEFGHIJ', 189), rows('ABCDEFGHIJ', 188)]).toEqual([1, 2]); // 6.27em = 188.1px
@@ -39,8 +39,10 @@ test('noteNeed: 글자 폭은 Chrome에서 잰 ASCII 표, 한글·가나·전각
   expect([rows('i'.repeat(20), 175), rows('i'.repeat(20), 173)]).toEqual([1, 2]); // 20 × 0.29em = 174px
   expect([rows('가나다라마', 150), rows('가나다라마', 149)]).toEqual([1, 2]);
   expect([rows('漢字漢字漢', 157), rows('漢字漢字漢', 155)]).toEqual([1, 2]); // 5 × 1.04em = 156px
-  expect([rows('‰‰‰', 150), rows('‰‰‰', 149)]).toEqual([1, 2]); // 3 × 1.66em = 149.4px
-  expect([rows('★★★', 95), rows('★★★', 94)]).toEqual([1, 2]); // 3 × 1.05em = 94.5px
+  expect([rows('‱‱‱', 150), rows('‱‱‱', 149)]).toEqual([1, 2]); // 3 × 1.66em = 149.4px
+  expect([rows('ЖЖЖ', 95), rows('ЖЖЖ', 94)]).toEqual([1, 2]); // 3 × 1.05em = 94.5px
+  expect([rows('홍길동·김철수', 189), rows('홍길동·김철수', 188)]).toEqual([1, 2]); // 6em + · 0.28em = 188.4px
+  expect([rows('★★★', 90), rows('★★★', 89)]).toEqual([1, 2]); // 정확히 1em인 ★은 1.0
 });
 test('noteNeed: 탭은 줄 머리에서 띄어쓰기 8칸(30px 글씨에서 84.375px)마다 있는 다음 탭 칸까지 가고, 탭 뒤에서 줄이 바뀔 수 있다', () => {
   // 가나다(90) → 탭 칸 168.75, 그 뒤 90은 240에 들지 않아 낱말마다 한 줄(최종 검토 뒤)
@@ -61,9 +63,12 @@ test('noteNeed: 낱말 안에서도 Chrome이 줄을 바꾸는 곳(나|~, 010-|1
   // 같은 기호끼리(─ ★ ！ 들)와 흔한 꾸밈 기호끼리(★☆ ♥♡ 들)는 줄이 바뀌지 않으므로(Chrome에서 잼) 들어가는 데까지 끊는다
   expect(noteNeed('★'.repeat(12), 30, 200)).toBe(96); // 6개씩(★ 1.05em)
   expect(noteNeed('★☆'.repeat(6), 30, 200)).toBe(96);
-  expect(noteNeed('─'.repeat(37), 30, 300)).toBe(240); // 9개씩 → 5줄(Chrome은 4줄)
-  // 바꿀 수 있는지 모르는 곳(★|… …|★)만 있으면 그 첫 곳에서 끊는다. Chrome(★…★…★… / ★…)보다 줄이 늘 수 있지만 줄지는 않는다
-  expect(noteNeed('★…'.repeat(4), 30, 200)).toBe(144);
+  expect(noteNeed('─'.repeat(37), 30, 300)).toBe(192); // 10개씩 → 4줄
+  // 한글과 기호 사이는 무리 표대로 나눈다: 홍길동·|김철수·|이영희 (최종 검토 뒤 두 번째)
+  expect(noteNeed('홍길동·김철수·이영희·박지성', 30, 240)).toBe(96); // 홍길동·김철수· / 이영희·박지성
+  expect(noteNeed('「공지」「필독」「안내」', 30, 240)).toBe(96); // 닫는 괄호 뒤·여는 괄호 앞에서 바뀐다
+  // 바꿀 수 있는지 모르는 곳(가|“, 문맥에 따라 다르다)만 있으면 그 첫 곳에서 끊는다. Chrome(두 줄)보다 줄이 늘 수 있지만 줄지는 않는다
+  expect(noteNeed('가“'.repeat(4), 30, 150)).toBe(144);
 });
 test('fitNote: 크기·폭·자리를 다듬고 h는 글을 다 담는다', () => {
   const n = fitNote({ text: '가'.repeat(40), box: B(1150.4, -5, 50, 10), size: 99, color: '#111111', align: 'left' }, 1200);

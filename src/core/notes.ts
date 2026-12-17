@@ -29,6 +29,7 @@ export const lineHeight = (size: number): number => Math.ceil(size * NOTE_LINE);
  * 글자 폭(em, 글 상자 설계 5장)은 이야기 글꼴(story.css: 'Malgun Gothic' 굵게)을 Windows 11의 Chrome 158에서 잰 폭보다 작지 않게 잡았다
  * (2026-12-17). 잰 값은 글자 크기 20~80px과 100px에서 한 글자를 그린 폭 가운데 가장 큰 값이다(크기에 따라 0.001em 안쪽으로만 다르다).
  * 잰 값을 0.01em 단위로 올리고 여유 0.01em을 더한다. 여유는 1/64px 단위로 맞추는 Chrome의 반올림과 글꼴 판의 작은 차이를 덮는다.
+ * 정확히 1em(글꼴 단위 2048/2048)로 그려지는 글자(한글, 전각 기호 들)는 정수 크기에서 반올림이 없으므로 1.0으로 둔다.
  */
 
 /**
@@ -63,7 +64,19 @@ const WIDER = new RegExp(`[${(
 ).replace(/[0-9a-f]+/g, (h) => `\\u{${h}}`).replace(/ /g, '')}]`, 'u');
 
 /**
- * 한 글자의 폭(em). 인쇄되는 ASCII는 ASCII_EM, 그 밖의 제어 문자 0.53(대개 0.52em의 네모로 그려진다), 그림 문자 1.4(잰 값 1.37),
+ * 줄바꿈 무리(SYMBOL_GROUPS)에 든 흔한 기호의 폭(em의 1/100: 기호들). 잰 폭에 그 기호의 앞과 뒤에서 가장 큰 커닝(ASCII, 한글, 한자, 이 기호들과의 짝)을
+ * 더해 0.01em 단위로 올리고 여유 0.01em을 더했다. 정확히 1em로 그려지는 전각 기호는 한글처럼 1.0이다.
+ */
+const SYMBOL_EM = new Map(Object.entries({
+  28: '·', 30: '′', 40: '°’', 42: '†‡‘', 43: '•', 49: '″', 50: '〔§〕', 51: '❣', 52: '¶', 53: '『【』】–', 54: '‥', 55: '♩', 56: '〈〉',
+  59: '「☽☾」«»', 60: '€£¥”', 61: '《》', 62: '“', 64: '♀', 70: '♪', 73: '♂×÷', 74: '✓', 81: '™', 82: '※✔', 83: '✕✖✗✘', 84: '₩',
+  86: '☼', 88: '☑☒', 90: '❁✾', 92: '©®', 93: '…', 95: '♬', 97: '℃', 99: '❤',
+  100: '（［｛＄★☆♥♡♫→←↑↓↔⇒⇔○●◎◇◆□■△▲▽▼◁◀▷▶♠♣♦♧♤♢☏☎◈▣◐◑▒░▓─━═│┃―➡⬅⬆⬇✿❀♔♕♚♛✎✏✐～☀☺☻⚽⚾〰〽〃♨☞☜☁☂☃〓〒￣・、。，．！？：；）］｝‐〜％', 101: '✈✉', 104: '—',
+  123: '№', 129: '‰', 139: '❗❓❕❔✅✨⭐⭕❌❎☕✌✍'
+}).flatMap(([em, chars]) => [...chars].map((c) => [c, Number(em) / 100] as const)));
+
+/**
+ * 한 글자의 폭(em). 인쇄되는 ASCII는 ASCII_EM, 그 밖의 제어 문자 0.53(대개 0.52em의 네모로 그려진다), 흔한 기호는 SYMBOL_EM, 그림 문자 1.4(잰 값 1.37),
  * 한글·가나·전각 1.0(잰 값 1.0), 한자 1.04(맑은 고딕에 있는 한자는 1.0, 없어서 다른 글꼴로 그리는 한자는 1.02), ⸺ ⸻ 2.51(1.70, 2.50),
  * WIDER 1.66, 그 밖의 ASCII 밖 글자(기호·따옴표·라틴 확장·그리스·키릴 들, 1.04 이하) 1.05. 인도·아랍·동남아 문자처럼 글자가 어울려
  * 그려지는 문자와 기본 다국어 평면 밖의 그림 문자 아닌 글자(수학 글자 들)는 이보다 넓을 수 있다(글 상자 설계 5장).
@@ -72,6 +85,8 @@ function emOf(ch: string): number {
   const c = ch.codePointAt(0)!;
   if (c >= 0x20 && c <= 0x7e) return ASCII_EM[c - 0x20]! / 100;
   if (c < 0x20 || c === 0x7f) return 0.53;
+  const sym = SYMBOL_EM.get(ch);
+  if (sym !== undefined) return sym;
   if (PICTO.test(ch)) return 1.4;
   if (WIDE.test(ch)) return 1;
   if (HAN.test(ch)) return 1.04;
@@ -111,10 +126,68 @@ const SELF_KEEP = new RegExp(`[${(
 const DECOR = /[★☆♥♡♪♬♩♫·•─━═│┃※→←↑↓↔⇒⇔○●◎◇◆□■△▲▽▼◁◀▷▶♠♣♦♧♤♢☏☎✓✔✕✖✗✘♂♀◈▣◐◑▒░▓“”‘’]/u;
 
 /**
+ * 흔한 기호를 줄바꿈 버릇이 같은 무리로 나눈 것(Chrome 158에서 잼). 차례대로 o 여는 괄호, p 앞에 붙는 단위, a 글자처럼 붙는 기호,
+ * i 한자처럼 어디서나 끊기는 기호, c 닫는 문장 부호, s 뒤에 붙는 단위, l 여는 따옴표, r 닫는 따옴표, d 긴 줄표, h 붙임표.
+ */
+const SYMBOL_GROUPS = [
+  '「『【《〈（［｛〔',
+  '€£¥₩＄№',
+  '·•※★☆♥♡♪♬♩♫→←↑↓↔⇒⇔○●◎◇◆□■△▲▽▼◁◀▷▶♠♣♦♧♤♢☏☎✓✔✕✖✗✘♂♀◈▣◐◑▒░▓─━═│┃×÷§¶†‡©®™―❗❓❕❔✅✨⭐⭕❌❎➡⬅⬆⬇✿❀❁✾♔♕♚♛☼☽☾✎✏✐☑☒',
+  '～☀☺☻☕⚽⚾❤〰〽〃♨☞☜☁☂☃✈✉✌✍〓〒￣',
+  '…‥・、。，．！？：；」』】》〉）］｝〕❣〜',
+  '°℃％‰′″',
+  '“‘«',
+  '”’»',
+  '—',
+  '–‐',
+];
+const SYMBOL_GROUP = new Map(SYMBOL_GROUPS.flatMap((chars, g) => [...chars].map((c) => [c, g] as const)));
+/** 한글 음절·호환 자모와 한자(기본 다국어 평면). 기호와의 줄바꿈을 가 각 힣 ㅋ ㅎ 中 國으로 잰 무리. */
+const KO_HAN = /(?=\p{Lo})[\uAC00-\uD7A3\u3131-\u3163\u3165-\u318E\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/u;
+/**
+ * 앞 글자 무리(줄) 다음에 뒤 글자 무리(칸)가 붙을 때 줄바꿈: 2 바꾼다, 0 안 바꾼다, 1 짝이나 문맥에 따라 다르다.
+ * 무리는 SYMBOL_GROUPS의 0~9, 10 한글·한자(KO_HAN), 11 ASCII 라틴 글자, 12 ASCII 숫자. 같은 기호끼리도 이 표를 따른다.
+ * 모든 값은 무리 안의 모든 짝(같은 글자끼리 포함)을 앞뒤 글자 20가지에서 잰 것이다. 라틴 글자·숫자 칸은 a A 1로 잰 것이다.
+ */
+const SYMBOL_PAIRS = [
+  //o p a i c s l r d h K W N
+  '0000000000000', // o 여는 괄호
+  '1200021020000', // p 앞 단위
+  '2002001020200', // a 글자 같은 기호
+  '2222001020222', // i 한자 같은 기호
+  '2122011020222', // c 닫는 부호
+  '1202021020200', // s 뒤 단위
+  '0000000000000', // l 여는 따옴표
+  '1111010000100', // r 닫는 따옴표
+  '2222020000222', // d 긴 줄표
+  '2212020020212', // h 붙임표
+  '2222001020', //    K 한글·한자
+  '2002000020', //    W 라틴 글자
+  '2002000020', //    N 숫자
+];
+const symbolGroup = (c: string): number =>
+  SYMBOL_GROUP.get(c) ?? (KO_HAN.test(c) ? 10 : /^[A-Za-z]$/.test(c) ? 11 : /^[0-9]$/.test(c) ? 12 : -1);
+
+/** BMP 밖의 그림 문자 가운데 글자처럼 붙는 것(🅰 🆗 🎵 💯 🔁 🔗 들 58자): 저끼리는 줄이 바뀌지 않는다. 나머지 그림 문자는 어디서나 끊긴다. */
+const EMOJI_AL = /[\u{1F170}-\u{1F171}\u{1F17E}-\u{1F17F}\u{1F18E}\u{1F191}-\u{1F19A}\u{1F3B5}-\u{1F3B6}\u{1F3BC}\u{1F4A0}\u{1F4A2}\u{1F4A4}\u{1F4AF}\u{1F4B1}-\u{1F4B2}\u{1F500}-\u{1F506}\u{1F517}-\u{1F524}\u{1F532}-\u{1F53D}\u{1F549}]/u;
+
+/** p, n 가운데 하나가 BMP 밖의 글자일 때의 breakAt(Chrome 158에서 그림 문자 1,225자를 한글·한자·ASCII 몇 글자·저끼리와 잼). */
+function astralAt(p: string, n: string): 0 | 1 | 2 {
+  const ep = p.length > 1 && PICTO.test(p);
+  const en = n.length > 1 && PICTO.test(n);
+  if (ep && en) return EMOJI_AL.test(p) && EMOJI_AL.test(n) ? 0 : 2;
+  if (ep ? KO_HAN.test(n) : en && KO_HAN.test(p)) return 2;
+  if (en && isAscii(p)) return /[!?]/.test(p) ? 2 : /[A-Za-z0-9~^.)]/.test(p) ? (EMOJI_AL.test(n) ? 0 : 2) : 1;
+  if (ep && isAscii(n)) return /[!?.)]/.test(n) ? 0 : /[A-Za-z0-9~^]/.test(n) ? (EMOJI_AL.test(p) ? 0 : 2) : 1;
+  return 1;
+}
+
+/**
  * 띄어쓰기 없이 붙은 두 글자 p, n 사이에서 Chrome이 줄을 바꿀 수 있는가(p2는 p 앞 글자): 2 바꿀 수 있다, 0 바꾸지 않는다, 1 모른다.
- * 글 상자의 줄바꿈(keep-all)을 Chrome 158에서 잰 것이다(글자 짝과 앞뒤 글자의 조합 약 117만 가지에서 어긋남 없음). ASCII끼리는 Blink의 ASCII 표를,
- * 한글·한자와 ASCII 사이는 ICU를 따르고, 기본 다국어 평면의 글자·숫자끼리는 keep-all이 막는다. SELF_KEEP·DECOR는 잰 그대로다.
- * BMP 밖의 그림 문자끼리는 바꿀 수 있다.
+ * 글 상자의 줄바꿈(keep-all)을 Chrome 158에서 잰 것이다(글자 짝과 앞뒤 글자의 조합 약 130만 가지와 무작위 문맥 12만 가지에서 어긋남 없음).
+ * ASCII끼리의 세 줄은 Blink의 ASCII 줄바꿈 표(text_break_iterator.cc의 kAsciiLineBreakTable: `!"#%&)*+,.:;=>\]|}~` 뒤에서 `([{<` 앞,
+ * `-` 뒤, `?` 뒤)와 그 표의 붙임표 규칙(`-` 뒤의 숫자 앞은 `-` 앞이 영숫자일 때만)을 잰 대로 옮긴 것이다. 한글·한자와 ASCII 사이는 ICU를
+ * 따르고, 기본 다국어 평면의 글자·숫자끼리는 keep-all이 막는다. SELF_KEEP·DECOR·SYMBOL_PAIRS·astralAt은 잰 그대로다. 나머지는 1이다.
  */
 function breakAt(p2: string, p: string, n: string): 0 | 1 | 2 {
   if (JOINS.test(n) || p === '\u200D') return 0;
@@ -123,9 +196,12 @@ function breakAt(p2: string, p: string, n: string): 0 | 1 | 2 {
     if (p === '?') return /[0-9A-Za-z#$%&(*+\-<=>@[\\^_`{|~]/.test(n) ? 2 : 0;
     return '!"#%&)*+,.:;=>\\]|}~'.includes(p) && '([{<'.includes(n) ? 2 : 0;
   }
-  if (p.length > 1 || n.length > 1) return p.length > 1 && n.length > 1 && PICTO.test(p) && PICTO.test(n) ? 2 : 1;
-  if (LETTER.test(p) && LETTER.test(n)) return 0;
   if (p === n ? SELF_KEEP.test(p) : DECOR.test(p) && DECOR.test(n)) return 0;
+  const gp = symbolGroup(p);
+  const gn = symbolGroup(n);
+  if (gp >= 0 && gn >= 0 && (gp < 10 || gn < 10)) return Number(SYMBOL_PAIRS[gp]![gn]) as 0 | 1 | 2;
+  if (p.length > 1 || n.length > 1) return astralAt(p, n);
+  if (LETTER.test(p) && LETTER.test(n)) return 0;
   if (HANGUL_HAN.test(p) && isAscii(n)) return '#$&(*+<=>@[\\^_`{~'.includes(n) ? 2 : 0;
   if (isAscii(p) && HANGUL_HAN.test(n)) return '!#%&)*,-./:;<=>?@]^_`|}~'.includes(p) ? 2 : 0;
   return 1;
@@ -135,8 +211,10 @@ function breakAt(p2: string, p: string, n: string): 0 | 1 | 2 {
  * 폭 w(px)인 상자에 글을 다 담는 데 드는 높이(px, 글 상자 설계 5장). 그리기처럼(`word-break: keep-all`, `overflow-wrap: anywhere`)
  * 줄(\n)마다 띄어쓰기나 탭으로 나뉜 낱말을 앞에서부터 한 줄에 들어가는 만큼 채운다: 낱말 사이의 띄어쓰기·탭도 폭을 차지하고(탭은 다음 탭 칸까지),
  * 들어가지 않는 낱말은 다음 줄에서 시작한다(줄 끝의 띄어쓰기·탭은 매달려 줄을 늘리지 않는다). 빈 줄도 한 줄이다. \r\n과 홀로 쓴 \r도 \n이다.
- * 낱말 안에서도 Chrome이 반드시 줄을 바꿀 수 있는 곳(breakAt 2, 예: `좋아요|~~`)에서는 조각으로 나눠 채운다. 한 줄보다 긴 조각은
+ * 낱말 안에서도 Chrome이 반드시 줄을 바꿀 수 있는 곳(breakAt 2, 예: `좋아요|~~`, `홍길동|·|김철수`)에서는 조각으로 나눠 채운다. 한 줄보다 긴 조각은
  * 바꿀 수 있는지 모르는 첫 곳(1)에서, 그런 곳이 없으면 들어가는 데까지 글자 단위로 끊는다. 그래서 줄이 Chrome보다 앞서 끝나지 않는다.
+ * 대신 모르는 곳이 촘촘한 긴 조각은 줄마다 그 첫 곳에서 끊겨 한 줄에 한두 글자만 들어간 것으로 세므로, 어림이 그려진 높이보다 여러 줄 클 수 있다
+ * (`가“`×4 크기 30·폭 150: 그려진 2줄, 어림 3줄. 조각이 길수록 더 커진다). 흔한 한글·기호 짝은 breakAt이 2나 0으로 알므로 드물다.
  */
 export function noteNeed(text: string, size: number, w: number): number {
   const space = emOf(' ') * size;

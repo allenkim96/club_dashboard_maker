@@ -323,6 +323,29 @@ test('a word longer than the line breaks where Chrome can break inside it (요|~
   expectCovers(await needAndDrawn(cases), 1);
 }, 30_000);
 
+test('noteNeed stays within one line of Korean text joined by symbols (·, ～, ・, …, 「」, ♡, →, “”, emoji)', async () => {
+  // 띄어쓰기 없이 기호로 이은 글은 한글과 기호 사이에서 줄이 바뀐다. 모르는 곳으로 보면 이름 하나씩 끊겨 줄이 크게 늘었다(최종 검토 뒤 두 번째)
+  const list = '참석: 홍길동·김철수·이영희·박지성·손흥민·차범근';
+  const cases: NeedCase[] = [
+    { id: 'wow-30-200', text: `와아아아${'～'.repeat(12)}`, size: 30, w: 200 },
+    { id: 'tilde-30-300', text: '～'.repeat(20), size: 30, w: 300 },
+    { id: 'katadot-30-300', text: '・'.repeat(20), size: 30, w: 300 },
+    { id: 'ellipsis-30-300', text: '그래서…그런데…그리고…그러니까… 결론은 다음 주에', size: 30, w: 300 },
+    { id: 'brackets-30-240', text: '「공지」「필독」「안내」 꼭 확인해 주세요', size: 30, w: 240 },
+    { id: 'brackets2-30-240', text: '【공지】《안내》〈참고〉『필독』 꼭 읽어 주세요', size: 30, w: 240 },
+    { id: 'hearts-30-240', text: '오늘도♡내일도♥모레도♡글피도♥ 함께해요', size: 30, w: 240 },
+    { id: 'arrows-30-240', text: '집합→산행→점심→하산→뒤풀이→해산', size: 30, w: 240 },
+    { id: 'note-30-240', text: '※공지※회비는※다음※주까지※입니다', size: 30, w: 240 },
+    { id: 'twodot-30-240', text: '그래서‥그런데‥그리고‥그러니까‥', size: 30, w: 240 },
+    { id: 'katalist-30-240', text: '홍길동・김철수・이영희・박지성・손흥민', size: 30, w: 240 },
+    { id: 'quote-30-240', text: '“오늘도수고하셨습니다”라고회장님이말씀하셨어요', size: 30, w: 240 },
+    { id: 'quote-30-352', text: '“오늘도수고하셨습니다”라고회장님이말씀하셨어요', size: 30, w: 352 },
+    { id: 'emoji-30-200', text: 'ㅋㅋㅋㅋ😂😂😂ㅋㅋㅋ😂😂😂ㅋㅋㅋㅋ', size: 30, w: 200 },
+  ];
+  for (const size of [24, 30, 40]) for (const w of [160, 240, 352, 480, 700]) cases.push({ id: `list-${size}-${w}`, text: list, size, w });
+  expectCovers(await needAndDrawn(cases), 1);
+}, 30_000);
+
 test('a lone CR is a line break in the drawn HTML (the parser turns it into LF), other control characters are not', async () => {
   const cases: NeedCase[] = [
     { id: 'cr', text: '가\r나\r\r다', size: 30, w: 600 },
