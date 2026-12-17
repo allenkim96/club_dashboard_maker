@@ -185,6 +185,72 @@ describe('붙여넣기로 짤 넣기', () => {
   });
 });
 
+describe('넣는 동안의 알림 (설계 8장)', () => {
+  const PENDING = '짤을 넣는 중입니다';
+  /** 손으로 끝내는 addMeme 답 */
+  const held = () => {
+    let resolve!: (v: { asset: AssetInfo; meme: LibraryMeme }) => void;
+    let reject!: (e: unknown) => void;
+    const promise = new Promise<{ asset: AssetInfo; meme: LibraryMeme }>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  };
+
+  test('the status line shows from the paste until the meme is in, then the done notice replaces it', async () => {
+    const M1 = memeAsset('짤');
+    const { addMeme, command } = showEditor(storyOf(1, text('t1')));
+    await paperReady();
+    const answer = held();
+    addMeme.mockReturnValueOnce(answer.promise);
+    command.mockResolvedValueOnce(storyOf(2, text('t1'), memeBlock('m1', 'half', M1)));
+    await paste(pasteEvent([pngFile()]));
+    expect((await screen.findByText(PENDING)).getAttribute('role')).toBe('status');
+    expect(command).not.toHaveBeenCalled();
+    await act(async () => answer.resolve({ asset: M1, meme: libraryOf(M1) }));
+    expect(await screen.findByText('짤을 넣었습니다')).toBeTruthy();
+    expect(screen.queryByText(PENDING)).toBeNull();
+  });
+
+  test('a refused upload replaces the status line with the reason', async () => {
+    const { addMeme, command } = showEditor(storyOf(1, text('t1')));
+    await paperReady();
+    const answer = held();
+    addMeme.mockReturnValueOnce(answer.promise);
+    await paste(pasteEvent([pngFile()]));
+    expect(await screen.findByText(PENDING)).toBeTruthy();
+    await act(async () => answer.reject(new ApiError(413, '그림이 너무 큽니다(20 MB까지)')));
+    expect((await screen.findByRole('alert')).textContent).toBe('그림이 너무 큽니다(20 MB까지)');
+    expect(screen.queryByText(PENDING)).toBeNull();
+    expect(command).not.toHaveBeenCalled();
+  });
+
+  test('back-to-back pastes keep one status line up until the last one is in', async () => {
+    const M1 = memeAsset('짤');
+    const M2 = memeAsset('짤 (2)');
+    const { addMeme, command } = showEditor(storyOf(1, text('t1')));
+    await paperReady();
+    const first = held();
+    const second = held();
+    addMeme.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    command
+      .mockResolvedValueOnce(storyOf(2, text('t1'), memeBlock('m1', 'half', M1)))
+      .mockResolvedValueOnce(storyOf(3, text('t1'), memeBlock('m1', 'row', M1, M2)));
+    await paste(pasteEvent([pngFile()]));
+    await paste(pasteEvent([pngFile('캡처 2.png')]));
+    expect(await screen.findByText(PENDING)).toBeTruthy();
+    await act(async () => first.resolve({ asset: M1, meme: libraryOf(M1) }));
+    await waitFor(() => expect(command).toHaveBeenCalledTimes(1));
+    expect(screen.getByText(PENDING)).toBeTruthy(); // 둘째가 아직 오는 중: 알림이 그대로다
+    await act(async () => second.resolve({ asset: M2, meme: libraryOf(M2) }));
+    await waitFor(() => expect(command).toHaveBeenCalledTimes(2));
+    expect(command).toHaveBeenLastCalledWith(ACTIVITY, { type: 'addPhotosToBlock', blockId: 'm1', photos: [photoOf(M2)], layout: 'row' });
+    expect(await screen.findByText('짤을 넣었습니다')).toBeTruthy();
+    expect(screen.queryByText(PENDING)).toBeNull();
+  });
+});
+
 describe('붙여넣기를 가로채지 않는 곳 (Review Focus 1)', () => {
   const start = () => storyOf(1, text('t1'), photos);
   const pasteInto = async (field: HTMLElement) => {

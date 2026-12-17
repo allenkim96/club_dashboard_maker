@@ -180,6 +180,7 @@ const sameGif = (a: GifBlock, b: GifBlock) =>
   assetKey(a.video) === assetKey(b.video) && assetKey(a.src) === assetKey(b.src) && a.from === b.from && a.to === b.to && a.speed === b.speed;
 const STAGE_PAD = 32; // app.css의 .stage 위 여백과 같다
 const MEME_PLACED = '짤을 넣었습니다';
+const MEME_PENDING = '짤을 넣는 중입니다'; // 복사하는 중의 알림과 같은 말투
 const MEME_NOT_READY = '이야기를 읽는 중입니다. 잠시 뒤 다시 해 보세요';
 const MEME_FAILED = '짤을 넣지 못했습니다. 잠시 뒤 다시 해 보세요';
 const inDialog = (t: EventTarget | null) => t instanceof Element && t.closest('dialog') !== null;
@@ -632,8 +633,11 @@ export function Editor(props: {
 
   // Ctrl+V: 클립보드의 그림을 짤로 넣는다. 글을 넣는 칸(글 문단, 글 상자, 제목, 설정 칸 등)과 대화 상자에서는 그 칸에 맡긴다.
   // 그림이 없으면(글만 있으면) 아무것도 하지 않는다. 옛 판을 보는 동안은 쉰다.
+  // 넣는 중인 붙여넣기의 수: 하나라도 남아 있는 동안 화면 아래에 "넣는 중"을 띄운다(잇달아 붙여 넣어도 깜박이지 않는다).
+  const [memesPending, setMemesPending] = useState(0);
   const pasteMeme = useCallback(async (image: File) => {
     setDropNote(null);
+    setMemesPending((n) => n + 1);
     try {
       const { asset } = await api.addMeme(activity, await toPng(image), memeTerm);
       const placed = await placeMeme(asset);
@@ -641,6 +645,8 @@ export function Editor(props: {
     } catch (e) {
       // 서버가 거절한 까닭(그림이 너무 큽니다 등). 브라우저가 그림을 읽지 못했으면 서버와 같은 문장.
       setDropNote(e instanceof ApiError ? e.message : IMAGE_UNREADABLE);
+    } finally {
+      setMemesPending((n) => n - 1);
     }
   }, [activity, memeTerm, placeMeme]);
   useEffect(() => {
@@ -933,6 +939,8 @@ export function Editor(props: {
               <p className="stage-notice float" role="status">
                 {`파일을 폴더에 복사하는 중입니다${copying.total > 1 ? ` (${Math.min(copying.done + 1, copying.total)}/${copying.total})` : ''}`}
               </p>
+            ) : memesPending > 0 ? (
+              <p className="stage-notice float" role="status">{MEME_PENDING}</p>
             ) : dropNote !== null ? (
               <p className="stage-notice float is-error" role="alert">{dropNote}</p>
             ) : (
