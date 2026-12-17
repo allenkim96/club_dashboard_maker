@@ -23,10 +23,15 @@ export function useStory(activity: string, opts?: { before?(): Promise<void> | v
   error: string | null;
   /** 보낸 명령이 답을 기다리는 중 */
   busy: boolean;
+  /** 지금 받아 둔 문서. 다시 그리기를 기다리지 않으므로 run이 끝난 바로 뒤에 그 답을 읽는다. */
+  latest(): Story | null;
+  /** 마지막으로 실패한 일의 문장(error에 둔 것과 같다). run이 false를 돌려준 바로 뒤에 읽는다. */
+  lastError(): string | null;
 } {
   const [story, setStory] = useState<Story | null>(null);
   const [error, setError] = useState<string | null>(null);
   const current = useRef<Story | null>(null);
+  const failed = useRef<string | null>(null);
   const alive = useRef(true);
   const [out, setOut] = useState(0);
   // 그릴 때마다 새 객체가 오므로 ref로 읽는다: undo·redo·jump의 정체가 바뀌지 않는다.
@@ -43,8 +48,11 @@ export function useStory(activity: string, opts?: { before?(): Promise<void> | v
   }, []);
 
   const fail = useCallback((e: unknown) => {
-    if (alive.current) setError(explain(e, RETRY));
+    failed.current = explain(e, RETRY);
+    if (alive.current) setError(failed.current);
   }, []);
+  const latest = useCallback(() => current.current, []);
+  const lastError = useCallback(() => failed.current, []);
 
   useEffect(() => {
     alive.current = true;
@@ -111,5 +119,5 @@ export function useStory(activity: string, opts?: { before?(): Promise<void> | v
     });
   }, [activity, accept, enqueue]);
 
-  return { story, run, undo, redo, jump, adopt: accept, error, busy: out > 0 };
+  return { story, run, undo, redo, jump, adopt: accept, error, busy: out > 0, latest, lastError };
 }

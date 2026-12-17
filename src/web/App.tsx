@@ -3,6 +3,7 @@ import { indexAssets, storyRefs } from '../core/assetIndex';
 import type { AssetInfo } from '../core/library';
 import type { Command } from '../core/commands';
 import type { GifFile } from '../core/gifRules';
+import { memeCommand, memeSpot } from '../core/memeSpot';
 import type { AssetRef, Block, GifBlock, SequenceBlock, Story } from '../core/types';
 import type { Template } from '../core/templates';
 import type { CutFile } from '../core/video';
@@ -14,6 +15,7 @@ import { FilmStrip } from './FilmStrip';
 import { HistoryMenu } from './HistoryMenu';
 import { frameOfCut } from './filmstripRules';
 import { Icon } from './Icon';
+import { clipboardImage, IMAGE_UNREADABLE, toPng } from './memePaste';
 import { StageMinimap } from './Minimap';
 import { copyIntoFolder, LINK_ONLY_MESSAGE, refusalText, type OutsideDrop } from './outsideDrop';
 import { piecesOf, saveLabel, unsavedIn } from './pieces';
@@ -177,6 +179,15 @@ const GIF_REMAKE_FAILED = '움짤을 만들지 못했습니다. 다시 시도하
 const sameGif = (a: GifBlock, b: GifBlock) =>
   assetKey(a.video) === assetKey(b.video) && assetKey(a.src) === assetKey(b.src) && a.from === b.from && a.to === b.to && a.speed === b.speed;
 const STAGE_PAD = 32; // app.css의 .stage 위 여백과 같다
+const MEME_PLACED = '짤을 넣었습니다';
+const MEME_NOT_READY = '이야기를 읽는 중입니다. 잠시 뒤 다시 해 보세요';
+const MEME_FAILED = '짤을 넣지 못했습니다. 잠시 뒤 다시 해 보세요';
+const inDialog = (t: EventTarget | null) => t instanceof Element && t.closest('dialog') !== null;
+
+/** 짤 넣기(placeMeme)의 결과. 못 넣었으면 그 까닭(화면에 띄울 문장). */
+export type MemePlaced = { ok: true } | { ok: false; message: string };
+/** 짤을 넣을 곳: 고른 블록과 열린 넣기 자리(memeSpot의 두 값). 주지 않으면 지금 고른 것과 지금 열린 넣기 자리. */
+export type MemeWhere = { blockId: string | null; slot: number | null };
 
 /**
  * 편집 화면의 틀: 위에 머리줄(폴더 이름, 저장 상태, 되돌리기, 저장), 아래에 아이콘 띠 | 자료 칸 | 작업 면.
@@ -197,7 +208,7 @@ export function Editor(props: {
   const [assets, setAssets] = useState<AssetInfo[] | null>(null);
   const [assetError, setAssetError] = useState<string | null>(null);
   const flush = useRef<(() => Promise<void>) | null>(null);
-  const { story, run, undo, redo, jump, adopt, error, busy } = useStory(activity, { before: () => flush.current?.() });
+  const { story, run, undo, redo, jump, adopt, error, busy, latest, lastError } = useStory(activity, { before: () => flush.current?.() });
   const history = useHistory(activity, story?.rev ?? null);
   const [assetsOpen, setAssetsOpen] = useState(true);
   const [writeKey, setWriteKey] = useState(0);
@@ -573,6 +584,79 @@ export function Editor(props: {
     return () => document.removeEventListener('keydown', onKey);
   }, [undo, redo, frozen]);
 
+  // ---------- 짤(짤 설계 6장, 8장) ----------
+  // 짤 찾기의 마지막 검색어: 붙여넣은 짤의 이름이 된다(비면 서버가 `짤`). 자료 칸의 짤 찾기가 채운다.
+  const [memeTerm] = useState('');
+  // "지금 자리"의 두 값: 고른 블록과 이야기 칸이 알린 열린 넣기 자리. 짤을 넣는 그때의 값을 읽도록 ref에 둔다.
+  const pickedNow = useRef<string | null>(null);
+  pickedNow.current = live?.blockId ?? null;
+  const openSlot = useRef<number | null>(null);
+  const onOpenSlot = useCallback((index: number | null) => {
+    openSlot.current = index;
+  }, []);
+  // 짤 하나를 지금 자리(또는 where)에 넣는다: 명령 하나, 되돌리기 한 번. 붙여넣기, 최근 짤, 확장이 부른다.
+  // 하나씩 차례로 넣는다: 잇달아 온 짤이 방금 넣은 묶음에 더해진다.
+  const memeLine = useRef<Promise<unknown>>(Promise.resolve());
+  const placeMeme = useCallback((asset: AssetInfo, where?: MemeWhere): Promise<MemePlaced> => {
+    const place = async (): Promise<MemePlaced> => {
+      const key = assetKey(asset.ref);
+      // 그림 비율과 작은 그림이 보이도록 자료 목록을 먼저 다시 받는다. 받지 못하면 이 짤만 더한다.
+      await api.assets(activity).then(setAssets, () => setAssets((prev) => [...(prev ?? []).filter((a) => assetKey(a.ref) !== key), asset]));
+      const before = latest();
+      if (before === null) return { ok: false, message: MEME_NOT_READY };
+      const { blockId, slot } = where ?? { blockId: pickedNow.current, slot: openSlot.current };
+      const spot = memeSpot(before, blockId, slot);
+      if (!(await run(memeCommand(spot, { src: asset.ref, takenAt: null, aspect: asset.width / asset.height })))) {
+        return { ok: false, message: lastError() ?? MEME_FAILED };
+      }
+      const after = latest() ?? before;
+      // 넣은(또는 더한) 묶음을 고른다: 새 묶음은 이 짤을 담고 전에 없던 블록이다.
+      const known = new Set(before.blocks.map((b) => b.id));
+      const placed = spot.kind === 'add'
+        ? spot.blockId
+        : after.blocks.find((b) => b.type === 'photos' && !known.has(b.id) && b.items.some((it) => assetKey(it.src) === key))?.id;
+      if (placed !== undefined) {
+        pickedNow.current = placed;
+        setSelected({ blockId: placed });
+        if (spot.kind === 'insert') setReveal(placed);
+      }
+      // 쓴 넣기 자리는 닫는다: 포인터가 그 자리에 머물러도 이어서 넣는 짤은 방금 넣은 묶음에 더해진다.
+      if (where === undefined && slot !== null) openSlot.current = null;
+      setNotice({ text: MEME_PLACED, rev: after.rev });
+      return { ok: true };
+    };
+    const done = memeLine.current.then(place);
+    memeLine.current = done.catch(() => undefined);
+    return done;
+  }, [activity, run, latest, lastError]);
+
+  // Ctrl+V: 클립보드의 그림을 짤로 넣는다. 글을 넣는 칸(글 문단, 글 상자, 제목, 설정 칸 등)과 대화 상자에서는 그 칸에 맡긴다.
+  // 그림이 없으면(글만 있으면) 아무것도 하지 않는다. 옛 판을 보는 동안은 쉰다.
+  const pasteMeme = useCallback(async (image: File) => {
+    setDropNote(null);
+    try {
+      const { asset } = await api.addMeme(activity, await toPng(image), memeTerm);
+      const placed = await placeMeme(asset);
+      if (!placed.ok) setDropNote(placed.message);
+    } catch (e) {
+      // 서버가 거절한 까닭(그림이 너무 큽니다 등). 브라우저가 그림을 읽지 못했으면 서버와 같은 문장.
+      setDropNote(e instanceof ApiError ? e.message : IMAGE_UNREADABLE);
+    }
+  }, [activity, memeTerm, placeMeme]);
+  useEffect(() => {
+    if (!ready || frozen) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const at = document.activeElement;
+      if (isTextField(at) || isTextField(e.target) || inDialog(at) || inDialog(e.target)) return;
+      const image = clipboardImage(e.clipboardData);
+      if (image === null) return;
+      e.preventDefault();
+      void pasteMeme(image);
+    };
+    document.addEventListener('paste', onPaste);
+    return () => document.removeEventListener('paste', onPaste);
+  }, [ready, frozen, pasteMeme]);
+
   // 내용이 같은 복사본의 경로로도 사진을 찾는다(내보내기와 같은 표).
   const assetIndex = useMemo(() => indexAssets(assets ?? []), [assets]);
 
@@ -830,6 +914,7 @@ export function Editor(props: {
                   onCancelReplace={() => setReplacing(null)}
                   onReplace={startReplace}
                   onStartTemplate={frozen ? undefined : () => setPickingTemplate(true)}
+                  onOpenSlot={onOpenSlot}
                 />
               )}
             </main>

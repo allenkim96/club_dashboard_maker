@@ -380,7 +380,7 @@ export function toPhotoInputs(refs: AssetRef[], assets: Map<string, AssetInfo>):
   const out: PhotoInput[] = [];
   for (const ref of refs) {
     const a = assets.get(assetKey(ref));
-    if (!a || a.kind !== 'photo' || a.width <= 0 || a.height <= 0) continue;
+    if (!a || (a.kind !== 'photo' && a.kind !== 'meme') || a.width <= 0 || a.height <= 0) continue;
     out.push({ src: a.ref, takenAt: a.takenAt, aspect: a.width / a.height });
   }
   return out;
@@ -530,6 +530,8 @@ export function StoryPane(props: {
   onReplace?(): void;
   /** 빈 이야기의 `틀로 시작하기` */
   onStartTemplate?(): void;
+  /** 넣기 단추가 드러난 사이 자리(index번째 블록 앞, insertPhotos의 at)가 바뀔 때마다 알린다. 없으면 null(짤의 "지금 자리"). */
+  onOpenSlot?(index: number | null): void;
 }): React.JSX.Element {
   const { story, ctx, run, onSelect } = props;
   const root = useRef<HTMLDivElement>(null);
@@ -542,6 +544,12 @@ export function StoryPane(props: {
   const [entry, setEntry] = useState<Entry | null>(null);
   const [railTarget, setRailTarget] = useState<number | null>(null);
   const [near, setNear] = useState<number | null>(null);
+  // 드러난 넣기 자리를 편집 화면에 알린다(짤이 들어갈 자리). 칸이 사라지면 없음으로 돌린다.
+  const onOpenSlot = props.onOpenSlot;
+  useEffect(() => {
+    onOpenSlot?.(near);
+    return () => onOpenSlot?.(null);
+  }, [near, onOpenSlot]);
   const [dragPreview, setDragPreview] = useState<Command | null>(null);
   const [live, setLiveState] = useState(false); // 손으로 끄는 중: 종이의 글자와 사진이 늦지 않고 바로 따라온다
   /** live를 바로 읽는 값(글자·자르기 끌기가 살아 있는가): 늦게 시작한 값(commitAfterPending)이 지금 끄는 것의 미리 보기를 덮지 않게 */
